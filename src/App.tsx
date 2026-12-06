@@ -1,7 +1,7 @@
 ﻿import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { AuthScreen } from './components/AuthScreen'
 import { LandingPage } from './components/LandingPage'
@@ -11,7 +11,7 @@ import { ClassesPage } from './components/ClassesPage'
 import { ClassroomPage } from './components/ClassroomPage'
 import './styles.css'
 
-type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; last_name: string; is_active: boolean }
+type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean }
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -19,6 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [logoutOpen, setLogoutOpen] = useState(false)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -39,7 +40,7 @@ export function App() {
   useEffect(() => {
     if (!supabase || !session?.user) { setProfile(null); return }
     let alive = true
-    supabase.from('profiles').select('id,role,first_name,last_name,is_active').eq('id', session.user.id).single()
+    supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active').eq('id', session.user.id).single()
       .then(({ data, error: profileError }) => {
         if (!alive) return
         if (profileError) setError(profileError.message)
@@ -47,6 +48,13 @@ export function App() {
       })
     return () => { alive = false }
   }, [session])
+
+  useEffect(() => {
+    if (!logoutOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setLogoutOpen(false) }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [logoutOpen])
 
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
@@ -56,7 +64,11 @@ export function App() {
 
   const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'
   const roleLabel = profile.role.replace('_', ' ')
-  const signOut = async () => { await supabase?.auth.signOut(); navigate('/') }
+  const signOut = async () => {
+    const { error: signOutError } = await supabase!.auth.signOut()
+    if (signOutError) { setError(signOutError.message); setLogoutOpen(false); return }
+    setLogoutOpen(false); navigate('/login', { replace: true })
+  }
   return <div className="app-shell">
     {menuOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
     <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
@@ -65,11 +77,12 @@ export function App() {
       <nav className="side-nav">
         <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
         <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
+        <NavLink to="/profile" onClick={() => setMenuOpen(false)}><UserRound size={18} />Profile</NavLink>
         {profile.role === 'super_admin' && <NavLink to="/administration" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Administration</NavLink>}
         <span className="nav-muted"><CalendarDays size={18} />Calendar <small>Later phase</small></span>
         <span className="nav-muted"><ChartNoAxesCombined size={18} />Reports <small>Later phase</small></span>
       </nav>
-      <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><ShieldCheck size={18} /></div><strong>Your learning space</strong><p>Classes and records are protected by your account permissions.</p></div><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={signOut} aria-label="Sign out"><LogOut size={17} /></button></div></div>
+      <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><ShieldCheck size={18} /></div><strong>Your learning space</strong><p>Classes and records are protected by your account permissions.</p></div><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>Workspace</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
@@ -77,16 +90,24 @@ export function App() {
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
         <Route path="/classes" element={<ClassesPage profile={profile} />} />
         <Route path="/classes/:classId" element={<ClassroomPage userId={profile.id} role={profile.role} />} />
+        <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} />} />
         <Route path="/administration" element={profile.role === 'super_admin' ? <AdministrationPage /> : <Navigate to="/" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </main>
+    {logoutOpen && <div className="logout-scrim" onMouseDown={event => { if (event.target === event.currentTarget) setLogoutOpen(false) }}><section className="logout-dialog" role="alertdialog" aria-modal="true" aria-labelledby="logout-title" aria-describedby="logout-description"><div className="logout-dialog-icon"><LogOut size={22} /></div><h2 id="logout-title">Log out?</h2><p id="logout-description">Are you sure you want to logout?</p><div className="logout-dialog-actions"><button className="logout-cancel" onClick={() => setLogoutOpen(false)}>No, stay</button><button className="logout-confirm" onClick={() => void signOut()}>Yes, log out</button></div></section></div>}
   </div>
 }
 
 function SetupScreen() {
   return <div className="setup-page"><div className="setup-card"><div className="brand setup-brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div></div><div className="setup-kicker">PHASE 1 · PROJECT CONNECTION</div><h1>Connect your Supabase project</h1><p>Quorvia is ready for your project credentials. Add the two browser-safe values below to a local <code>.env</code> file.</p><div className="env-block"><span>VITE_SUPABASE_URL=https://…</span><span>VITE_SUPABASE_ANON_KEY=…</span></div><ol><li>Check that <code>.env</code> contains the Supabase project URL and publishable key.</li><li>Run the numbered SQL files in <code>supabase/</code>.</li><li>Restart the development server.</li></ol><div className="setup-note"><ShieldCheck size={18} /><span>Use the anon/publishable key only. Never put a service-role key in frontend configuration.</span></div></div></div>
+}
+
+function ProfilePage({ profile, email }: { profile: Profile; email: string }) {
+  const fullName = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ')
+  const initials = [profile.first_name, profile.last_name].filter(Boolean).map(part => part[0]).join('').toUpperCase()
+  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><div className="profile-page-avatar">{initials || <UserRound size={26} />}</div><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Student profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div><div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div><div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section></div>
 }
 
 function Dashboard({ profile, name, email }: { profile: Profile; name: string; email: string }) {
