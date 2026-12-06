@@ -16,6 +16,7 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 12. `12_quizzes.sql` — class question bank, timed multiple-choice quizzes, private answer keys, attempt limits, and server-side scoring.
 13. `13_written_quiz_responses.sql` — short-answer questions, private student responses, manual scoring and feedback, and combined quiz/exam grading.
 14. `14_exam_autosave.sql` — server-side per-question autosave, answer restoration when resuming, and deterministic question shuffling per attempt.
+15. `15_school_grading_policy.sql` — school-wide passing percentage and configurable grade bands, readable by signed-in users and editable through an audited super-admin RPC.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

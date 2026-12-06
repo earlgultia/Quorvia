@@ -23,11 +23,11 @@
 - [x] Student self-signup requires Student ID, first name, and last name; middle name is optional.
 - [x] Teacher invitations are super-admin-only through a server-verified Edge Function.
 - [ ] Deploy the invite function and verify email delivery/role assignment in Supabase.
-- [ ] CSV bulk invite/import remains.
+- [x] Super admins can preview and bulk-invite up to 100 teachers from CSV using the verified invite function.
 - [x] Archive/reopen classes and review enrollment requests through audited server functions.
 - [x] Reassign teachers and edit class details through audited admin function.
 - [x] Academic semesters and grading periods.
-- [ ] School grading policies.
+- [x] School-wide passing threshold and configurable percentage grade bands, saved atomically and audited (SQL step 15).
 
 ## Later phases
 

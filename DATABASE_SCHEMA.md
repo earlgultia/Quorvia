@@ -8,6 +8,8 @@ All primary keys use PostgreSQL UUIDs. Authenticated access is controlled by row
 | `academic_years` | School year range and current-year marker. | Signed-in users read; admins manage. |
 | `semesters` | Date range within an academic year. | Signed-in users read; admins manage. Date trigger enforces the parent year boundary. |
 | `grading_periods` | Ordered date range within a semester. | Signed-in users read; admins manage. Date trigger enforces the semester boundary. |
+| `school_grading_policies` | School-wide passing percentage and policy update time. | Signed-in users read; active super admins update through a guarded function. |
+| `school_grade_bands` | Configurable percentage thresholds, labels, and descriptions. | Signed-in users read; active super admins replace the scale through a guarded function. |
 | `subjects` | School subject catalog. | Signed-in users read; admins manage. |
 | `classes` | Teacher-owned class, academic links, enrollment code, active/archive state. | Admins and assigned teachers read/manage; enrolled students read active classes. A trigger checks that the selected semester belongs to the selected year. |
 | `class_enrollments` | Student join requests and enrollment state. | Students read their rows; assigned teachers/admins review and manage. Joining uses a code RPC, avoiding public class lookup. |
@@ -27,11 +29,13 @@ All primary keys use PostgreSQL UUIDs. Authenticated access is controlled by row
 
 ## Not yet implemented
 
-Posts, assignments, question banks, quizzes/exams and answer keys, violations, proctoring, attendance, grade components and configurations, student grades, notifications, school settings, and broader audit coverage still need dedicated schema and RLS before their screens are built.
+Attendance, student gradebook and academic records, grade calculations beyond the configured school scale, proctoring, notifications, and broader audit coverage still need dedicated schema and RLS before those screens are built.
 
 Step 6 adds the `audit_logs` table and guarded functions for account role/status changes, enrollment review, and class archive/reopen. It removes the direct student insert policy; student joins must use the validated step 5 RPC. Academic date triggers keep semester and grading-period ranges within their parents and require a class year to match its semester.
 
 Step 7 adds `admin_update_class(...)` for audited class detail changes and teacher reassignment. Only an active super admin may call it, and the selected teacher must have an active teacher profile.
+
+Step 15 adds a school-wide passing threshold and editable percentage-to-grade bands. Active super admins save the policy atomically through `save_school_grading_policy(...)`; each change is recorded in `audit_logs`.
 
 The admin invitation UI calls `supabase/functions/invite-user`. Deploy the function and set `APP_ORIGIN` as described in `README.md`; Supabase supplies the service-role secret only inside the function runtime. The function verifies the caller token and active super-admin profile before sending student/teacher invites.
 
