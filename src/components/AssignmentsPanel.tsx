@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { ClipboardList, Download, FileUp, RotateCcw, Send } from 'lucide-react'
+import { supabase } from '../lib/supabase'
+import { Button } from './ui/button'
+
+type Topic = { id: string; name: string }
+type Assignment = { id: string; class_id: string; topic_id: string | null; author_id: string; title: string; instructions: string; description: string; max_points: number; assigned_at: string; due_at: string; submission_type: 'text_response' | 'file_upload' | 'link_submission' | 'any'; late_policy: 'allow_late' | 'mark_late' | 'reject_late'; allow_resubmission: boolean; published_at: string; archived_at: string | null }
+type Submission = { id: string; assignment_id: string; student_id: string; response_text: string | null; response_url: string | null; storage_path: string | null; file_name: string | null; mime_type: string | null; size_bytes: number | null; status: 'submitted' | 'returned'; score: number | null; feedback: string | null; is_late: boolean; submitted_at: string; returned_at: string | null }
+type Person = { id: string; first_name: string; middle_name: string | null; last_name: string; student_number: string | null }
+
+const allowedTypes = new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+const maxSize = 25 * 1024 * 1024
+const fields = 'id,class_id,topic_id,author_id,title,instructions,description,max_points,assigned_at,due_at,submission_type,late_policy,allow_resubmission,published_at,archived_at'
+const submissionFields = 'id,assignment_id,student_id,response_text,response_url,storage_path,file_name,mime_type,size_bytes,status,score,feedback,is_late,submitted_at,returned_at'
+const toLocalInput = (date: Date) => { const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 16) }
+
+export function AssignmentsPanel({ classId, userId, topics, canManage }: { classId: string; userId: string; topics: Topic[]; canManage: boolean }) {
+  const [assignments, setAssignments] = useState<Assignment[]>([])
+  const [submissions, setSubmissions] = useState<Submission[]>([])
+  const [people, setPeople] = useState<Person[]>([])
+  const [selected, setSelected] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const selectedAssignment = assignments.find(item => item.id === selected) ?? null
+
+  const load = useCallback(async () => {
+    if (!supabase) { setLoading(false); return }
+    const now = new Date().toISOString()
+    const query = supabase.from('assignments').select(fields).eq('class_id', classId).is('archived_at', null).order('due_at', { ascending: true })
+    const { data, error: queryError } = canManage ? await query : await query.lte('published_at', now)
+    if (queryError) { setError(queryError.message); setLoading(false); return }
+    const rows = (data ?? []) as Assignment[]
+    setAssignments(rows)
+    if (!rows.some(row => row.id === selected)) setSelected(rows[0]?.id ?? '')
+    const ids = rows.map(row => row.id)
+    if (ids.length) {
+      const { data: submissionRows, error: submissionError } = await supabase.from('assignment_submissions').select(submissionFields).in('assignment_id', ids).order('submitted_at', { ascending: false })
+      if (submissionError) setError(submissionError.message)
+      const results = (submissionRows ?? []) as Submission[]
+      setSubmissions(results)
+      const studentIds = [...new Set(results.map(row => row.student_id))]
+      if (canManage && studentIds.length) {
+        const { data: profileRows, error: profileError } = await supabase.from('profiles').select('id,first_name,middle_name,last_name,student_number').in('id', studentIds)
+        if (profileError) setError(profileError.message)
+        setPeople((profileRows ?? []) as Person[])
+      } else setPeople([])
+    } else { setSubmissions([]); setPeople([]) }
+    setLoading(false)
+  }, [canManage, classId, selected])
+
+  useEffect(() => { void load() }, [load])
+  const selectedSubmissions = useMemo(() => submissions.filter(row => row.assignment_id === selected), [submissions, selected])
+
+  const createAssignment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!supabase) return
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
+    const title = String(form.get('title') ?? '').trim()
+    const assignedAt = new Date(String(form.get('assigned_at') ?? '')).toISOString()
+    const dueAt = new Date(String(form.get('due_at') ?? '')).toISOString()
+    const maximum = Number(form.get('max_points'))
+    if (!title || !Number.isFinite(maximum) || maximum <= 0 || new Date(dueAt) <= new Date(assignedAt)) { setError('Add a title, a valid point value, and a due date after the assigned date.'); return }
+    setBusy(true); setError(''); setNotice('')
+    const { error: saveError } = await supabase.from('assignments').insert({ class_id: classId, topic_id: String(form.get('topic_id') ?? '') || null, author_id: userId, title, instructions: String(form.get('instructions') ?? ''), description: String(form.get('description') ?? ''), max_points: maximum, assigned_at: assignedAt, due_at: dueAt, submission_type: String(form.get('submission_type')), late_policy: String(form.get('late_policy')), allow_resubmission: form.get('allow_resubmission') === 'on', published_at: new Date().toISOString() })
+    setBusy(false)
+    if (saveError) setError(saveError.message)
+    else { formElement.reset(); setNotice('Assignment published.'); await load() }
+  }
+
+  const submitWork = async (event: FormEvent<HTMLFormElement>, assignment: Assignment) => {
+    event.preventDefault()
+    if (!supabase) return
+    const form = new FormData(event.currentTarget)
+    const text = String(form.get('response_text') ?? '').trim() || null
+    const url = String(form.get('response_url') ?? '').trim() || null
+    const file = form.get('submission_file') as File | null
+    const existing = submissions.find(row => row.assignment_id === assignment.id && row.student_id === userId)
+    if (existing && !assignment.allow_resubmission) { setError('You have already submitted this assignment.'); return }
+    if (assignment.submission_type === 'text_response' && !text) { setError('Enter your response before submitting.'); return }
+    if (assignment.submission_type === 'link_submission' && !url) { setError('Add a link before submitting.'); return }
+    if (assignment.submission_type === 'file_upload' && (!file || file.size === 0)) { setError('Choose a file before submitting.'); return }
+    if (file && file.size > 0 && (!allowedTypes.has(file.type) || file.size > maxSize)) { setError('Choose a supported PDF, image, text, or Office file under 25 MB.'); return }
+    if (url) { try { const parsed = new URL(url); if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error() } catch { setError('Enter a valid web link beginning with http:// or https://.'); return } }
+    setBusy(true); setError(''); setNotice('')
+    let path: string | null = null
+    if (file && file.size > 0) {
+      const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
+      path = `${classId}/${assignment.id}/${userId}/${crypto.randomUUID()}-${safeName}`
+      const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
+      if (uploadError) { setBusy(false); setError(uploadError.message); return }
+    }
+    const { error: submitError } = await supabase.rpc('submit_assignment_work', { target_assignment: assignment.id, entered_text: text, entered_url: url, uploaded_path: path, uploaded_name: path ? file?.name ?? null : null, uploaded_mime: path ? file?.type ?? null : null, uploaded_size: path ? file?.size ?? null : null })
+    if (submitError && path) await supabase.storage.from('assignment-submissions').remove([path])
+    if (!submitError && existing?.storage_path && existing.storage_path !== path) await supabase.storage.from('assignment-submissions').remove([existing.storage_path])
+    setBusy(false)
+    if (submitError) setError(submitError.message)
+    else { setNotice('Your work was submitted.'); await load() }
+  }
+
+  const returnGrade = async (event: FormEvent<HTMLFormElement>, submission: Submission, assignment: Assignment) => {
+    event.preventDefault()
+    if (!supabase) return
+    const form = new FormData(event.currentTarget)
+    const score = Number(form.get('score'))
+    if (!Number.isFinite(score) || score < 0 || score > assignment.max_points) { setError(`Score must be between 0 and ${assignment.max_points}.`); return }
+    setBusy(true); setError(''); setNotice('')
+    const { error: gradeError } = await supabase.rpc('return_assignment_grade', { target_submission: submission.id, awarded_score: score, teacher_feedback: String(form.get('feedback') ?? '') })
+    setBusy(false)
+    if (gradeError) setError(gradeError.message)
+    else { setNotice('Grade returned to student.'); await load() }
+  }
+
+  const downloadSubmission = async (submission: Submission) => {
+    if (!supabase || !submission.storage_path) return
+    const { data, error: downloadError } = await supabase.storage.from('assignment-submissions').createSignedUrl(submission.storage_path, 60, { download: submission.file_name ?? true })
+    if (downloadError) setError(downloadError.message)
+    else window.location.assign(data.signedUrl)
+  }
+  const personName = (id: string) => { const person = people.find(row => row.id === id); return person ? [person.first_name, person.middle_name, person.last_name].filter(Boolean).join(' ') : 'Student' }
+  const studentSubmission = selectedSubmissions.find(row => row.student_id === userId)
+
+  return <section className="assignments-panel">
+    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">ASSIGNMENTS</div><h2>Assignments</h2><p>{canManage ? 'Publish work, review submissions, and return grades.' : 'View class assignments and submit your work here.'}</p></div><div className="classwork-count">{assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}</div></div>
+    {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
+    {canManage && <form className="panel material-form assignment-create-form" onSubmit={createAssignment}><div className="admin-heading"><div className="panel-mark"><ClipboardList size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>Create an assignment</h2></div></div><div className="material-form-grid">
+      <label>Title<input name="title" maxLength={180} required placeholder="Reading response" /></label>
+      <label>Topic<select name="topic_id" defaultValue=""><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label>
+      <label>Submission type<select name="submission_type" defaultValue="text_response"><option value="text_response">Text response</option><option value="file_upload">File upload</option><option value="link_submission">Web link</option><option value="any">Text, link, or file</option></select></label>
+      <label>Maximum points<input name="max_points" type="number" min="0.01" max="999999.99" step="0.01" defaultValue="100" required /></label>
+      <label>Available from<input name="assigned_at" type="datetime-local" defaultValue={toLocalInput(new Date())} required /></label>
+      <label>Due date<input name="due_at" type="datetime-local" defaultValue={toLocalInput(new Date(Date.now() + 7 * 86400000))} required /></label>
+      <label>Late work<select name="late_policy" defaultValue="mark_late"><option value="mark_late">Accept and mark late</option><option value="allow_late">Accept without a late mark</option><option value="reject_late">Do not accept late work</option></select></label>
+      <label className="assignment-checkbox"><input name="allow_resubmission" type="checkbox" /> Allow students to resubmit</label>
+    </div><label className="material-description-label">Instructions<textarea name="instructions" rows={3} maxLength={20000} placeholder="What should students do?" /></label><label className="material-description-label">Description (optional)<textarea name="description" rows={2} maxLength={5000} placeholder="Extra context" /></label><div className="material-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Publishing…' : 'Publish assignment'}</Button><span>Student file uploads are private · Max 25 MB</span></div></form>}
+    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading assignments…</p></div> : assignments.length === 0 ? <div className="empty-state"><div className="empty-icon"><ClipboardList size={20} /></div><h2>No assignments yet</h2><p>{canManage ? 'Create an assignment above to get started.' : 'Your teacher has not published an assignment yet.'}</p></div> : <div className="assignment-layout"><nav className="assignment-list" aria-label="Assignments">{assignments.map(assignment => { const count = submissions.filter(row => row.assignment_id === assignment.id).length; return <button key={assignment.id} className={`assignment-list-item ${selected === assignment.id ? 'active' : ''}`} onClick={() => { setSelected(assignment.id); setError(''); setNotice('') }}><strong>{assignment.title}</strong><span>Due {new Date(assignment.due_at).toLocaleString()}</span><small>{canManage ? `${count} ${count === 1 ? 'submission' : 'submissions'}` : `${assignment.max_points} points`}</small></button> })}</nav>
+      {selectedAssignment && <article className="assignment-detail"><div className="assignment-detail-heading"><div><span className="section-kicker">{topics.find(topic => topic.id === selectedAssignment.topic_id)?.name ?? 'CLASS ASSIGNMENT'}</span><h3>{selectedAssignment.title}</h3></div><span className="classwork-count">{selectedAssignment.max_points} points</span></div><div className="assignment-meta"><span>Available {new Date(selectedAssignment.assigned_at).toLocaleString()}</span><span>Due {new Date(selectedAssignment.due_at).toLocaleString()}</span><span>{selectedAssignment.late_policy === 'reject_late' ? 'Late work not accepted' : selectedAssignment.late_policy === 'mark_late' ? 'Late work marked late' : 'Late work accepted'}</span></div>{selectedAssignment.description && <p className="assignment-description">{selectedAssignment.description}</p>}{selectedAssignment.instructions && <div className="assignment-instructions">{selectedAssignment.instructions}</div>}
+        {!canManage && <div className="assignment-student-work">{studentSubmission && <div className={`submission-status ${studentSubmission.status}`}><strong>{studentSubmission.status === 'returned' ? `Returned · ${studentSubmission.score}/${selectedAssignment.max_points} points` : 'Submitted'}</strong><span>Submitted {new Date(studentSubmission.submitted_at).toLocaleString()}{studentSubmission.is_late ? ' · Late' : ''}</span>{studentSubmission.feedback && <p>{studentSubmission.feedback}</p>}</div>}{studentSubmission && !selectedAssignment.allow_resubmission && studentSubmission.status !== 'returned' ? <p className="assignment-muted">Your work has been submitted.</p> : <form className="assignment-submit-form" onSubmit={event => void submitWork(event, selectedAssignment)}><h4>{studentSubmission ? 'Resubmit your work' : 'Your work'}</h4>{['text_response', 'any'].includes(selectedAssignment.submission_type) && <label>Text response<textarea name="response_text" rows={5} maxLength={20000} defaultValue={studentSubmission?.response_text ?? ''} placeholder="Write your response" /></label>}{['link_submission', 'any'].includes(selectedAssignment.submission_type) && <label>Link<input name="response_url" type="url" defaultValue={studentSubmission?.response_url ?? ''} placeholder="https://" /></label>}{['file_upload', 'any'].includes(selectedAssignment.submission_type) && <label>File upload<input name="submission_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx" />{studentSubmission?.file_name && <small>Current file: {studentSubmission.file_name}</small>}</label>}<Button disabled={busy}><FileUp size={14} /> {busy ? 'Submitting…' : 'Submit work'}</Button></form>}</div>}
+        {canManage && <div className="assignment-submissions"><h4>Student submissions <span>{selectedSubmissions.length}</span></h4>{selectedSubmissions.length === 0 ? <p className="assignment-muted">No students have submitted this assignment yet.</p> : selectedSubmissions.map(submission => <article className="assignment-submission-card" key={submission.id}><div className="assignment-submission-person"><strong>{personName(submission.student_id)}</strong><span>{new Date(submission.submitted_at).toLocaleString()}{submission.is_late ? ' · Late' : ''}</span></div>{submission.response_text && <p className="assignment-response-text">{submission.response_text}</p>}{submission.response_url && <a href={submission.response_url} target="_blank" rel="noreferrer">Open submitted link</a>}{submission.storage_path && <button className="assignment-file-link" onClick={() => void downloadSubmission(submission)}><Download size={14} /> {submission.file_name ?? 'Download file'} · {((submission.size_bytes ?? 0) / 1024 / 1024).toFixed(1)} MB</button>}<form className="assignment-grade-form" onSubmit={event => void returnGrade(event, submission, selectedAssignment)}><label>Score<input name="score" type="number" min="0" max={selectedAssignment.max_points} step="0.01" defaultValue={submission.score ?? ''} required /></label><label>Feedback<textarea name="feedback" rows={2} maxLength={10000} defaultValue={submission.feedback ?? ''} placeholder="Optional feedback for the student" /></label><Button size="sm" disabled={busy}><RotateCcw size={13} /> {submission.status === 'returned' ? 'Update returned grade' : 'Return grade'}</Button></form></article>)}</div>}
+      </article>}</div>}
+  </section>
+}

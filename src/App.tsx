@@ -1,0 +1,107 @@
+﻿import { useEffect, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, Users, X } from 'lucide-react'
+import { supabase, supabaseConfigured } from './lib/supabase'
+import { AuthScreen } from './components/AuthScreen'
+import { ResetPasswordPage } from './components/ResetPasswordPage'
+import { AdministrationPage } from './components/AdministrationPage'
+import { ClassesPage } from './components/ClassesPage'
+import { ClassroomPage } from './components/ClassroomPage'
+import './styles.css'
+
+type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; last_name: string; is_active: boolean }
+
+export function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!supabase) { setLoading(false); return }
+    let alive = true
+    supabase.auth.getSession().then(({ data, error: authError }) => {
+      if (!alive) return
+      if (authError) setError(authError.message)
+      setSession(data.session)
+      setLoading(false)
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (alive) { setSession(nextSession); setProfile(null); setError('') }
+    })
+    return () => { alive = false; listener.subscription.unsubscribe() }
+  }, [])
+
+  useEffect(() => {
+    if (!supabase || !session?.user) { setProfile(null); return }
+    let alive = true
+    supabase.from('profiles').select('id,role,first_name,last_name,is_active').eq('id', session.user.id).single()
+      .then(({ data, error: profileError }) => {
+        if (!alive) return
+        if (profileError) setError(profileError.message)
+        else setProfile(data as Profile)
+      })
+    return () => { alive = false }
+  }, [session])
+
+  if (!supabaseConfigured) return <SetupScreen />
+  if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
+  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='*' element={<AuthScreen onError={setError} error={error} />} /></Routes>
+  if (!profile) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
+  if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
+
+  const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'
+  const roleLabel = profile.role.replace('_', ' ')
+  const signOut = async () => { await supabase?.auth.signOut(); navigate('/') }
+  return <div className="app-shell">
+    {menuOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
+    <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
+      <div className="brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div><button className="icon-button sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Close navigation"><X size={18} /></button></div>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav className="side-nav">
+        <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
+        <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
+        {profile.role === 'super_admin' && <NavLink to="/administration" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Administration</NavLink>}
+        <span className="nav-muted"><CalendarDays size={18} />Calendar <small>Later phase</small></span>
+        <span className="nav-muted"><ChartNoAxesCombined size={18} />Reports <small>Later phase</small></span>
+      </nav>
+      <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><ShieldCheck size={18} /></div><strong>Your learning space</strong><p>Classes and records are protected by your account permissions.</p></div><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={signOut} aria-label="Sign out"><LogOut size={17} /></button></div></div>
+    </aside>
+    <main className="main-area">
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>Workspace</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
+      <Routes>
+        <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
+        <Route path="/classes" element={<ClassesPage profile={profile} />} />
+        <Route path="/classes/:classId" element={<ClassroomPage userId={profile.id} role={profile.role} />} />
+        <Route path="/administration" element={profile.role === 'super_admin' ? <AdministrationPage /> : <Navigate to="/" replace />} />
+        <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </main>
+  </div>
+}
+
+function SetupScreen() {
+  return <div className="setup-page"><div className="setup-card"><div className="brand setup-brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div></div><div className="setup-kicker">PHASE 1 · PROJECT CONNECTION</div><h1>Connect your Supabase project</h1><p>Quorvia is ready for your project credentials. Add the two browser-safe values below to a local <code>.env</code> file.</p><div className="env-block"><span>VITE_SUPABASE_URL=https://…</span><span>VITE_SUPABASE_ANON_KEY=…</span></div><ol><li>Check that <code>.env</code> contains the Supabase project URL and publishable key.</li><li>Run the numbered SQL files in <code>supabase/</code>.</li><li>Restart the development server.</li></ol><div className="setup-note"><ShieldCheck size={18} /><span>Use the anon/publishable key only. Never put a service-role key in frontend configuration.</span></div></div></div>
+}
+
+function Dashboard({ profile, name, email }: { profile: Profile; name: string; email: string }) {
+  const [classCount, setClassCount] = useState<number | null>(null)
+  const [loadError, setLoadError] = useState('')
+  useEffect(() => {
+    if (!supabase) return
+    supabase.from('classes').select('id', { count: 'exact', head: true }).then(({ count, error }) => {
+      if (error) setLoadError(error.message); else setClassCount(count ?? 0)
+    })
+  }, [])
+  const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'
+  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR QUORVIA WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}<span className="wave">✳</span></h1><p>Your academic space is ready. Here’s a clear view of where things stand.</p></div><div className="date-card"><CalendarDays size={18} /><div><span>TODAY</span><b>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(new Date())}</b></div></div></div><div className="stat-grid"><div className="stat-card"><div className="stat-top"><span>MY CLASSES</span><div className="stat-icon indigo"><BookOpen size={18} /></div></div><strong>{classCount === null ? '—' : classCount}</strong><p>{profile.role === 'student' ? 'Classes you’re enrolled in' : 'Classes in your workspace'}</p><NavLink to="/classes" className="card-link">View classes <ArrowRight size={15} /></NavLink></div><div className="stat-card stat-card-soft"><div className="stat-top"><span>ACCOUNT TYPE</span><div className="stat-icon violet"><Users size={18} /></div></div><strong className="role-value">{profile.role.replace('_', ' ')}</strong><p>Access follows your assigned role</p><div className="card-foot-note"><ShieldCheck size={14} /> Role protected by database policy</div></div><div className="stat-card stat-card-dark"><div className="stat-top"><span>WORKSPACE STATUS</span><div className="stat-icon dark-icon"><Settings2 size={18} /></div></div><strong className="connected-value"><i /> Connected</strong><p>Secure link to your Supabase project</p><div className="card-foot-note">Your data is up to date</div></div></div>{loadError && <div className="inline-error" role="alert">Could not load class totals: {loadError}</div>}<div className="dashboard-lower"><section className="panel next-panel"><div className="panel-heading"><div><span className="section-kicker">GETTING STARTED</span><h2>Your learning space</h2></div><span className="panel-mark"><GraduationCap size={19} /></span></div><p className="panel-description">Quorvia brings your classes and academic tools together. Your available classes will appear here as your workspace grows.</p><NavLink to="/classes" className="button button-secondary">Explore my classes <ArrowRight size={16} /></NavLink><div className="panel-decoration"><div /><div /><div /></div></section><section className="panel checklist-panel"><div className="panel-heading"><div><span className="section-kicker">ACCOUNT</span><h2>Profile overview</h2></div><div className="profile-large">{name.slice(0, 1).toUpperCase()}</div></div><div className="profile-detail"><span>NAME</span><b>{name}</b></div><div className="profile-detail"><span>EMAIL</span><b>{email || 'No email available'}</b></div><div className="profile-detail"><span>ROLE</span><b className="role-pill">{profile.role.replace('_', ' ')}</b></div></section></div></div>
+}
+
+
+
+
+

@@ -1,0 +1,52 @@
+﻿# Quorvia
+
+Quorvia is a responsive learning and assessment platform. This repository is being built in the phases described in the project brief.
+
+## Phase 1 setup
+
+### Requirements
+- Node.js 20 or newer
+- A Supabase project
+
+### Database
+1. In Supabase Dashboard, open **SQL Editor**.
+2. Run the numbered scripts in [`supabase/README.md`](supabase/README.md), one at a time and in order.
+3. Create an account in Quorvia. New accounts start as students.
+4. If the account is a teacher or initial super admin, promote it using the trusted owner query documented in the Supabase setup guide.
+
+### Web app
+1. The local `.env` file is already configured for this Supabase project.
+2. If you replace `.env`, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`; a Supabase publishable key is supported.
+3. Never put a service-role key in `.env` values prefixed with `VITE_` or any frontend code.
+4. Install and start:
+
+       npm install
+       npm run dev
+
+5. Open the local URL printed by Vite. Supabase Auth email confirmation settings determine whether signup signs in immediately or asks the user to confirm by email.
+
+## Current implementation
+
+Quorvia includes Supabase Auth, student signup with school ID, super-admin teacher invitations, role-protected administration, class creation/enrollment, and class Stream, Classwork, and People views. Classwork supports private file uploads and shared links. Features require their corresponding numbered SQL steps; see `supabase/README.md`. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for scope and next steps.
+
+## Current app scope
+
+The app now includes student self-signup with Student ID, teacher invitations through a server function, audited role/account management, class Stream/Work/People tabs, and private class materials. Apply SQL steps 1–10 and deploy the invite function before using the complete flow.
+
+For password recovery, add the app origin (for local development, `http://localhost:5173`) and the `/reset-password` redirect URL to Supabase Auth URL configuration. Add your deployed app URL before production use.
+
+## Phase 2 work now available
+
+The super-admin administration screen manages academic terms, subjects, account roles/status, classes, enrollment requests, and teacher invitations. Sensitive account and class actions use server-side functions with audit records.
+
+
+## Admin invitations
+
+The admin screen can invite teacher accounts with the `invite-user` Supabase Edge Function. Students create their own student account. Deploy it with the Supabase CLI from the project folder and configure its server-only values:
+
+    supabase functions deploy invite-user
+    supabase secrets set APP_ORIGIN=https://your-app-domain.example
+
+Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to the function runtime. Never add the service-role secret to `.env` or frontend code. For local development, set `APP_ORIGIN` to the local app origin used in the browser. Add the same redirect URL in Supabase Auth URL configuration so invite links return to the app.
+
+
