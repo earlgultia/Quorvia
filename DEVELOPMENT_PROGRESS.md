@@ -18,7 +18,7 @@
 - [x] Add/remove academic years and set the current year.
 - [x] Add/remove subjects.
 - [x] Add/remove semesters and grading periods with date-boundary validation.
-- [ ] Edit academic years and subjects.
+- [x] Edit academic years and subjects.
 - [x] Manage existing account roles and active status through audited admin RPC; filter and export accounts as CSV.
 - [x] Student self-signup requires Student ID, first name, and last name; middle name is optional.
 - [x] Teacher invitations are super-admin-only through a server-verified Edge Function.
