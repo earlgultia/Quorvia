@@ -1,0 +1,119 @@
+import { useEffect, useMemo, useState } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, FileText } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
+
+type ClassRow = { id: string; name: string; section: string | null }
+type AssignmentRow = { id: string; class_id: string; title: string; due_at: string; published_at: string | null }
+type QuizRow = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string; published_at: string | null }
+type CalendarEvent = { id: string; classId: string; className: string; title: string; kind: 'assignment' | 'quiz' | 'exam'; label: string; at: string; draft: boolean }
+
+const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+const monthLabel = (date: Date) => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(date)
+
+export function CalendarPage({ userId, role }: { userId: string; role: 'teacher' | 'student' }) {
+  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+  const [classes, setClasses] = useState<ClassRow[]>([])
+  const [events, setEvents] = useState<CalendarEvent[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [selectedDay, setSelectedDay] = useState(() => dateKey(new Date()))
+
+  useEffect(() => {
+    const client = supabase
+    if (!client) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    let active = true
+    const start = new Date(month.getFullYear(), month.getMonth(), 1)
+    const end = new Date(month.getFullYear(), month.getMonth() + 1, 0, 23, 59, 59, 999)
+    setLoading(true)
+    setError('')
+
+    const load = async () => {
+      const { data: classRows, error: classError } = await client.from('classes').select('id,name,section').order('name')
+      if (classError) throw classError
+      const visibleClasses = (classRows ?? []) as ClassRow[]
+      if (!active) return
+      setClasses(visibleClasses)
+      if (!visibleClasses.length) { setEvents([]); setLoading(false); return }
+
+      const classIds = visibleClasses.map(item => item.id)
+      const [assignmentResult, quizResult] = await Promise.all([
+        client.from('assignments').select('id,class_id,title,due_at,published_at')
+          .in('class_id', classIds).gte('due_at', start.toISOString()).lte('due_at', end.toISOString())
+          .is('archived_at', null).order('due_at'),
+        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at,published_at')
+          .in('class_id', classIds).lte('opens_at', end.toISOString()).gte('closes_at', start.toISOString())
+          .is('archived_at', null).order('opens_at'),
+      ])
+      if (assignmentResult.error) throw assignmentResult.error
+      if (quizResult.error) throw quizResult.error
+      if (!active) return
+
+      const classNames = new Map(visibleClasses.map(item => [item.id, `${item.name}${item.section ? ` · ${item.section}` : ''}`]))
+      const nextEvents: CalendarEvent[] = []
+      for (const assignment of (assignmentResult.data ?? []) as AssignmentRow[]) {
+        nextEvents.push({ id: `assignment-${assignment.id}`, classId: assignment.class_id, className: classNames.get(assignment.class_id) ?? 'Class', title: assignment.title, kind: 'assignment', label: 'Due', at: assignment.due_at, draft: role === 'teacher' && !assignment.published_at })
+      }
+      for (const quiz of (quizResult.data ?? []) as QuizRow[]) {
+        const kind = quiz.activity_type
+        const className = classNames.get(quiz.class_id) ?? 'Class'
+        if (new Date(quiz.opens_at) >= start && new Date(quiz.opens_at) <= end) nextEvents.push({ id: `open-${quiz.id}`, classId: quiz.class_id, className, title: quiz.title, kind, label: 'Opens', at: quiz.opens_at, draft: role === 'teacher' && !quiz.published_at })
+        if (new Date(quiz.closes_at) >= start && new Date(quiz.closes_at) <= end) nextEvents.push({ id: `close-${quiz.id}`, classId: quiz.class_id, className, title: quiz.title, kind, label: 'Closes', at: quiz.closes_at, draft: role === 'teacher' && !quiz.published_at })
+      }
+      setEvents(nextEvents.sort((a, b) => a.at.localeCompare(b.at)))
+      setLoading(false)
+    }
+
+    void load().catch(loadError => {
+      if (!active) return
+      setError(loadError instanceof Error ? loadError.message : 'Could not load the class calendar.')
+      setEvents([])
+      setLoading(false)
+    })
+    return () => { active = false }
+  }, [month, role, userId])
+
+  const calendarDays = useMemo(() => {
+    const firstDay = new Date(month.getFullYear(), month.getMonth(), 1)
+    const start = new Date(firstDay.getFullYear(), firstDay.getMonth(), 1 - firstDay.getDay())
+    return Array.from({ length: 42 }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index))
+  }, [month])
+  const eventsByDay = useMemo(() => {
+    const grouped = new Map<string, CalendarEvent[]>()
+    for (const event of events) grouped.set(dateKey(new Date(event.at)), [...(grouped.get(dateKey(new Date(event.at))) ?? []), event])
+    return grouped
+  }, [events])
+  const currentEvents = eventsByDay.get(selectedDay) ?? []
+  const moveMonth = (step: number) => {
+    const next = new Date(month.getFullYear(), month.getMonth() + step, 1)
+    setMonth(next)
+    setSelectedDay(dateKey(next))
+  }
+  const todayKey = dateKey(new Date())
+
+  return <div className="page-content calendar-page">
+    <div className="calendar-page-heading"><div><span className="section-kicker">YOUR CLASS SCHEDULE</span><h1>Calendar</h1><p>Keep assignment deadlines and assessment windows in view.</p></div><span className="calendar-page-mark"><CalendarDays size={21} /></span></div>
+    {error && <div className="inline-error" role="alert">{error}</div>}
+    <section className="calendar-panel" aria-label="Monthly class calendar">
+      <div className="calendar-toolbar"><div><span className="calendar-month-caption">MONTH VIEW</span><h2>{monthLabel(month)}</h2></div><div className="calendar-controls"><button type="button" onClick={() => moveMonth(-1)} aria-label="Previous month"><ChevronLeft size={18} /></button><button type="button" className="calendar-today-button" onClick={() => { const now = new Date(); const first = new Date(now.getFullYear(), now.getMonth(), 1); setMonth(first); setSelectedDay(dateKey(now)) }}>Today</button><button type="button" onClick={() => moveMonth(1)} aria-label="Next month"><ChevronRight size={18} /></button></div></div>
+      <div className="calendar-grid calendar-weekdays" aria-hidden="true">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day}>{day}</span>)}</div>
+      <div className="calendar-grid calendar-days">{calendarDays.map(day => {
+        const key = dateKey(day)
+        const dayEvents = eventsByDay.get(key) ?? []
+        const inMonth = day.getMonth() === month.getMonth()
+        return <button type="button" key={key} className={`calendar-day ${inMonth ? '' : 'is-outside'} ${key === selectedDay ? 'is-selected' : ''} ${key === todayKey ? 'is-today' : ''}`} onClick={() => setSelectedDay(key)} aria-pressed={key === selectedDay}>
+          <span className="calendar-day-number">{day.getDate()}</span>
+          <span className="calendar-day-events">{dayEvents.slice(0, 2).map(event => <i key={event.id} className={`calendar-dot is-${event.kind}`} title={`${event.label}: ${event.title}`} />)}{dayEvents.length > 2 && <small>+{dayEvents.length - 2}</small>}</span>
+        </button>
+      })}</div>
+      <div className="calendar-legend"><span><i className="is-assignment" /> Assignment due</span><span><i className="is-quiz" /> Quiz window</span><span><i className="is-exam" /> Exam window</span></div>
+    </section>
+    <section className="calendar-agenda"><div className="calendar-agenda-heading"><div><span className="section-kicker">DAY AGENDA</span><h2>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(`${selectedDay}T12:00:00`))}</h2></div><span className="calendar-agenda-count">{currentEvents.length} {currentEvents.length === 1 ? 'item' : 'items'}</span></div>
+      {loading ? <div className="calendar-empty"><span className="loading-mark" /><p>Loading your class schedule…</p></div> : currentEvents.length ? <div className="calendar-agenda-list">{currentEvents.map(event => {
+        const Icon = event.kind === 'assignment' ? FileText : ClipboardCheck
+        return <Link className={`calendar-agenda-item is-${event.kind}`} to={`/classes/${event.classId}`} key={event.id}><span className="calendar-agenda-icon"><Icon size={17} /></span><span className="calendar-agenda-copy"><strong>{event.title}</strong><small>{event.className}{event.draft ? ' · Draft' : ''}</small></span><span className="calendar-agenda-time"><b>{event.label}</b><small><Clock3 size={12} />{new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(event.at))}</small></span></Link>
+      })}</div> : <div className="calendar-empty"><span className="calendar-empty-icon"><CalendarDays size={20} /></span><p>No assignments or assessments scheduled for this day.</p></div>}
+    </section>
+    {!classes.length && !loading && !error && <div className="calendar-no-classes">Your classes will appear here once you join a class or create one.</div>}
+  </div>
+}

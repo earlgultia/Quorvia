@@ -20,6 +20,7 @@
 - [x] Add/remove semesters and grading periods with date-boundary validation.
 - [x] Edit academic years and subjects.
 - [x] Manage existing account roles and active status through audited admin RPC; filter and export accounts as CSV.
+- [x] Super admins have a dedicated audit-log page with actor names, action filters, search, expandable event details, and paginated loading.
 - [x] Student self-signup requires Student ID, first name, and last name; middle name is optional.
 - [x] Teacher invitations are super-admin-only through a server-verified Edge Function.
 - [ ] Deploy the invite function and verify email delivery/role assignment in Supabase.
@@ -38,24 +39,47 @@
 - [x] Phase 4: written-response questions and teacher grading for mixed objective/written quizzes and exams.
 - [x] Phase 4: true/false question authoring, validation, autosave, and secure scoring.
 - [x] Phase 4: teachers can set the default question order before publishing timed assessments.
-- [ ] Phase 4 remaining: additional question types and richer assessment authoring.
+- [x] Phase 4: teachers can search and filter the class question bank by prompt, topic, and question type, see selected question totals, and select from filtered results while preserving the full ordered assessment.
+- [x] Phase 4: teachers can atomically create, edit, publish, or discard timed assessment drafts; drafts remain hidden from students until published (SQL step 32).
+- [x] Phase 4: students see answered-question progress and can review unanswered items before manually submitting a timed assessment.
+- [x] Phase 4: students can jump directly between assessment questions with accessible question navigation that marks answered items (no SQL change).
+- [x] Phase 4: each answered assessment question shows its save state so students can see if an answer is saved, pending, or needs retrying.
+- [x] Phase 4: teachers can opt short-answer questions into case-insensitive exact-match grading; all other written responses remain teacher-graded (SQL step 33).
+- [x] Phase 4: teachers can create multiple-select questions; student selections autosave and restore, with private answer keys and server-side exact-set scoring (SQL step 34).
+- [x] Phase 4: teachers can create numeric-response questions with an optional tolerance; accepted values stay private and scoring is server-side (SQL step 35).
+- [ ] Phase 4 remaining: additional question types and authoring refinements.
 - [x] Phase 5 started: server-side exam answer autosave, response restoration on resume, and deterministic question order randomization.
 - [x] Phase 5: database guards lock published quiz/exam settings and question lists while preserving student attempt history (SQL step 17).
 - [x] Phase 5: timed-out attempts retain autosaved scores and written answers for grading, and finalize automatically when a class is opened (SQL step 18).
+- [x] Phase 5: source question prompts, options, and answer keys cannot be changed after a linked assessment is published or has attempt history (SQL step 28).
+- [x] Phase 5: the attempt question RPC rejects expired attempts so timed assessment content cannot be retrieved after the server deadline (SQL step 29).
 - [ ] Phase 5 remaining: broader attempt security controls and optional proctoring.
 - [x] Phase 6 started: timed attendance sessions with rotating check-in codes, QR check-in links, enrollment checks, rate limits, and teacher attendance views (SQL step 19).
 - [x] Phase 6: completed-session present/absent reports, date filtering, summary totals, and CSV export (SQL step 20).
-- [ ] Phase 6 remaining: attendance summaries by academic period and broader reporting.
+- [x] Phase 6: teacher and super-admin attendance summaries by configured grading period, with session totals, present/absent totals, and attendance rate (SQL step 27).
+- [x] Phase 6: students can filter and export private class attendance history, including absences only after joining the class (SQL step 30).
+- [x] Phase 6: student dashboard summarizes attendance across currently enrolled classes, with present/absent totals, rate, and latest session (SQL step 31).
+- [ ] Phase 6 remaining: broader reporting refinements.
 - [x] Phase 7 started: class-wide weighted assignment/assessment gradebook, school grade-band calculations, and private teacher-published grade snapshots (SQL step 21).
 - [x] Phase 7: assign work to academic grading periods and calculate, publish, and view period-specific grades; retain an all-period gradebook view (SQL step 22).
 - [ ] Phase 7 remaining: additional calculation rules and broader grade publishing controls.
+- [x] Phase 7: teachers see a release summary of student count, grades ready, pending work, grading period, and weighting before publishing.
 - [x] Phase 7: gradebook, calculations, and grade publishing.
 - [x] Super-admin workspace with a dedicated overview, role-based navigation, and direct links to academic setup, classes/enrollment, user access, and grading policy.
 - [x] Super-admin sidebar destinations open separate pages for academic setup, classes/enrollment, user accounts, school policy, profile, and settings.
 - [x] User accounts has a landing page and separate directories for teachers, students, super admins, plus a dedicated teacher invitations page.
 - [x] Super admins can create classes and assign active teachers through an audited database function (SQL step 23).
-- [ ] Phase 8: student portal and academic records.
-- [ ] Phase 9: reports, exports, notifications, and hardening.
+- [x] Phase 8 started: student and teacher calendar with monthly deadlines plus a student dashboard preview of the next 30 days.
+- [x] Phase 8: private student academic records across classes and grading periods (SQL step 24).
+- [x] Phase 8: student dashboard shows the latest published overall grade by class, a class-average snapshot, passing totals, and direct links to each class result.
+- [x] Phase 8: students can view a grading-period grade trend for a selected class when at least two period grades are published.
+- [x] Phase 8: students can print the currently filtered academic records or save them as PDF, alongside CSV export.
+- [ ] Phase 8 remaining: broader student portal refinements.
+- [x] Phase 9 started: teachers have a cross-class attendance report with date filters, status summaries, and CSV export (uses SQL step 20).
+- [x] Phase 9: active super admins can review attendance records across school classes (SQL step 25).
+- [x] Phase 9: students receive in-app alerts for class posts, assignments, quizzes/exams, and published grades (SQL step 26).
+- [x] Phase 9 hardening: notification read access is limited to the owning account, scheduled assignments do not alert early, and notification load failures have a retry state.
+- [ ] Phase 9 remaining: apply SQL step 26 and verify notifications in the connected Supabase project.
 
 Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, and 23 and verify them in Supabase.
 

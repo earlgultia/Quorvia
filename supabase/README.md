@@ -25,6 +25,18 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 21. `21_class_gradebook.sql` — calculates weighted class grades from returned assignments and completed quizzes/exams, applies the school grading scale, and publishes private student grade snapshots.
 22. `22_grading_period_gradebook.sql` — assigns classwork to a semester grading period and calculates, publishes, and displays grades separately by period while retaining an all-period view.
 23. `23_admin_class_creation.sql` — lets active super admins create a class, assign an active teacher, and record the action in the audit log.
+24. `24_student_academic_records.sql` — returns only the signed-in active student's published grade records across classes and grading periods.
+25. `25_school_attendance_reports.sql` — returns school-wide present/absent records only to active super admins, with optional date filters.
+26. `26_notifications.sql` — adds private in-app notifications for newly published class posts, assignments, quizzes/exams, and grade releases. Students see only their own alerts and can mark them read.
+27. `27_attendance_period_summaries.sql` — adds permission-checked attendance aggregates for each grading period, for an assigned teacher's class or the whole school for super admins.
+28. `28_lock_published_question_bank_entries.sql` — locks the source question content and answer key once it is used by a published assessment or one with attempt history, preserving live assessment integrity.
+29. `29_attempt_question_deadline_guard.sql` — prevents resuming or retrieving an attempt's questions after its server-controlled deadline; expired responses are finalized by the normal class refresh flow.
+30. `30_student_attendance_history.sql` — provides students with their own completed-session attendance history in each class, including absences only for sessions held after enrollment.
+31. `31_student_attendance_summary.sql` — adds an active student's private all-class attendance totals and rate for the dashboard.
+32. `32_save_quiz_drafts.sql` — atomically creates or updates an unpublished assessment and replaces its ordered question list after validating class access, grading period, topics, and question ownership.
+33. `33_exact_match_written_autograding.sql` — optionally grades short answers against a private accepted response using case-insensitive exact matching; other written answers remain pending for teacher grading.
+34. `34_multiple_select_questions.sql` — adds multiple-select question authoring, private answer keys, answer restoration, and server-side all-or-nothing scoring for quiz and exam attempts.
+35. `35_numeric_response_questions.sql` — adds numeric-response questions with configurable tolerance, private accepted values, autosave, and server-side automatic scoring.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

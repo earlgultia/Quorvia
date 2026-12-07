@@ -17,6 +17,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [historyRefresh, setHistoryRefresh] = useState(0)
   const [clock, setClock] = useState(Date.now())
   const handledLink = useRef('')
 
@@ -71,7 +72,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     if (checkError) { setError(checkError.message); return }
     const result = data as { success: boolean; message: string }
     if (!result.success) { setError(result.message); return }
-    setNotice(result.message); formElement.reset(); await load()
+    setNotice(result.message); setHistoryRefresh(value => value + 1); formElement.reset(); await load()
   }
 
   useEffect(() => {
@@ -86,7 +87,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
         if (checkError) setError(checkError.message)
         else {
           const result = data as { success: boolean; message: string }
-          if (result.success) setNotice(result.message); else setError(result.message)
+          if (result.success) { setNotice(result.message); setHistoryRefresh(value => value + 1) } else setError(result.message)
         }
       }
       setBusy(false); onCheckinLinkConsumed(); await load()
@@ -135,6 +136,52 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
       <div className="attendance-session-heading"><div><span className={`attendance-status ${isOpen(session) ? 'open' : ''}`}><i /> {isOpen(session) ? 'Session open' : session.ended_at ? 'Ended by teacher' : 'Session closed'}</span><h3>{session.title}</h3><p>Closes {new Date(session.expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {session.present_count} present</p></div><span className="attendance-session-date">{new Date(session.starts_at).toLocaleDateString()}</span></div>
       {canManage ? <>{isOpen(session) && session.current_code && <div className="attendance-code-display"><span>SCAN TO CHECK IN</span><AttendanceQr classId={classId} sessionId={session.id} code={session.current_code} /><span className="attendance-code-backup-label">Or enter the rotating code</span><strong aria-label={`Current code ${session.current_code}`}>{session.current_code}</strong><small><RefreshCw size={12} /> Refreshes in {secondsToCodeRefresh}s</small></div>}<div className="attendance-roster">{session.attendees.length ? session.attendees.map(student => <div className="attendance-roster-row" key={student.student_id}><span className="attendance-person-icon"><UserRound size={14} /></span><div><strong>{[student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ')}</strong><small>{student.student_number ? `ID ${student.student_number}` : 'Student'}</small></div><time>{new Date(student.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>) : <p className="attendance-no-records">No students have checked in yet.</p>}</div>{isOpen(session) && <Button variant="outline" size="sm" disabled={busy} onClick={() => void endSession(session)}><LockKeyhole size={14} /> End session</Button>}</> : session.my_checked_in_at ? <div className="attendance-checked-in"><CheckCircle2 size={18} /><span><strong>You are checked in</strong><small>{new Date(session.my_checked_in_at).toLocaleString()}</small></span></div> : isOpen(session) ? <form className="attendance-checkin" onSubmit={event => void checkIn(event, session)}><label>6-digit code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} minLength={6} required placeholder="000000" aria-label="6-digit attendance code" /></label><Button disabled={busy}>Check in</Button></form> : <p className="attendance-closed-note">This session is closed. Ask your teacher if you were unable to check in.</p>}
     </article>)}</div>}
+    {!canManage && <StudentAttendanceHistory classId={classId} refreshKey={historyRefresh} />}
+  </section>
+}
+
+type StudentAttendanceRow = { session_id: string; session_title: string; session_started_at: string; attendance_status: 'present' | 'absent'; checked_in_at: string | null }
+
+function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; refreshKey: number }) {
+  const [rows, setRows] = useState<StudentAttendanceRow[]>([])
+  const [fromDate, setFromDate] = useState('')
+  const [throughDate, setThroughDate] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    let active = true
+    setLoading(true)
+    supabase.rpc('get_student_class_attendance_history', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
+      .then(({ data, error: requestError }) => {
+        if (!active) return
+        if (requestError) { setError(requestError.message); setRows([]) }
+        else { setError(''); setRows((data ?? []) as StudentAttendanceRow[]) }
+        setLoading(false)
+      })
+    return () => { active = false }
+  }, [classId, refreshKey, fromDate, throughDate])
+
+  const present = rows.filter(row => row.attendance_status === 'present').length
+  const absent = rows.length - present
+  const exportCsv = () => {
+    const cell = (value: unknown) => {
+      let text = String(value ?? '')
+      if (/^[\s]*[=+@\-]/.test(text)) text = `'${text}`
+      return `"${text.replaceAll('"', '""')}"`
+    }
+    const values = [['Date', 'Session', 'Status', 'Checked in'], ...rows.map(row => [new Date(row.session_started_at).toLocaleString(), row.session_title, row.attendance_status, row.checked_in_at ? new Date(row.checked_in_at).toLocaleString() : ''])]
+    const url = URL.createObjectURL(new Blob([`\uFEFF${values.map(row => row.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a'); link.href = url; link.download = `quorvia-my-attendance-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(url)
+  }
+
+  return <section className="attendance-student-history"><header><div><span className="section-kicker">MY CLASS RECORD</span><h3>Attendance history</h3><p>Sessions held after your class enrollment.</p></div><Button size="sm" variant="outline" disabled={!rows.length} onClick={exportCsv}><Download size={13} /> Export</Button></header>
+    <div className="attendance-student-history-filters"><label>From<input type="date" value={fromDate} onChange={event => { const next = event.target.value; setFromDate(next); if (throughDate && throughDate < next) setThroughDate(next) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><button type="button" disabled={!fromDate && !throughDate} onClick={() => { setFromDate(''); setThroughDate('') }}>Clear dates</button></div>
+    {error ? <div className="attendance-student-history-empty attendance-student-history-error">Could not load your history. {error.includes('get_student_class_attendance_history') ? 'Apply SQL step 30 from the supabase folder.' : error}</div>
+      : loading ? <div className="attendance-student-history-empty"><span className="loading-mark" />Loading your attendance history…</div>
+        : rows.length ? <><div className="attendance-student-history-stats"><div><span>SESSIONS</span><strong>{rows.length}</strong></div><div><span>PRESENT</span><strong className="present">{present}</strong></div><div><span>ABSENT</span><strong className="absent">{absent}</strong></div><div><span>ATTENDANCE</span><strong>{Math.round(present / rows.length * 100)}%</strong></div></div><div className="attendance-student-history-list">{rows.map(row => <article key={row.session_id}><span className={`attendance-student-history-status ${row.attendance_status}`}>{row.attendance_status}</span><div><strong>{row.session_title}</strong><small>{new Date(row.session_started_at).toLocaleString()}</small></div><span className="attendance-student-checkin">{row.checked_in_at ? `Checked in ${new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'No check-in recorded'}</span></article>)}</div></>
+          : <div className="attendance-student-history-empty"><CalendarCheck2 size={18} /><strong>{fromDate || throughDate ? 'No sessions in this date range' : 'No completed sessions yet'}</strong><span>{fromDate || throughDate ? 'Try a wider range or clear the date filters.' : 'Your attendance history will appear after a session ends.'}</span></div>}
   </section>
 }
 

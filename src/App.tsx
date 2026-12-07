@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, UserRound, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { AuthScreen } from './components/AuthScreen'
 import { LandingPage } from './components/LandingPage'
@@ -13,7 +13,16 @@ import { AdminClassControls } from './components/AdminClassControls'
 import { GradingPolicy } from './components/GradingPolicy'
 import { AdminUsersHome, AdminUsersSection } from './components/AdminUsersPage'
 import { ClassesPage } from './components/ClassesPage'
+import { CalendarPage } from './components/CalendarPage'
+import { AcademicRecordsPage } from './components/AcademicRecordsPage'
+import { StudentUpcomingWork } from './components/StudentUpcomingWork'
+import { StudentAcademicSnapshot } from './components/StudentAcademicSnapshot'
+import { StudentAttendanceSnapshot } from './components/StudentAttendanceSnapshot'
+import { AdminAuditPage } from './components/AdminAuditPage'
+import { TeacherReportsPage } from './components/TeacherReportsPage'
+import { AdminReportsPage } from './components/AdminReportsPage'
 import { ClassroomPage } from './components/ClassroomPage'
+import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
 import './styles.css'
 
@@ -119,10 +128,12 @@ export function App() {
           <NavLink to="/admin/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />Classes & enrollment</NavLink>
           <NavLink to="/admin/users" onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
           <NavLink to="/admin/policy" onClick={() => setMenuOpen(false)}><ShieldCheck size={18} />School policy</NavLink>
+          <NavLink to="/admin/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
+          <NavLink to="/admin/audit" onClick={() => setMenuOpen(false)}><ClipboardList size={18} />Audit log</NavLink>
         </> : <>
           <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
-          <span className="nav-muted"><CalendarDays size={18} />Calendar <small>Later phase</small></span>
-          <span className="nav-muted"><ChartNoAxesCombined size={18} />Reports <small>Later phase</small></span>
+          <NavLink to="/calendar" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
+          <NavLink to="/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
         </>}
         <NavLink to="/profile" onClick={() => setMenuOpen(false)}><UserRound size={18} />Profile</NavLink>
         <NavLink to="/settings" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Settings</NavLink>
@@ -130,12 +141,14 @@ export function App() {
       <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><ShieldCheck size={18} /></div><strong>Your learning space</strong><p>Classes and records are protected by your account permissions.</p></div><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} /><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
       <Routes>
         <Route path="/terms" element={<LegalPage kind="terms" />} />
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
         <Route path="/classes" element={<ClassesPage profile={profile} />} />
+        <Route path="/calendar" element={profile.role === 'super_admin' ? <Navigate to="/" replace /> : <CalendarPage userId={profile.id} role={profile.role} />} />
+        <Route path="/reports" element={profile.role === 'student' ? <AcademicRecordsPage userId={profile.id} /> : profile.role === 'teacher' ? <TeacherReportsPage userId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/classes/:classId" element={<ClassroomPage userId={profile.id} role={profile.role} />} />
         <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} />} />
         <Route path="/settings" element={<ResetPasswordPage hasSession />} />
@@ -144,6 +157,8 @@ export function App() {
         <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminUsersHome /> : <Navigate to="/" replace />} />
         <Route path="/admin/users/:view" element={profile.role === 'super_admin' ? <AdminUsersSection currentUserId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/admin/policy" element={profile.role === 'super_admin' ? <AdminSectionPage title="School grading policy" description="Set the school-wide passing threshold and grade bands used by class gradebooks."><GradingPolicy /></AdminSectionPage> : <Navigate to="/" replace />} />
+        <Route path="/admin/reports" element={profile.role === 'super_admin' ? <AdminReportsPage /> : <Navigate to="/" replace />} />
+        <Route path="/admin/audit" element={profile.role === 'super_admin' ? <AdminAuditPage /> : <Navigate to="/" replace />} />
         <Route path="/administration" element={profile.role === 'super_admin' ? <Navigate to="/admin/academic" replace /> : <Navigate to="/" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -187,6 +202,7 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
       {isStudent ? <section className="student-next-panel"><div className="student-next-icon"><BookOpen size={20} /></div><div className="student-next-copy"><span className="section-kicker">MY LEARNING SPACE</span><h2>{classCount === 0 ? 'Join a class to get started' : 'Your classes, all in one place'}</h2><p>{classCount === null ? 'Loading your class information...' : classCount === 0 ? 'Use the class code from your teacher to join and see your coursework.' : `${classCount} ${classCount === 1 ? 'class' : 'classes'} available. Open your classes to view updates, assignments, and quizzes.`}</p></div><NavLink to="/classes" className="student-next-link">{classCount === 0 ? 'Join a class' : 'Open classes'} <ArrowRight size={16} /></NavLink></section> : <section className="panel next-panel"><div className="panel-heading"><div><span className="section-kicker">GETTING STARTED</span><h2>Your learning space</h2></div><span className="panel-mark"><GraduationCap size={19} /></span></div><p className="panel-description">Quorvia brings your classes and academic tools together. Your available classes will appear here as your workspace grows.</p><NavLink to="/classes" className="button button-secondary">Explore my classes <ArrowRight size={16} /></NavLink><div className="panel-decoration"><div /><div /><div /></div></section>}
       {!isStudent && <section className="panel checklist-panel"><div className="panel-heading"><div><span className="section-kicker">ACCOUNT</span><h2>Profile overview</h2></div><div className="profile-large">{name.slice(0, 1).toUpperCase()}</div></div><div className="profile-detail"><span>NAME</span><b>{name}</b></div><div className="profile-detail"><span>EMAIL</span><b>{email || 'No email available'}</b></div><div className="profile-detail"><span>ROLE</span><b className="role-pill">{profile.role.replace('_', ' ')}</b></div></section>}
     </div>
+    {isStudent && <><StudentUpcomingWork userId={profile.id} /><StudentAttendanceSnapshot userId={profile.id} /><StudentAcademicSnapshot userId={profile.id} /></>}
   </div>
 }
 
