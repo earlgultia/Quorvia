@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { CalendarCheck2, CheckCircle2, Download, LockKeyhole, QrCode, RefreshCw, UserRound } from 'lucide-react'
+import { Camera, CalendarCheck2, CheckCircle2, Download, LockKeyhole, QrCode, RefreshCw, UserRound, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { makeQrMatrix, uuidToShortId } from '../lib/qr'
+import { makeQrMatrix, shortIdToUuid, uuidToShortId } from '../lib/qr'
 import { Button } from './ui/button'
 
 type Attendee = { student_id: string; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; checked_in_at: string }
@@ -18,6 +18,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [historyRefresh, setHistoryRefresh] = useState(0)
+  const [scanSessionId, setScanSessionId] = useState<string | null>(null)
   const [clock, setClock] = useState(Date.now())
   const handledLink = useRef('')
 
@@ -73,6 +74,33 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     const result = data as { success: boolean; message: string }
     if (!result.success) { setError(result.message); return }
     setNotice(result.message); setHistoryRefresh(value => value + 1); formElement.reset(); await load()
+  }
+
+  const checkInQr = async (session: AttendanceSession, scannedValue: string) => {
+    if (!supabase) return
+    try {
+      const scannedUrl = new URL(scannedValue)
+      const [shortSession, code, extra] = (scannedUrl.searchParams.get('a') ?? '').split('.')
+      const shortClass = scannedUrl.searchParams.get('c')
+      if (!shortSession || !shortClass || !code || extra
+        || shortIdToUuid(shortSession) !== session.id
+        || shortIdToUuid(shortClass) !== classId
+        || !/^\d{6}$/.test(code)) {
+        setError('This QR code is not for the active attendance session in this class.')
+        setScanSessionId(null)
+        return
+      }
+      setBusy(true); setError(''); setNotice('')
+      const { data, error: checkError } = await supabase.rpc('check_in_attendance', { target_session: session.id, entered_code: code })
+      setBusy(false); setScanSessionId(null)
+      if (checkError) { setError(checkError.message); return }
+      const result = data as { success: boolean; message: string }
+      if (!result.success) { setError(result.message); return }
+      setNotice(result.message); setHistoryRefresh(value => value + 1); await load()
+    } catch {
+      setBusy(false); setScanSessionId(null)
+      setError('Could not read this attendance QR. Use the rotating 6-digit code shown by your teacher.')
+    }
   }
 
   useEffect(() => {
@@ -134,7 +162,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     {canManage && <section className="panel attendance-report"><div className="attendance-report-heading"><div><span className="section-kicker">CLASS RECORDS</span><h3>Attendance report</h3><p>Completed sessions, with present and absent students.</p></div><Button size="sm" variant="outline" disabled={reportRows.length === 0} onClick={exportReport}><Download size={14} /> Export CSV</Button></div><div className="attendance-report-filters"><label>From<input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} /></label><label>Through<input type="date" value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><button type="button" className="attendance-clear-filter" onClick={() => { setFromDate(''); setThroughDate('') }}>Clear dates</button></div><div className="attendance-report-summary"><div><span>SESSIONS</span><strong>{new Set(reportRows.map(row => row.session_id)).size}</strong></div><div><span>PRESENT</span><strong>{reportRows.filter(row => row.attendance_status === 'present').length}</strong></div><div><span>ABSENT</span><strong>{reportRows.filter(row => row.attendance_status === 'absent').length}</strong></div><div><span>ATTENDANCE RATE</span><strong>{reportRows.length ? `${Math.round(reportRows.filter(row => row.attendance_status === 'present').length / reportRows.length * 100)}%` : '—'}</strong></div></div>{reportRows.length === 0 ? <p className="attendance-report-empty">No completed sessions match this date range.</p> : <div className="attendance-report-scroll"><table className="attendance-report-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in time</th></tr></thead><tbody>{reportRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td>{new Date(row.session_started_at).toLocaleDateString()}</td><td>{row.session_title}</td><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td><span className={`attendance-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td>{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div>}</section>}
     {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading attendance…</p></div> : sessions.length === 0 ? <div className="attendance-empty"><span><CalendarCheck2 size={20} /></span><strong>No attendance sessions yet</strong><p>{canManage ? 'Start a session when your class is ready.' : 'Your teacher has not opened attendance for this class yet.'}</p></div> : <div className="attendance-session-list">{sessions.map(session => <article className="panel attendance-session-card" key={session.id}>
       <div className="attendance-session-heading"><div><span className={`attendance-status ${isOpen(session) ? 'open' : ''}`}><i /> {isOpen(session) ? 'Session open' : session.ended_at ? 'Ended by teacher' : 'Session closed'}</span><h3>{session.title}</h3><p>Closes {new Date(session.expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {session.present_count} present</p></div><span className="attendance-session-date">{new Date(session.starts_at).toLocaleDateString()}</span></div>
-      {canManage ? <>{isOpen(session) && session.current_code && <div className="attendance-code-display"><span>SCAN TO CHECK IN</span><AttendanceQr classId={classId} sessionId={session.id} code={session.current_code} /><span className="attendance-code-backup-label">Or enter the rotating code</span><strong aria-label={`Current code ${session.current_code}`}>{session.current_code}</strong><small><RefreshCw size={12} /> Refreshes in {secondsToCodeRefresh}s</small></div>}<div className="attendance-roster">{session.attendees.length ? session.attendees.map(student => <div className="attendance-roster-row" key={student.student_id}><span className="attendance-person-icon"><UserRound size={14} /></span><div><strong>{[student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ')}</strong><small>{student.student_number ? `ID ${student.student_number}` : 'Student'}</small></div><time>{new Date(student.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>) : <p className="attendance-no-records">No students have checked in yet.</p>}</div>{isOpen(session) && <Button variant="outline" size="sm" disabled={busy} onClick={() => void endSession(session)}><LockKeyhole size={14} /> End session</Button>}</> : session.my_checked_in_at ? <div className="attendance-checked-in"><CheckCircle2 size={18} /><span><strong>You are checked in</strong><small>{new Date(session.my_checked_in_at).toLocaleString()}</small></span></div> : isOpen(session) ? <form className="attendance-checkin" onSubmit={event => void checkIn(event, session)}><label>6-digit code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} minLength={6} required placeholder="000000" aria-label="6-digit attendance code" /></label><Button disabled={busy}>Check in</Button></form> : <p className="attendance-closed-note">This session is closed. Ask your teacher if you were unable to check in.</p>}
+      {canManage ? <>{isOpen(session) && session.current_code && <div className="attendance-code-display"><span>SCAN TO CHECK IN</span><AttendanceQr classId={classId} sessionId={session.id} code={session.current_code} /><span className="attendance-code-backup-label">Or enter the rotating code</span><strong aria-label={`Current code ${session.current_code}`}>{session.current_code}</strong><small><RefreshCw size={12} /> Refreshes in {secondsToCodeRefresh}s</small></div>}<div className="attendance-roster">{session.attendees.length ? session.attendees.map(student => <div className="attendance-roster-row" key={student.student_id}><span className="attendance-person-icon"><UserRound size={14} /></span><div><strong>{[student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ')}</strong><small>{student.student_number ? `ID ${student.student_number}` : 'Student'}</small></div><time>{new Date(student.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>) : <p className="attendance-no-records">No students have checked in yet.</p>}</div>{isOpen(session) && <Button variant="outline" size="sm" disabled={busy} onClick={() => void endSession(session)}><LockKeyhole size={14} /> End session</Button>}</> : session.my_checked_in_at ? <div className="attendance-checked-in"><CheckCircle2 size={18} /><span><strong>You are checked in</strong><small>{new Date(session.my_checked_in_at).toLocaleString()}</small></span></div> : isOpen(session) ? <><div className="attendance-student-checkin-actions"><form className="attendance-checkin" onSubmit={event => void checkIn(event, session)}><label>6-digit code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} minLength={6} required placeholder="000000" aria-label="6-digit attendance code" /></label><Button disabled={busy}>Check in</Button></form><Button type="button" variant="outline" className="attendance-qr-scan" disabled={busy} onClick={() => setScanSessionId(scanSessionId === session.id ? null : session.id)}><Camera size={15} /> Scan QR code</Button></div>{scanSessionId === session.id && <AttendanceQrScanner onScan={value => void checkInQr(session, value)} onClose={() => setScanSessionId(null)} />}</> : <p className="attendance-closed-note">This session is closed. Ask your teacher if you were unable to check in.</p>}
     </article>)}</div>}
     {!canManage && <StudentAttendanceHistory classId={classId} refreshKey={historyRefresh} />}
   </section>
@@ -176,7 +204,7 @@ function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; re
     const link = document.createElement('a'); link.href = url; link.download = `quorvia-my-attendance-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(url)
   }
 
-  return <section className="attendance-student-history"><header><div><span className="section-kicker">MY CLASS RECORD</span><h3>Attendance history</h3><p>Sessions held after your class enrollment.</p></div><Button size="sm" variant="outline" disabled={!rows.length} onClick={exportCsv}><Download size={13} /> Export</Button></header>
+  return <section className="attendance-student-history"><header><div><span className="section-kicker">MY CLASS RECORD</span><h3>Attendance history</h3><p>Sessions held after your class enrollment.</p></div><Button className="attendance-student-history-export" size="sm" variant="outline" disabled={!rows.length} onClick={exportCsv}><Download size={13} /> Export CSV</Button></header>
     <div className="attendance-student-history-filters"><label>From<input type="date" value={fromDate} onChange={event => { const next = event.target.value; setFromDate(next); if (throughDate && throughDate < next) setThroughDate(next) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><button type="button" disabled={!fromDate && !throughDate} onClick={() => { setFromDate(''); setThroughDate('') }}>Clear dates</button></div>
     {error ? <div className="attendance-student-history-empty attendance-student-history-error">Could not load your history. {error.includes('get_student_class_attendance_history') ? 'Apply SQL step 30 from the supabase folder.' : error}</div>
       : loading ? <div className="attendance-student-history-empty"><span className="loading-mark" />Loading your attendance history…</div>
@@ -199,4 +227,60 @@ function AttendanceQr({ classId, sessionId, code }: { classId: string; sessionId
   const size = matrix.length
   const path = matrix.flatMap((row, y) => row.flatMap((dark, x) => dark ? [`M${x + 4} ${y + 4}h1v1h-1z`] : [])).join('')
   return <div className="attendance-qr-frame"><svg role="img" aria-label="Attendance QR code. Scan to check in." viewBox={`0 0 ${size + 8} ${size + 8}`} shapeRendering="crispEdges"><rect width={size + 8} height={size + 8} fill="#fff" /><path d={path} fill="#24111a" /></svg><small><QrCode size={12} /> Scan with your phone camera</small></div>
+}
+
+type BarcodeDetectorLike = { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> }
+type BarcodeDetectorConstructor = new (options?: { formats: string[] }) => BarcodeDetectorLike
+
+function AttendanceQrScanner({ onScan, onClose }: { onScan: (value: string) => void; onClose: () => void }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const onScanRef = useRef(onScan)
+  const [message, setMessage] = useState('Starting camera…')
+  onScanRef.current = onScan
+
+  useEffect(() => {
+    let active = true
+    let stream: MediaStream | null = null
+    let frame = 0
+    const start = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setMessage('Camera access needs HTTPS and a supported browser. Scan the teacher QR with your phone Camera app or enter the rotating code.')
+        return
+      }
+      const Detector = (window as Window & { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        if (!active) { stream.getTracks().forEach(track => track.stop()); return }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play().catch(() => undefined)
+        }
+        if (!Detector) {
+          setMessage('Camera is open. This browser cannot read QR codes inside Quorvia; use the phone Camera app to scan the teacher’s QR, or enter the rotating code.')
+          return
+        }
+        const detector = new Detector({ formats: ['qr_code'] })
+        setMessage('Point your rear camera at the teacher’s QR code.')
+        const scan = async () => {
+          if (!active || !videoRef.current || videoRef.current.readyState < 2) { if (active) frame = window.requestAnimationFrame(() => void scan()); return }
+          try {
+            const codes = await detector.detect(videoRef.current)
+            if (codes[0]?.rawValue) { onScanRef.current(codes[0].rawValue); return }
+          } catch { /* keep scanning while the camera adjusts */ }
+          if (active) frame = window.requestAnimationFrame(() => void scan())
+        }
+        frame = window.requestAnimationFrame(() => void scan())
+      } catch (error) {
+        if (!active) return
+        const name = error instanceof DOMException ? error.name : ''
+        setMessage(name === 'NotAllowedError'
+          ? 'Camera permission was denied. Allow camera access in your browser settings, or scan with the phone Camera app / enter the rotating code.'
+          : 'Could not open the camera. Scan with the phone Camera app or enter the rotating code.')
+      }
+    }
+    void start()
+    return () => { active = false; window.cancelAnimationFrame(frame); stream?.getTracks().forEach(track => track.stop()) }
+  }, [])
+
+  return <div className="attendance-qr-scanner"><video ref={videoRef} playsInline muted aria-label="Camera QR scanner" /><p>{message}</p><Button type="button" variant="outline" size="sm" onClick={onClose}><X size={14} /> Close camera</Button></div>
 }

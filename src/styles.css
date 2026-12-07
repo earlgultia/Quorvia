@@ -651,3 +651,30 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
   .teacher-subject-card { flex-wrap: wrap; }
   .teacher-subject-card-actions { width: 100%; justify-content: flex-end; }
 }
+.attendance-student-history,
+.attendance-student-history * { box-sizing: border-box; }
+.attendance-student-history { min-width: 0; width: 100%; overflow: hidden; }
+.attendance-student-history > header { min-width: 0; flex-wrap: wrap; }
+.attendance-student-history > header > div { min-width: 0; flex: 1 1 180px; }
+.attendance-student-history > header > .button { flex: 0 0 auto; max-width: 100%; white-space: nowrap; }
+.attendance-student-history-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; width: 100%; min-width: 0; }
+.attendance-student-history-filters label { min-width: 0; width: 100%; }
+.attendance-student-history-filters input { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
+.attendance-student-history-filters button { justify-self: start; }
+.attendance-student-history-export { flex: 0 0 auto; }
+.attendance-qr-scan { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 0 13px; border: 1px solid #ead7df; border-radius: 9px; background: #fff; color: #701b39; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.attendance-qr-scan:hover { background: #fcf4f7; }
+.attendance-qr-scanner { display: grid; justify-items: center; gap: 10px; padding: 12px; border: 1px solid #ead7df; border-radius: 12px; background: #fff; }
+.attendance-qr-scanner video { display: block; width: min(100%, 360px); max-height: 45vh; border-radius: 9px; object-fit: cover; background: #23151b; }
+.attendance-qr-scanner p { margin: 0; color: #7c6470; font-size: 12px; text-align: center; }
+@media (max-width: 520px) {
+  .attendance-student-history-filters { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .attendance-student-history-filters button { grid-column: 1; }
+  .attendance-student-history > header { align-items: center; }
+  .attendance-student-history > header > .button { min-height: 36px; padding-inline: 10px; }
+}
+@supports (-webkit-touch-callout: none) {
+  .attendance-student-history-filters input[type="date"] { -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; max-width: 100%; height: 44px; padding: 0 10px; font-size: 16px; line-height: normal; }
+  .attendance-student-history-filters input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+  .attendance-student-history-filters input[type="date"]::-webkit-calendar-picker-indicator { flex: none; margin-inline-start: 4px; }
+}
