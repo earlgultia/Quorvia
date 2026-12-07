@@ -3,7 +3,7 @@
   "name": "Quorvia Smart Learning",
   "short_name": "Quorvia",
   "description": "Learning, assessment, and classroom tools in one place.",
-  "start_url": "/login?source=pwa",
+  "start_url": "/login",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],

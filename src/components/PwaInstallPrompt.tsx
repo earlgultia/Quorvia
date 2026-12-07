@@ -24,7 +24,6 @@ export function PwaInstallPrompt() {
     const android = /Android/i.test(userAgent)
     setPlatform(appleMobile ? 'ios' : android ? 'android' : null)
     setInstalled(isStandalone())
-    setDismissed(window.sessionStorage.getItem('quorvia-install-dismissed') === '1')
 
     const onBeforeInstall = (event: Event) => {
       event.preventDefault()
@@ -46,7 +45,6 @@ export function PwaInstallPrompt() {
 
   const dismiss = () => {
     setDismissed(true)
-    window.sessionStorage.setItem('quorvia-install-dismissed', '1')
   }
 
   const install = async () => {

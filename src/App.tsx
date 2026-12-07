@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, UserRound, Users, X } from 'lucide-react'
@@ -19,6 +19,11 @@ import './styles.css'
 
 type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean }
 
+function isStandaloneApp() {
+  return window.matchMedia('(display-mode: standalone)').matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -30,12 +35,6 @@ export function App() {
   const location = useLocation()
 
   useEffect(() => {
-    const installed = window.matchMedia('(display-mode: standalone)').matches
-      || (navigator as Navigator & { standalone?: boolean }).standalone === true
-    if (installed && location.pathname === '/' && !location.search) navigate('/login', { replace: true })
-  }, [location.pathname, location.search, navigate])
-
-  useEffect(() => {
     if (!supabase) { setLoading(false); return }
     let alive = true
     supabase.auth.getSession().then(({ data, error: authError }) => {
@@ -45,22 +44,23 @@ export function App() {
       setLoading(false)
     })
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (alive) { setSession(nextSession); setProfile(null); setError('') }
+      if (alive) { setSession(nextSession); setError('') }
     })
     return () => { alive = false; listener.subscription.unsubscribe() }
   }, [])
 
   useEffect(() => {
-    if (!supabase || !session?.user) { setProfile(null); return }
+    const userId = session?.user.id
+    if (!supabase || !userId) { setProfile(null); return }
     let alive = true
-    supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active').eq('id', session.user.id).single()
+    supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active').eq('id', userId).single()
       .then(({ data, error: profileError }) => {
         if (!alive) return
         if (profileError) setError(profileError.message)
         else setProfile(data as Profile)
       })
     return () => { alive = false }
-  }, [session])
+  }, [session?.user.id])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -96,8 +96,8 @@ export function App() {
 
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
-  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} />} /><Route path='*' element={<LandingPage />} /></Routes>
-  if (!profile) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
+  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to='/login' replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} />} /><Route path='*' element={<LandingPage />} /></Routes>
+  if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 
   const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'
