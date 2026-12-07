@@ -30,6 +30,12 @@ export function App() {
   const location = useLocation()
 
   useEffect(() => {
+    const installed = window.matchMedia('(display-mode: standalone)').matches
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true
+    if (installed && location.pathname === '/' && !location.search) navigate('/login', { replace: true })
+  }, [location.pathname, location.search, navigate])
+
+  useEffect(() => {
     if (!supabase) { setLoading(false); return }
     let alive = true
     supabase.auth.getSession().then(({ data, error: authError }) => {
