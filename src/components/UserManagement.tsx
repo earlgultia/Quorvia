@@ -22,6 +22,9 @@ const functionsErrorMessage = async (error: unknown) => {
   try {
     const payload = await context.clone().json() as { error?: unknown; message?: unknown }
     const serverMessage = typeof payload.error === 'string' ? payload.error : typeof payload.message === 'string' ? payload.message : ''
+    if (/database error saving new user/i.test(serverMessage)) {
+      return 'Supabase rejected the new teacher profile. Re-run SQL step 09 (supabase/09_student_identity.sql), then redeploy the invite-user Edge Function.'
+    }
     if (context.status === 404 || /requested function was not found/i.test(serverMessage)) {
       return 'Teacher invitations are not deployed to this Supabase project yet. Run: supabase functions deploy invite-user. Then set APP_ORIGIN to this website’s exact origin and try again.'
     }

@@ -50,14 +50,38 @@ Deno.serve(async (request) => {
   if (role !== 'teacher') return reply({ error: 'Only super admins can invite teacher accounts. Students should use Create account.' }, 400)
 
   const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
-    data: { first_name: firstName, last_name: lastName },
+    // Some Auth/database combinations invoke the profile trigger before invited_at
+    // is populated. Supplying a temporary ID lets the student-ID constraint pass;
+    // it is removed immediately after the profile is assigned the teacher role.
+    data: {
+      first_name: firstName,
+      last_name: lastName,
+      student_number: `INVITED-${crypto.randomUUID()}`,
+    },
     redirectTo: appOrigin,
   })
-  if (inviteError || !invited.user) return reply({ error: inviteError?.message ?? 'Could not create the invitation.' }, 400)
+  if (inviteError || !invited.user) {
+    const message = inviteError?.message ?? 'Could not create the invitation.'
+    const triggerHint = /database error saving new user/i.test(message)
+      ? ' Check that Supabase SQL step 09 has been applied so auth.users creates teacher profiles correctly.'
+      : ''
+    return reply({ error: `${message}${triggerHint}` }, 400)
+  }
 
-  // The auth.users trigger from step 2 creates the profile during invitation.
-  const { error: roleError } = await admin.from('profiles').update({ role }).eq('id', invited.user.id)
-  if (roleError) return reply({ error: 'The invite was sent, but account role setup failed. Ask an administrator to correct the new profile.' }, 500)
+  // Normalize the profile after Auth completes. Upsert also repairs a missing
+  // profile if a project has a stale or absent on_auth_user_created trigger.
+  const { data: teacherProfile, error: roleError } = await admin.from('profiles')
+    .upsert({
+      id: invited.user.id,
+      role,
+      first_name: firstName,
+      middle_name: '',
+      last_name: lastName,
+      student_number: null,
+    }, { onConflict: 'id' }).select('id').maybeSingle()
+  if (roleError || !teacherProfile) {
+    return reply({ error: 'The invitation was created, but the teacher profile could not be completed. Check SQL step 09 and the profile trigger before resending.' }, 500)
+  }
   await admin.from('audit_logs').insert({
     actor_id: callerData.user.id,
     action: 'account_invited',

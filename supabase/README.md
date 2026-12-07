@@ -51,7 +51,7 @@ Create an account through Create account after step 2. It must include a Student
 
 ## Teacher invitations
 
-Only active super admins can invite teachers. Deploy the Edge Function and set the app's exact browser origin:
+Only active super admins can invite teachers. Run `09_student_identity.sql` in Supabase SQL Editor so the Auth trigger creates teacher profiles correctly. If an invite fails with “Database error saving new user,” safely rerun that idempotent SQL step, then deploy the Edge Function and set the app's exact browser origin:
 
     npx supabase login
     npx supabase link --project-ref kasrkqaqvooxohaqzrgz
