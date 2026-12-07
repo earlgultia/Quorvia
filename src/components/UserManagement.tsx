@@ -89,7 +89,7 @@ export function UserManagement({ currentUserId, view = 'all' }: { currentUserId:
       const { error: inviteError } = await supabase.functions.invoke('invite-user', { body: values })
       setBusyId('')
       if (inviteError) setError(await functionsErrorMessage(inviteError))
-      else { setNotice(`Invitation sent to ${values.email}.`); inviteForm.reset(); if (view !== 'invitations') await load() }
+      else { setNotice(`Invitation sent to ${values.email}. Ask the teacher to open the email, set a password, and then sign in.`); inviteForm.reset(); if (view !== 'invitations') await load() }
     } catch (cause) {
       setBusyId('')
       setError(await functionsErrorMessage(cause))

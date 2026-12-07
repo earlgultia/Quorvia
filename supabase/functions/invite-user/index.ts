@@ -58,7 +58,7 @@ Deno.serve(async (request) => {
       last_name: lastName,
       student_number: `INVITED-${crypto.randomUUID()}`,
     },
-    redirectTo: appOrigin,
+    redirectTo: `${appOrigin}/reset-password`,
   })
   if (inviteError || !invited.user) {
     const message = inviteError?.message ?? 'Could not create the invitation.'

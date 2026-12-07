@@ -55,8 +55,8 @@ Only active super admins can invite teachers. Run `09_student_identity.sql` in S
 
     npx supabase login
     npx supabase link --project-ref kasrkqaqvooxohaqzrgz
-    npx supabase secrets set APP_ORIGIN=https://kabalikatph.vercel.app
+    npx supabase secrets set APP_ORIGIN=https://quorviaweb.vercel.app
     npx supabase functions deploy invite-user
 
-Supabase provides project URL, anon key, and service-role key inside the function runtime. Do not put the service-role key in `.env` or frontend code. For local use, set `APP_ORIGIN` to the local app origin. Add the app URL to Supabase Auth redirect URL settings so invitation links return to Quorvia.
+Supabase provides project URL, anon key, and service-role key inside the function runtime. Do not put the service-role key in `.env` or frontend code. For local use, set `APP_ORIGIN` to the local app origin. In Supabase Auth URL Configuration, allow `https://quorviaweb.vercel.app/reset-password` as a redirect URL. Invitation links open that page so the teacher can set a password before entering the workspace.
 
