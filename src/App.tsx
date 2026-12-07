@@ -20,6 +20,7 @@ import { StudentAcademicSnapshot } from './components/StudentAcademicSnapshot'
 import { StudentAttendanceSnapshot } from './components/StudentAttendanceSnapshot'
 import { AdminAuditPage } from './components/AdminAuditPage'
 import { TeacherReportsPage } from './components/TeacherReportsPage'
+import { TeacherDashboard } from './components/TeacherDashboard'
 import { AdminReportsPage } from './components/AdminReportsPage'
 import { ClassroomPage } from './components/ClassroomPage'
 import { NotificationsMenu } from './components/NotificationsMenu'
@@ -233,13 +234,14 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
   const [classCount, setClassCount] = useState<number | null>(null)
   const [loadError, setLoadError] = useState('')
   useEffect(() => {
-    if (!supabase) return
+    if (!supabase || profile.role !== 'student') return
     supabase.from('classes').select('id', { count: 'exact', head: true }).then(({ count, error }) => {
       if (error) setLoadError(error.message); else setClassCount(count ?? 0)
     })
-  }, [])
+  }, [profile.role])
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'
   if (profile.role === 'super_admin') return <AdminOverview name={name} email={email} greeting={greeting} />
+  if (profile.role === 'teacher') return <TeacherDashboard userId={profile.id} name={name} />
   const isStudent = profile.role === 'student'
   return <div className="page-content">
     {isStudent ? <section className="student-welcome-hero"><div className="student-welcome-copy"><div className="student-hero-kicker"><span /> STUDENT DASHBOARD</div><h1>{greeting}, <strong>{name.split(' ')[0]}</strong></h1><p>Your learning space is ready. What would you like to work on today?</p><div className="student-hero-actions"><NavLink to="/classes" className="student-hero-button">View my classes <ArrowRight size={16} /></NavLink><span className="student-date-pill"><CalendarDays size={15} />{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span></div></div></section> : <div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR QUORVIA WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}<span className="wave">&#10033;</span></h1><p>Your academic space is ready. Here is a clear view of where things stand.</p></div><div className="date-card"><CalendarDays size={18} /><div><span>TODAY</span><b>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(new Date())}</b></div></div></div>}
