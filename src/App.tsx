@@ -7,10 +7,6 @@ import { AuthScreen } from './components/AuthScreen'
 import { LandingPage } from './components/LandingPage'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
 import { LegalPage } from './components/LegalPage'
-import { AdministrationPage } from './components/AdministrationPage'
-import { AdminSectionPage } from './components/AdminSectionPage'
-import { AdminClassControls } from './components/AdminClassControls'
-import { GradingPolicy } from './components/GradingPolicy'
 import { AdminUsersHome, AdminUsersSection } from './components/AdminUsersPage'
 import { ClassesPage } from './components/ClassesPage'
 import { CalendarPage } from './components/CalendarPage'
@@ -21,7 +17,7 @@ import { StudentAttendanceSnapshot } from './components/StudentAttendanceSnapsho
 import { AdminAuditPage } from './components/AdminAuditPage'
 import { TeacherReportsPage } from './components/TeacherReportsPage'
 import { TeacherDashboard } from './components/TeacherDashboard'
-import { AdminReportsPage } from './components/AdminReportsPage'
+import { TeacherSubjectsPage } from './components/TeacherSubjectsPage'
 import { ClassroomPage } from './components/ClassroomPage'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
@@ -176,13 +172,10 @@ export function App() {
       <nav className="side-nav">
         <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
         {profile.role === 'super_admin' ? <>
-          <NavLink to="/admin/academic" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Academic setup</NavLink>
-          <NavLink to="/admin/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />Classes & enrollment</NavLink>
           <NavLink to="/admin/users" onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
-          <NavLink to="/admin/policy" onClick={() => setMenuOpen(false)}><ShieldCheck size={18} />School policy</NavLink>
-          <NavLink to="/admin/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
           <NavLink to="/admin/audit" onClick={() => setMenuOpen(false)}><ClipboardList size={18} />Audit log</NavLink>
         </> : <>
+          {profile.role === 'teacher' && <NavLink to="/subjects" onClick={() => setMenuOpen(false)}><BookOpen size={18} />Subjects</NavLink>}
           <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
           <NavLink to="/calendar" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
           <NavLink to="/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
@@ -198,20 +191,21 @@ export function App() {
         <Route path="/terms" element={<LegalPage kind="terms" />} />
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
-        <Route path="/classes" element={<ClassesPage profile={profile} />} />
+        <Route path="/classes" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <ClassesPage profile={profile} />} />
+        <Route path="/subjects" element={profile.role === 'teacher' ? <TeacherSubjectsPage userId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/calendar" element={profile.role === 'super_admin' ? <Navigate to="/" replace /> : <CalendarPage userId={profile.id} role={profile.role} />} />
         <Route path="/reports" element={profile.role === 'student' ? <AcademicRecordsPage userId={profile.id} /> : profile.role === 'teacher' ? <TeacherReportsPage userId={profile.id} /> : <Navigate to="/" replace />} />
-        <Route path="/classes/:classId" element={<ClassroomPage userId={profile.id} role={profile.role} />} />
+        <Route path="/classes/:classId" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <ClassroomPage userId={profile.id} role={profile.role} />} />
         <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} />} />
         <Route path="/settings" element={<ResetPasswordPage hasSession />} />
-        <Route path="/admin/academic" element={profile.role === 'super_admin' ? <AdminSectionPage title="Academic setup" description="Manage academic years, subjects, semesters, and grading periods."><AdministrationPage /></AdminSectionPage> : <Navigate to="/" replace />} />
-        <Route path="/admin/classes" element={profile.role === 'super_admin' ? <AdminSectionPage title="Classes & enrollment" description="Create classes, assign teachers, manage enrollment, and review student join requests."><AdminClassControls /></AdminSectionPage> : <Navigate to="/" replace />} />
         <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminUsersHome /> : <Navigate to="/" replace />} />
         <Route path="/admin/users/:view" element={profile.role === 'super_admin' ? <AdminUsersSection currentUserId={profile.id} /> : <Navigate to="/" replace />} />
-        <Route path="/admin/policy" element={profile.role === 'super_admin' ? <AdminSectionPage title="School grading policy" description="Set the school-wide passing threshold and grade bands used by class gradebooks."><GradingPolicy /></AdminSectionPage> : <Navigate to="/" replace />} />
-        <Route path="/admin/reports" element={profile.role === 'super_admin' ? <AdminReportsPage /> : <Navigate to="/" replace />} />
         <Route path="/admin/audit" element={profile.role === 'super_admin' ? <AdminAuditPage /> : <Navigate to="/" replace />} />
-        <Route path="/administration" element={profile.role === 'super_admin' ? <Navigate to="/admin/academic" replace /> : <Navigate to="/" replace />} />
+        <Route path="/administration" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <Navigate to="/" replace />} />
+        <Route path="/admin/academic" element={<Navigate to="/admin/users" replace />} />
+        <Route path="/admin/classes" element={<Navigate to="/admin/users" replace />} />
+        <Route path="/admin/policy" element={<Navigate to="/admin/users" replace />} />
+        <Route path="/admin/reports" element={<Navigate to="/admin/users" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -260,7 +254,7 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
 }
 
 function AdminOverview({ name, email, greeting }: { name: string; email: string; greeting: string }) {
-  const [stats, setStats] = useState({ teachers: 0, students: 0, classes: 0, pending: 0, years: 0 })
+  const [stats, setStats] = useState({ teachers: 0, students: 0 })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -269,23 +263,20 @@ function AdminOverview({ name, email, greeting }: { name: string; email: string;
     Promise.all([
       supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
       supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
-      supabase.from('classes').select('id', { count: 'exact', head: true }),
-      supabase.from('class_enrollments').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-      supabase.from('academic_years').select('id', { count: 'exact', head: true }),
-    ]).then(([teachers, students, classes, pending, years]) => {
+    ]).then(([teachers, students]) => {
       if (!active) return
-      const failed = [teachers, students, classes, pending, years].find(result => result.error)
+      const failed = [teachers, students].find(result => result.error)
       if (failed?.error) setError(failed.error.message)
-      else setStats({ teachers: teachers.count ?? 0, students: students.count ?? 0, classes: classes.count ?? 0, pending: pending.count ?? 0, years: years.count ?? 0 })
+      else setStats({ teachers: teachers.count ?? 0, students: students.count ?? 0 })
       setLoading(false)
     })
     return () => { active = false }
   }, [])
   const value = (count: number) => loading ? '…' : count
   return <div className="page-content admin-overview">
-    <section className="admin-overview-hero"><div><div className="eyebrow">SUPER ADMIN WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}</h1><p>Manage school access, academic structure, classes, and grading policy from one place.</p><span className="admin-overview-email"><ShieldCheck size={14} /> Signed in as {email}</span></div><NavLink to="/admin/users" className="admin-primary-link"><Users size={16} /> Manage accounts <ArrowRight size={15} /></NavLink></section>
+    <section className="admin-overview-hero"><div><div className="eyebrow">SYSTEM OWNER WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}</h1><p>Manage Quorvia accounts and review system activity. Teachers manage their own subjects, classes, and grades.</p><span className="admin-overview-email"><ShieldCheck size={14} /> Signed in as {email}</span></div><NavLink to="/admin/users" className="admin-primary-link"><Users size={16} /> Manage accounts <ArrowRight size={15} /></NavLink></section>
     {error && <div className="inline-error" role="alert">Could not load the admin overview: {error}</div>}
-    <div className="admin-overview-stats"><article><span>TEACHERS</span><strong>{value(stats.teachers)}</strong><small>Staff accounts</small></article><article><span>STUDENTS</span><strong>{value(stats.students)}</strong><small>Student accounts</small></article><article><span>CLASSES</span><strong>{value(stats.classes)}</strong><small>Across the school</small></article><article className={stats.pending ? 'has-pending' : ''}><span>JOIN REQUESTS</span><strong>{value(stats.pending)}</strong><small>{stats.pending ? 'Need a review' : 'Nothing waiting'}</small></article></div>
-    <div className="admin-overview-grid"><section className="admin-overview-section"><div className="section-kicker">ADMINISTRATION</div><h2>School controls</h2><p>Choose a task to open the relevant management tools.</p><div className="admin-quick-links"><NavLink to="/admin/academic"><CalendarDays size={19} /><span><strong>Academic setup</strong><small>{value(stats.years)} academic years · semesters and grading periods</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/classes"><BookOpen size={19} /><span><strong>Classes & enrollment</strong><small>Edit classes, assign teachers, review student requests</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/users"><Users size={19} /><span><strong>User accounts</strong><small>Invite teachers, review accounts, update access</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/policy"><ShieldCheck size={19} /><span><strong>School grading policy</strong><small>Set passing percentage and grade bands</small></span><ArrowRight size={16} /></NavLink></div></section><section className="admin-overview-section admin-overview-note"><span className="admin-note-mark"><ShieldCheck size={20} /></span><div className="section-kicker">ACCOUNT</div><h2>{name}</h2><p>{email || 'Email unavailable'}</p><NavLink to="/profile">View profile <ArrowRight size={14} /></NavLink></section></div>
+    <div className="admin-overview-stats"><article><span>TEACHERS</span><strong>{value(stats.teachers)}</strong><small>Teacher accounts</small></article><article><span>STUDENTS</span><strong>{value(stats.students)}</strong><small>Student accounts</small></article></div>
+    <div className="admin-overview-grid"><section className="admin-overview-section"><div className="section-kicker">SYSTEM MANAGEMENT</div><h2>Accounts and activity</h2><p>Manage access to the platform and review important events.</p><div className="admin-quick-links"><NavLink to="/admin/users"><Users size={19} /><span><strong>User accounts</strong><small>Invite teachers and review account access</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/audit"><ClipboardList size={19} /><span><strong>Audit log</strong><small>Review important account and system events</small></span><ArrowRight size={16} /></NavLink></div></section><section className="admin-overview-section admin-overview-note"><span className="admin-note-mark"><ShieldCheck size={20} /></span><div className="section-kicker">ACCOUNT</div><h2>{name}</h2><p>{email || 'Email unavailable'}</p><NavLink to="/profile">View profile <ArrowRight size={14} /></NavLink></section></div>
   </div>
 }

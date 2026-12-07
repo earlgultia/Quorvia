@@ -27,7 +27,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
     supabase.rpc('get_student_academic_records').then(({ data, error: requestError }) => {
       if (!active) return
       if (requestError) setError(requestError.message)
-      else setRecords((data ?? []) as GradeRecord[])
+      else setRecords(((data ?? []) as GradeRecord[]).filter(record => !record.grading_period_id))
       setLoading(false)
     })
     return () => { active = false }
@@ -37,10 +37,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
     const grouped = new Map<string, GradeRecord[]>()
     for (const record of records) grouped.set(record.class_id, [...(grouped.get(record.class_id) ?? []), record])
     return [...grouped.values()].map(group => {
-      const overall = group.filter(record => !record.grading_period_id)
-      const candidates = overall.length ? overall : group
-      return candidates.sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
-        || (b.grading_period_sequence ?? 0) - (a.grading_period_sequence ?? 0))[0]
+      return group.sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime())[0]
     }).sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime())
   }, [records])
 
@@ -58,7 +55,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
           : <>
             <div className="student-snapshot-stats"><article><span><TrendingUp size={14} /> CLASS AVERAGE</span><strong>{average?.toFixed(1)}%</strong><small>Across {latestByClass.length} {latestByClass.length === 1 ? 'class' : 'classes'}</small></article><article><span><Award size={14} /> PASSING RESULTS</span><strong>{passing}<small> / {latestByClass.length}</small></strong><small>Latest published class grades</small></article><article><span><BookOpenCheck size={14} /> MOST RECENT</span><strong className="student-snapshot-date">{latestDate ? new Date(latestDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'}</strong><small>{latestDate ? new Date(latestDate).toLocaleDateString(undefined, { year: 'numeric' }) : 'No publication date'}</small></article></div>
             <div className="student-snapshot-class-list">{latestByClass.slice(0, 4).map(record => <Link to={`/classes/${record.class_id}`} className="student-snapshot-class" key={record.class_id}>
-              <span className="student-snapshot-class-icon"><BookOpenCheck size={16} /></span><span className="student-snapshot-class-name"><strong>{record.class_name}{record.class_section ? ` · ${record.class_section}` : ''}</strong><small>{record.grading_period_name ?? 'Overall class grade'} · {record.grade_label}</small></span>
+              <span className="student-snapshot-class-icon"><BookOpenCheck size={16} /></span><span className="student-snapshot-class-name"><strong>{record.class_name}{record.class_section ? ` · ${record.class_section}` : ''}</strong><small>Published class grade · {record.grade_label}</small></span>
               <span className={`student-snapshot-grade ${record.is_passing ? 'passing' : 'not-passing'}`}>{Number(record.overall_percentage).toFixed(1)}%</span><ArrowRight className="student-snapshot-arrow" size={15} />
             </Link>)}</div>
             {latestByClass.length > 4 && <Link to="/reports" className="student-snapshot-more">See all {latestByClass.length} class results <ArrowRight size={14} /></Link>}

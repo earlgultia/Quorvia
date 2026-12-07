@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Download, FileBarChart2, UsersRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { AttendancePeriodSummary } from './AttendancePeriodSummary'
 
 type ClassRow = { id: string; name: string; section: string | null }
 type AttendanceRow = { session_id: string; session_title: string; session_started_at: string; student_id: string; student_number: string | null; first_name: string; middle_name: string | null; last_name: string; attendance_status: 'present' | 'absent'; checked_in_at: string | null }
@@ -78,6 +77,5 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       <div className="teacher-report-table-heading"><div><span className="section-kicker">ATTENDANCE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{rows.length} records</span></div>
       {loadingRows || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : rows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td>{new Date(row.session_started_at).toLocaleDateString()}</td><td>{row.session_title}</td><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td>{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No completed attendance sessions</strong><p>Try a wider date range or start attendance sessions for this class.</p></div>}
     </section>
-    <AttendancePeriodSummary classId={classId} />
   </div>
 }
