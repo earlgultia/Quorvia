@@ -7,6 +7,10 @@ import { AuthScreen } from './components/AuthScreen'
 import { LandingPage } from './components/LandingPage'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
 import { AdministrationPage } from './components/AdministrationPage'
+import { AdminSectionPage } from './components/AdminSectionPage'
+import { AdminClassControls } from './components/AdminClassControls'
+import { GradingPolicy } from './components/GradingPolicy'
+import { UserManagement } from './components/UserManagement'
 import { ClassesPage } from './components/ClassesPage'
 import { ClassroomPage } from './components/ClassroomPage'
 import { shortIdToUuid } from './lib/qr'
@@ -104,10 +108,10 @@ export function App() {
       <nav className="side-nav">
         <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
         {profile.role === 'super_admin' ? <>
-          <NavLink to="/administration#academic-setup" className={() => location.hash === '#academic-setup' ? 'active' : ''} onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Academic setup</NavLink>
-          <NavLink to="/administration#class-enrollment" className={() => location.hash === '#class-enrollment' ? 'active' : ''} onClick={() => setMenuOpen(false)}><BookOpen size={18} />Classes & enrollment</NavLink>
-          <NavLink to="/administration#user-accounts" className={() => location.hash === '#user-accounts' ? 'active' : ''} onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
-          <NavLink to="/administration#school-policy" className={() => location.hash === '#school-policy' ? 'active' : ''} onClick={() => setMenuOpen(false)}><ShieldCheck size={18} />School policy</NavLink>
+          <NavLink to="/admin/academic" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Academic setup</NavLink>
+          <NavLink to="/admin/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />Classes & enrollment</NavLink>
+          <NavLink to="/admin/users" onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
+          <NavLink to="/admin/policy" onClick={() => setMenuOpen(false)}><ShieldCheck size={18} />School policy</NavLink>
         </> : <>
           <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
           <span className="nav-muted"><CalendarDays size={18} />Calendar <small>Later phase</small></span>
@@ -126,7 +130,11 @@ export function App() {
         <Route path="/classes/:classId" element={<ClassroomPage userId={profile.id} role={profile.role} />} />
         <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} />} />
         <Route path="/settings" element={<ResetPasswordPage hasSession />} />
-        <Route path="/administration" element={profile.role === 'super_admin' ? <AdministrationPage /> : <Navigate to="/" replace />} />
+        <Route path="/admin/academic" element={profile.role === 'super_admin' ? <AdminSectionPage title="Academic setup" description="Manage academic years, subjects, semesters, and grading periods."><AdministrationPage /></AdminSectionPage> : <Navigate to="/" replace />} />
+        <Route path="/admin/classes" element={profile.role === 'super_admin' ? <AdminSectionPage title="Classes & enrollment" description="Create classes, assign teachers, manage enrollment, and review student join requests."><AdminClassControls /></AdminSectionPage> : <Navigate to="/" replace />} />
+        <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminSectionPage title="User accounts" description="Invite teachers, manage account roles and access, and review student IDs."><UserManagement currentUserId={profile.id} /></AdminSectionPage> : <Navigate to="/" replace />} />
+        <Route path="/admin/policy" element={profile.role === 'super_admin' ? <AdminSectionPage title="School grading policy" description="Set the school-wide passing threshold and grade bands used by class gradebooks."><GradingPolicy /></AdminSectionPage> : <Navigate to="/" replace />} />
+        <Route path="/administration" element={profile.role === 'super_admin' ? <Navigate to="/admin/academic" replace /> : <Navigate to="/" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -196,9 +204,9 @@ function AdminOverview({ name, email, greeting }: { name: string; email: string;
   }, [])
   const value = (count: number) => loading ? '…' : count
   return <div className="page-content admin-overview">
-    <section className="admin-overview-hero"><div><div className="eyebrow">SUPER ADMIN WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}</h1><p>Manage school access, academic structure, classes, and grading policy from one place.</p><span className="admin-overview-email"><ShieldCheck size={14} /> Signed in as {email}</span></div><NavLink to="/administration#user-accounts" className="admin-primary-link"><Users size={16} /> Manage accounts <ArrowRight size={15} /></NavLink></section>
+    <section className="admin-overview-hero"><div><div className="eyebrow">SUPER ADMIN WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}</h1><p>Manage school access, academic structure, classes, and grading policy from one place.</p><span className="admin-overview-email"><ShieldCheck size={14} /> Signed in as {email}</span></div><NavLink to="/admin/users" className="admin-primary-link"><Users size={16} /> Manage accounts <ArrowRight size={15} /></NavLink></section>
     {error && <div className="inline-error" role="alert">Could not load the admin overview: {error}</div>}
     <div className="admin-overview-stats"><article><span>TEACHERS</span><strong>{value(stats.teachers)}</strong><small>Staff accounts</small></article><article><span>STUDENTS</span><strong>{value(stats.students)}</strong><small>Student accounts</small></article><article><span>CLASSES</span><strong>{value(stats.classes)}</strong><small>Across the school</small></article><article className={stats.pending ? 'has-pending' : ''}><span>JOIN REQUESTS</span><strong>{value(stats.pending)}</strong><small>{stats.pending ? 'Need a review' : 'Nothing waiting'}</small></article></div>
-    <div className="admin-overview-grid"><section className="admin-overview-section"><div className="section-kicker">ADMINISTRATION</div><h2>School controls</h2><p>Choose a task to open the relevant management tools.</p><div className="admin-quick-links"><NavLink to="/administration#academic-setup"><CalendarDays size={19} /><span><strong>Academic setup</strong><small>{value(stats.years)} academic years · semesters and grading periods</small></span><ArrowRight size={16} /></NavLink><NavLink to="/administration#class-enrollment"><BookOpen size={19} /><span><strong>Classes & enrollment</strong><small>Edit classes, assign teachers, review student requests</small></span><ArrowRight size={16} /></NavLink><NavLink to="/administration#user-accounts"><Users size={19} /><span><strong>User accounts</strong><small>Invite teachers, review accounts, update access</small></span><ArrowRight size={16} /></NavLink><NavLink to="/administration#school-policy"><ShieldCheck size={19} /><span><strong>School grading policy</strong><small>Set passing percentage and grade bands</small></span><ArrowRight size={16} /></NavLink></div></section><section className="admin-overview-section admin-overview-note"><span className="admin-note-mark"><ShieldCheck size={20} /></span><div className="section-kicker">ACCOUNT</div><h2>{name}</h2><p>{email || 'Email unavailable'}</p><span className="admin-role-badge">Super administrator</span><NavLink to="/profile">View profile <ArrowRight size={14} /></NavLink></section></div>
+    <div className="admin-overview-grid"><section className="admin-overview-section"><div className="section-kicker">ADMINISTRATION</div><h2>School controls</h2><p>Choose a task to open the relevant management tools.</p><div className="admin-quick-links"><NavLink to="/admin/academic"><CalendarDays size={19} /><span><strong>Academic setup</strong><small>{value(stats.years)} academic years · semesters and grading periods</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/classes"><BookOpen size={19} /><span><strong>Classes & enrollment</strong><small>Edit classes, assign teachers, review student requests</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/users"><Users size={19} /><span><strong>User accounts</strong><small>Invite teachers, review accounts, update access</small></span><ArrowRight size={16} /></NavLink><NavLink to="/admin/policy"><ShieldCheck size={19} /><span><strong>School grading policy</strong><small>Set passing percentage and grade bands</small></span><ArrowRight size={16} /></NavLink></div></section><section className="admin-overview-section admin-overview-note"><span className="admin-note-mark"><ShieldCheck size={20} /></span><div className="section-kicker">ACCOUNT</div><h2>{name}</h2><p>{email || 'Email unavailable'}</p><span className="admin-role-badge">Super administrator</span><NavLink to="/profile">View profile <ArrowRight size={14} /></NavLink></section></div>
   </div>
 }
