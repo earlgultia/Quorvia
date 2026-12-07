@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, UserRound, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { AuthScreen } from './components/AuthScreen'
 import { LandingPage } from './components/LandingPage'
@@ -191,7 +191,7 @@ export function App() {
         <NavLink to="/profile" onClick={() => setMenuOpen(false)}><UserRound size={18} />Profile</NavLink>
         <NavLink to="/settings" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Settings</NavLink>
       </nav>
-      <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><ShieldCheck size={18} /></div><strong>Your learning space</strong><p>Classes and records are protected by your account permissions.</p></div><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
+      <div className="sidebar-bottom"><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} /><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
@@ -228,9 +228,34 @@ function SetupScreen() {
 }
 
 function ProfilePage({ profile, email }: { profile: Profile; email: string }) {
+  const navigate = useNavigate()
+  const [deleteStep, setDeleteStep] = useState<'confirm' | 'password' | null>(null)
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const fullName = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ')
   const initials = [profile.first_name, profile.last_name].filter(Boolean).map(part => part[0]).join('').toUpperCase()
-  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><div className="profile-page-avatar">{initials || <UserRound size={26} />}</div><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section></div>
+  const deleteAccount = async () => {
+    if (!supabase || !deletePassword) return
+    setDeleteBusy(true); setDeleteError('')
+    const { error: requestError } = await supabase.functions.invoke('delete-account', { body: { password: deletePassword } })
+    if (requestError) {
+      let message = requestError.message
+      try {
+        const response = (requestError as typeof requestError & { context?: Response }).context
+        const body = response ? await response.clone().json() as { error?: string } : null
+        if (body?.error) message = body.error
+        else if (/404|not found/i.test(message)) message = 'The delete-account Edge Function is not deployed yet. Apply SQL step 40, then deploy the function.'
+      } catch { /* retain the SDK error message */ }
+      setDeleteError(message); setDeleteBusy(false); return
+    }
+    await supabase.auth.signOut({ scope: 'local' })
+    navigate('/login', { replace: true })
+  }
+  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><div className="profile-page-avatar">{initials || <UserRound size={26} />}</div><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
+    <section className="profile-delete-section"><div><span className="section-kicker">DANGER ZONE</span><h2>Delete account</h2><p>Permanently delete your Quorvia account and associated data. If you teach classes, their classwork, submissions, attendance, and grades will also be deleted.</p></div><button type="button" className="profile-delete-button" onClick={() => { setDeleteError(''); setDeleteStep('confirm') }}><Trash2 size={15} /> Delete account</button></section>
+    {deleteStep && <div className="profile-delete-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) { setDeleteStep(null); setDeletePassword(''); setDeleteError('') } }}><section className="profile-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description"><div className="profile-delete-icon"><ShieldAlert size={22} /></div>{deleteStep === 'confirm' ? <><h2 id="delete-account-title">Are you sure you want to delete your account?</h2><p id="delete-account-description">This action is permanent. Your profile, account files, and personal records will be deleted. Classes you own and their attached records will also be removed.</p><div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" onClick={() => setDeleteStep(null)}>No, keep my account</button><button type="button" className="profile-delete-confirm" onClick={() => { setDeleteError(''); setDeleteStep('password') }}>Yes, continue</button></div></> : <><h2 id="delete-account-title">Confirm your password</h2><p id="delete-account-description">Enter your current account password to permanently delete this account.</p><label className="profile-delete-password"><span>Password</span><span className="profile-delete-password-input"><KeyRound size={16} /><input type="password" autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void deleteAccount() }} autoFocus /></span></label>{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-confirm" disabled={deleteBusy || !deletePassword} onClick={() => void deleteAccount()}>{deleteBusy ? 'Deleting…' : 'Delete my account'}</button></div></>}</section></div>}
+  </div>
 }
 
 function Dashboard({ profile, name, email }: { profile: Profile; name: string; email: string }) {

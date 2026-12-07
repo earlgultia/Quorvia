@@ -663,11 +663,18 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .attendance-student-history-filters button { justify-self: start; }
 .attendance-student-history-export { flex: 0 0 auto; }
 .attendance-qr-scan { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 0 13px; border: 1px solid #ead7df; border-radius: 9px; background: #fff; color: #701b39; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.attendance-student-checkin-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 14px; min-width: 0; }
+.attendance-student-checkin-actions .attendance-checkin { flex: 1 1 240px; min-width: 0; }
+.attendance-student-checkin-actions .attendance-qr-scan { flex: 0 0 auto; margin-bottom: 0; }
 .attendance-qr-scan:hover { background: #fcf4f7; }
 .attendance-qr-scanner { display: grid; justify-items: center; gap: 10px; padding: 12px; border: 1px solid #ead7df; border-radius: 12px; background: #fff; }
 .attendance-qr-scanner video { display: block; width: min(100%, 360px); max-height: 45vh; border-radius: 9px; object-fit: cover; background: #23151b; }
 .attendance-qr-scanner p { margin: 0; color: #7c6470; font-size: 12px; text-align: center; }
+.attendance-qr-scanner > small { color: #8b6674; font-size: 11px; text-align: center; }
 @media (max-width: 520px) {
+  .attendance-student-checkin-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .attendance-student-checkin-actions .attendance-checkin { width: 100%; }
+  .attendance-student-checkin-actions .attendance-qr-scan { width: 100%; min-height: 42px; margin: 0; }
   .attendance-student-history-filters { grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .attendance-student-history-filters button { grid-column: 1; }
   .attendance-student-history > header { align-items: center; }
@@ -677,4 +684,34 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
   .attendance-student-history-filters input[type="date"] { -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; max-width: 100%; height: 44px; padding: 0 10px; font-size: 16px; line-height: normal; }
   .attendance-student-history-filters input[type="date"]::-webkit-date-and-time-value { text-align: left; }
   .attendance-student-history-filters input[type="date"]::-webkit-calendar-picker-indicator { flex: none; margin-inline-start: 4px; }
+}
+.profile-delete-section { display: flex; align-items: center; justify-content: space-between; gap: 18px; max-width: 920px; margin-top: 18px; padding: 20px 22px; border: 1px solid #f0dce1; border-radius: 16px; background: linear-gradient(120deg,#fff,#fff9fa); }
+.profile-delete-section > div { min-width: 0; }
+.profile-delete-section h2 { margin: 5px 0; color: #512238; font-size: 16px; }
+.profile-delete-section p { max-width: 620px; margin: 0; color: #88777f; font-size: 11px; line-height: 1.6; }
+.profile-delete-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 0 0 auto; min-height: 40px; padding: 0 13px; border: 1px solid #e6bec9; border-radius: 10px; background: #fff; color: #9b2e49; font: inherit; font-size: 11px; font-weight: 750; cursor: pointer; }
+.profile-delete-button:hover { background: #fff1f4; border-color: #dba2b1; }
+.profile-delete-backdrop { position: fixed; z-index: 120; inset: 0; display: grid; place-items: center; padding: 18px; background: #1d0c14a8; backdrop-filter: blur(5px); }
+.profile-delete-dialog { display: grid; gap: 13px; width: min(100%, 440px); max-height: min(90vh, 720px); overflow: auto; padding: 25px; border: 1px solid #f0e2e6; border-radius: 19px; background: #fff; box-shadow: 0 28px 80px #21071340; }
+.profile-delete-icon { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid #f0d5dd; border-radius: 14px; background: #fff3f5; color: #a8324d; }
+.profile-delete-dialog h2 { margin: 0; color: #3d1c2b; font-size: 20px; line-height: 1.3; }
+.profile-delete-dialog > p { margin: 0; color: #7e6c74; font-size: 12px; line-height: 1.65; }
+.profile-delete-password { display: grid; gap: 7px; color: #4e3440; font-size: 11px; font-weight: 700; }
+.profile-delete-password-input { display: flex; align-items: center; gap: 9px; height: 45px; padding: 0 12px; border: 1px solid #e9dce1; border-radius: 10px; color: #927d86; }
+.profile-delete-password-input:focus-within { border-color: #a94561; box-shadow: 0 0 0 3px #a9456118; }
+.profile-delete-password-input input { width: 100%; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: #35212a; font: inherit; font-size: 16px; }
+.profile-delete-error { padding: 10px 11px; border: 1px solid #f0d4db; border-radius: 9px; background: #fff7f8; color: #a53d51; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.profile-delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; margin-top: 4px; }
+.profile-delete-actions button { min-height: 40px; padding: 0 13px; border-radius: 10px; font: inherit; font-size: 11px; font-weight: 750; cursor: pointer; }
+.profile-delete-cancel { border: 1px solid #e6dce0; background: #fff; color: #68555e; }
+.profile-delete-confirm { border: 1px solid #91263f; background: #91263f; color: #fff; }
+.profile-delete-confirm:hover:not(:disabled) { background: #761c33; }
+.profile-delete-actions button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 600px) {
+  .profile-delete-section { align-items: stretch; flex-direction: column; padding: 16px; }
+  .profile-delete-button { width: 100%; }
+  .profile-delete-dialog { padding: 20px 17px; border-radius: 16px; }
+  .profile-delete-dialog h2 { font-size: 18px; }
+  .profile-delete-actions { display: grid; grid-template-columns: minmax(0,1fr); }
+  .profile-delete-actions button { width: 100%; }
 }

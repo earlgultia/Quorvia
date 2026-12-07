@@ -255,17 +255,33 @@ function AttendanceQrScanner({ onScan, onClose }: { onScan: (value: string) => v
           videoRef.current.srcObject = stream
           await videoRef.current.play().catch(() => undefined)
         }
-        if (!Detector) {
-          setMessage('Camera is open. This browser cannot read QR codes inside Quorvia; use the phone Camera app to scan the teacher’s QR, or enter the rotating code.')
+        const detector = Detector ? new Detector({ formats: ['qr_code'] }) : null
+        const decodeQr = detector ? null : (await import('jsqr')).default
+        const canvas = document.createElement('canvas')
+        const context = canvas.getContext('2d', { willReadFrequently: true })
+        if (!detector && !context) {
+          setMessage('QR scanning is unavailable in this browser. Enter the rotating code shown by your teacher.')
           return
         }
-        const detector = new Detector({ formats: ['qr_code'] })
         setMessage('Point your rear camera at the teacher’s QR code.')
+        let lastFallbackScan = 0
         const scan = async () => {
           if (!active || !videoRef.current || videoRef.current.readyState < 2) { if (active) frame = window.requestAnimationFrame(() => void scan()); return }
           try {
-            const codes = await detector.detect(videoRef.current)
-            if (codes[0]?.rawValue) { onScanRef.current(codes[0].rawValue); return }
+            if (detector) {
+              const codes = await detector.detect(videoRef.current)
+              if (codes[0]?.rawValue) { onScanRef.current(codes[0].rawValue); return }
+            } else if (context && canvas && performance.now() - lastFallbackScan >= 120) {
+              lastFallbackScan = performance.now()
+              const video = videoRef.current
+              const scale = Math.min(1, 720 / video.videoWidth)
+              canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+              canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+              context.drawImage(video, 0, 0, canvas.width, canvas.height)
+              const image = context.getImageData(0, 0, canvas.width, canvas.height)
+              const code = decodeQr?.(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' })
+              if (code?.data) { onScanRef.current(code.data); return }
+            }
           } catch { /* keep scanning while the camera adjusts */ }
           if (active) frame = window.requestAnimationFrame(() => void scan())
         }
@@ -282,5 +298,5 @@ function AttendanceQrScanner({ onScan, onClose }: { onScan: (value: string) => v
     return () => { active = false; window.cancelAnimationFrame(frame); stream?.getTracks().forEach(track => track.stop()) }
   }, [])
 
-  return <div className="attendance-qr-scanner"><video ref={videoRef} playsInline muted aria-label="Camera QR scanner" /><p>{message}</p><Button type="button" variant="outline" size="sm" onClick={onClose}><X size={14} /> Close camera</Button></div>
+  return <div className="attendance-qr-scanner"><video ref={videoRef} playsInline muted aria-label="Camera QR scanner" /><p>{message}</p><small>Keep the whole QR code inside the frame and hold your phone steady.</small><Button type="button" variant="outline" size="sm" onClick={onClose}><X size={14} /> Close camera</Button></div>
 }

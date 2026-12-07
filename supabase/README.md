@@ -38,6 +38,10 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 34. `34_multiple_select_questions.sql` — adds multiple-select question authoring, private answer keys, answer restoration, and server-side all-or-nothing scoring for quiz and exam attempts.
 35. `35_numeric_response_questions.sql` — adds numeric-response questions with configurable tolerance, private accepted values, autosave, and server-side automatic scoring.
 36. `36_single_active_login_session.sql` - Enforces one active device session per account, logs out replaced devices, and restricts their database access.
+37. `37_teacher_owned_subjects_manual_gradebooks.sql` — gives teachers their own subjects and removes system-owner academic setup.
+38. `38_student_leave_class.sql` — lets students leave and later rejoin a class.
+39. `39_teacher_delete_own_classes.sql` — lets a teacher delete classes they own.
+40. `40_account_deletion.sql` — applies cascading deletion rules used by the authenticated account-deletion function.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 
@@ -59,4 +63,12 @@ Only active super admins can invite teachers. Run `09_student_identity.sql` in S
     npx supabase functions deploy invite-user
 
 Supabase provides project URL, anon key, and service-role key inside the function runtime. Do not put the service-role key in `.env` or frontend code. For local use, set `APP_ORIGIN` to the local app origin. In Supabase Auth URL Configuration, allow `https://quorviaweb.vercel.app/reset-password` as a redirect URL. Invitation links open that page so the teacher can set a password before entering the workspace.
+
+## Account deletion
+
+Apply SQL step `40_account_deletion.sql`, then deploy the password-verified Edge Function from the project root:
+
+    npx supabase functions deploy delete-account
+
+The function uses the existing `APP_ORIGIN` secret and Supabase's function-runtime `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. Never expose the service-role key to the browser. The last active Super Admin cannot delete their account; add another active Super Admin first.
 
