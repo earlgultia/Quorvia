@@ -53,8 +53,10 @@ Create an account through Create account after step 2. It must include a Student
 
 Only active super admins can invite teachers. Deploy the Edge Function and set the app's exact browser origin:
 
-    supabase functions deploy invite-user
-    supabase secrets set APP_ORIGIN=https://your-app-domain.example
+    npx supabase login
+    npx supabase link --project-ref kasrkqaqvooxohaqzrgz
+    npx supabase secrets set APP_ORIGIN=https://kabalikatph.vercel.app
+    npx supabase functions deploy invite-user
 
 Supabase provides project URL, anon key, and service-role key inside the function runtime. Do not put the service-role key in `.env` or frontend code. For local use, set `APP_ORIGIN` to the local app origin. Add the app URL to Supabase Auth redirect URL settings so invitation links return to Quorvia.
 

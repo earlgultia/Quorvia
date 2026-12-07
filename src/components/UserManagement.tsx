@@ -21,9 +21,13 @@ const functionsErrorMessage = async (error: unknown) => {
   if (!(context instanceof Response)) return fallback
   try {
     const payload = await context.clone().json() as { error?: unknown; message?: unknown }
-    if (typeof payload.error === 'string' && payload.error.trim()) return payload.error
-    if (typeof payload.message === 'string' && payload.message.trim()) return payload.message
+    const serverMessage = typeof payload.error === 'string' ? payload.error : typeof payload.message === 'string' ? payload.message : ''
+    if (context.status === 404 || /requested function was not found/i.test(serverMessage)) {
+      return 'Teacher invitations are not deployed to this Supabase project yet. Run: supabase functions deploy invite-user. Then set APP_ORIGIN to this website’s exact origin and try again.'
+    }
+    if (serverMessage.trim()) return serverMessage
   } catch { /* Keep the SDK message when the function response is not JSON. */ }
+  if (context.status === 404) return 'Teacher invitations are not deployed to this Supabase project yet. Run: supabase functions deploy invite-user. Then set APP_ORIGIN to this website’s exact origin and try again.'
   return fallback
 }
 const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
