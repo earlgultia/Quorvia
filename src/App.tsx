@@ -6,6 +6,7 @@ import { supabase, supabaseConfigured } from './lib/supabase'
 import { AuthScreen } from './components/AuthScreen'
 import { LandingPage } from './components/LandingPage'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
+import { LegalPage } from './components/LegalPage'
 import { AdministrationPage } from './components/AdministrationPage'
 import { AdminSectionPage } from './components/AdminSectionPage'
 import { AdminClassControls } from './components/AdminClassControls'
@@ -89,7 +90,7 @@ export function App() {
 
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
-  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} />} /><Route path='*' element={<LandingPage />} /></Routes>
+  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} />} /><Route path='*' element={<LandingPage />} /></Routes>
   if (!profile) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 
@@ -125,6 +126,8 @@ export function App() {
     <main className="main-area">
       <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
       <Routes>
+        <Route path="/terms" element={<LegalPage kind="terms" />} />
+        <Route path="/privacy" element={<LegalPage kind="privacy" />} />
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
         <Route path="/classes" element={<ClassesPage profile={profile} />} />
         <Route path="/classes/:classId" element={<ClassroomPage userId={profile.id} role={profile.role} />} />
