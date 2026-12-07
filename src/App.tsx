@@ -10,7 +10,7 @@ import { AdministrationPage } from './components/AdministrationPage'
 import { AdminSectionPage } from './components/AdminSectionPage'
 import { AdminClassControls } from './components/AdminClassControls'
 import { GradingPolicy } from './components/GradingPolicy'
-import { UserManagement } from './components/UserManagement'
+import { AdminUsersHome, AdminUsersSection } from './components/AdminUsersPage'
 import { ClassesPage } from './components/ClassesPage'
 import { ClassroomPage } from './components/ClassroomPage'
 import { shortIdToUuid } from './lib/qr'
@@ -132,7 +132,8 @@ export function App() {
         <Route path="/settings" element={<ResetPasswordPage hasSession />} />
         <Route path="/admin/academic" element={profile.role === 'super_admin' ? <AdminSectionPage title="Academic setup" description="Manage academic years, subjects, semesters, and grading periods."><AdministrationPage /></AdminSectionPage> : <Navigate to="/" replace />} />
         <Route path="/admin/classes" element={profile.role === 'super_admin' ? <AdminSectionPage title="Classes & enrollment" description="Create classes, assign teachers, manage enrollment, and review student join requests."><AdminClassControls /></AdminSectionPage> : <Navigate to="/" replace />} />
-        <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminSectionPage title="User accounts" description="Invite teachers, manage account roles and access, and review student IDs."><UserManagement currentUserId={profile.id} /></AdminSectionPage> : <Navigate to="/" replace />} />
+        <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminUsersHome /> : <Navigate to="/" replace />} />
+        <Route path="/admin/users/:view" element={profile.role === 'super_admin' ? <AdminUsersSection currentUserId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/admin/policy" element={profile.role === 'super_admin' ? <AdminSectionPage title="School grading policy" description="Set the school-wide passing threshold and grade bands used by class gradebooks."><GradingPolicy /></AdminSectionPage> : <Navigate to="/" replace />} />
         <Route path="/administration" element={profile.role === 'super_admin' ? <Navigate to="/admin/academic" replace /> : <Navigate to="/" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />

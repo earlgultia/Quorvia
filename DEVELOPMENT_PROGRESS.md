@@ -52,6 +52,7 @@
 - [x] Phase 7: gradebook, calculations, and grade publishing.
 - [x] Super-admin workspace with a dedicated overview, role-based navigation, and direct links to academic setup, classes/enrollment, user access, and grading policy.
 - [x] Super-admin sidebar destinations open separate pages for academic setup, classes/enrollment, user accounts, school policy, profile, and settings.
+- [x] User accounts has a landing page and separate directories for teachers, students, super admins, plus a dedicated teacher invitations page.
 - [x] Super admins can create classes and assign active teachers through an audited database function (SQL step 23).
 - [ ] Phase 8: student portal and academic records.
 - [ ] Phase 9: reports, exports, notifications, and hardening.
