@@ -25,6 +25,10 @@ Quorvia is a responsive learning and assessment platform. This repository is bei
 
 5. Open the local URL printed by Vite. Supabase Auth email confirmation settings determine whether signup signs in immediately or asks the user to confirm by email.
 
+### Production hosting and page refreshes
+
+Quorvia uses client-side routes such as `/login` and `/classes`. The included `vercel.json` and `public/_redirects` make Vercel and Netlify serve the app entry page for those routes, so opening a saved route or refreshing it does not return a host-level 404. When using another hosting provider, configure its SPA rewrite so unknown page paths serve `/index.html` while asset requests remain unchanged. Add the deployed `/reset-password` URL to Supabase Auth redirect settings as well.
+
 ## Current implementation
 
 Quorvia includes Supabase Auth, student signup with school ID, super-admin teacher invitations, role-protected administration, class creation/enrollment, and class Stream, Classwork, and People views. Classwork supports private file uploads and shared links. Features require their corresponding numbered SQL steps; see `supabase/README.md`. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for scope and next steps.

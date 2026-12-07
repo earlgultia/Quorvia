@@ -36,6 +36,8 @@
 - [x] Phase 4: reusable multiple-choice question bank, timed quiz publishing, attempt limits, and server-side scoring.
 - [x] Phase 4: objective timed examination activities use the same controlled quiz attempt and scoring flow.
 - [x] Phase 4: written-response questions and teacher grading for mixed objective/written quizzes and exams.
+- [x] Phase 4: true/false question authoring, validation, autosave, and secure scoring.
+- [x] Phase 4: teachers can set the default question order before publishing timed assessments.
 - [ ] Phase 4 remaining: additional question types and richer assessment authoring.
 - [x] Phase 5 started: server-side exam answer autosave, response restoration on resume, and deterministic question order randomization.
 - [ ] Phase 5 remaining: broader attempt security controls and optional proctoring.
@@ -44,7 +46,7 @@
 - [ ] Phase 8: student portal and academic records.
 - [ ] Phase 9: reports, exports, notifications, and hardening.
 
-Phase 3 remaining: optional link previews and additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, and 14 and verify them in Supabase.
+Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, 14, 15, and 16 and verify them in Supabase.
 
 
 
@@ -56,11 +58,12 @@ Phase 3 remaining: optional link previews and additional classroom actions. Appl
 - [x] Topic create/delete actions and class-scoped access policies.
 - [x] Secure class material uploads and shared web links with topic organization.
 - [x] Class People view with roster search by Student ID.
+- [x] Safe link preview cards for web URLs in stream posts and shared class materials.
 - [x] Assignment publishing, student submissions, private file handling, and teacher grading (SQL step 11).
 - [x] Quiz activity module with class question bank and secure timed attempts (SQL step 12).
 - [x] Timed examination activities (SQL step 12).
 - [x] Written-response questions, teacher scoring, and feedback on quiz/exam attempts (SQL step 13).
-- [ ] Additional assessment question types and authoring improvements (Phase 4).
+- [ ] Additional assessment question types and authoring improvements (Phase 4; true/false is implemented).
 
 
 
