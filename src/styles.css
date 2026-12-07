@@ -548,3 +548,6 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 
 /* Remove the inherited viewport-height minimum that left a blank tail in the phone login card. */
 @media(max-width:600px){.auth-signin-layout .auth-panel{min-height:0;height:auto;align-self:center}.auth-signin-layout .auth-panel-inner{min-height:0}}
+
+/* iOS Safari zooms the page when a focused form control uses text smaller than 16px. */
+@supports (-webkit-touch-callout:none){@media(max-width:760px){.auth-layout input,.auth-layout select,.auth-layout textarea{font-size:16px!important}}}
