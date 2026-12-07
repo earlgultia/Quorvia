@@ -18,6 +18,13 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 14. `14_exam_autosave.sql` — server-side per-question autosave, answer restoration when resuming, and deterministic question shuffling per attempt.
 15. `15_school_grading_policy.sql` — school-wide passing percentage and configurable grade bands, readable by signed-in users and editable through an audited super-admin RPC.
 16. `16_true_false_questions.sql` — true/false question authoring, validation, and secure server-side autosave/scoring for quiz and exam attempts.
+17. `17_lock_published_assessments.sql` — locks published assessment settings and questions, requires at least one question before publishing, and prevents deleting assessments with student attempt history.
+18. `18_finalize_expired_attempts.sql` — finalizes timed-out attempts from server-saved answers, keeps written responses available for teacher grading, and records timeout status.
+19. `19_attendance_sessions.sql` — creates class attendance sessions with rotating 6-digit codes, enrolled-student check-in, rate limiting, attendance records, and teacher roster views. The app generates short-lived QR links from the current code.
+20. `20_attendance_reports.sql` — provides assigned teachers and active administrators with historical present/absent reports for completed sessions, including date filters and CSV export data.
+21. `21_class_gradebook.sql` — calculates weighted class grades from returned assignments and completed quizzes/exams, applies the school grading scale, and publishes private student grade snapshots.
+22. `22_grading_period_gradebook.sql` — assigns classwork to a semester grading period and calculates, publishes, and displays grades separately by period while retaining an all-period view.
+23. `23_admin_class_creation.sql` — lets active super admins create a class, assign an active teacher, and record the action in the audit log.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

@@ -40,13 +40,22 @@
 - [x] Phase 4: teachers can set the default question order before publishing timed assessments.
 - [ ] Phase 4 remaining: additional question types and richer assessment authoring.
 - [x] Phase 5 started: server-side exam answer autosave, response restoration on resume, and deterministic question order randomization.
+- [x] Phase 5: database guards lock published quiz/exam settings and question lists while preserving student attempt history (SQL step 17).
+- [x] Phase 5: timed-out attempts retain autosaved scores and written answers for grading, and finalize automatically when a class is opened (SQL step 18).
 - [ ] Phase 5 remaining: broader attempt security controls and optional proctoring.
-- [ ] Phase 6: attendance and secure QR sessions.
-- [ ] Phase 7: gradebook, calculations, and grade publishing.
+- [x] Phase 6 started: timed attendance sessions with rotating check-in codes, QR check-in links, enrollment checks, rate limits, and teacher attendance views (SQL step 19).
+- [x] Phase 6: completed-session present/absent reports, date filtering, summary totals, and CSV export (SQL step 20).
+- [ ] Phase 6 remaining: attendance summaries by academic period and broader reporting.
+- [x] Phase 7 started: class-wide weighted assignment/assessment gradebook, school grade-band calculations, and private teacher-published grade snapshots (SQL step 21).
+- [x] Phase 7: assign work to academic grading periods and calculate, publish, and view period-specific grades; retain an all-period gradebook view (SQL step 22).
+- [ ] Phase 7 remaining: additional calculation rules and broader grade publishing controls.
+- [x] Phase 7: gradebook, calculations, and grade publishing.
+- [x] Super-admin workspace with a dedicated overview, role-based navigation, and direct links to academic setup, classes/enrollment, user access, and grading policy.
+- [x] Super admins can create classes and assign active teachers through an audited database function (SQL step 23).
 - [ ] Phase 8: student portal and academic records.
 - [ ] Phase 9: reports, exports, notifications, and hardening.
 
-Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, 14, 15, and 16 and verify them in Supabase.
+Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, and 23 and verify them in Supabase.
 
 
 

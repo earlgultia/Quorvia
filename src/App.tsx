@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, GraduationCap, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { AuthScreen } from './components/AuthScreen'
@@ -9,6 +9,7 @@ import { ResetPasswordPage } from './components/ResetPasswordPage'
 import { AdministrationPage } from './components/AdministrationPage'
 import { ClassesPage } from './components/ClassesPage'
 import { ClassroomPage } from './components/ClassroomPage'
+import { shortIdToUuid } from './lib/qr'
 import './styles.css'
 
 type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean }
@@ -21,6 +22,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
 
   useEffect(() => {
     if (!supabase) { setLoading(false); return }
@@ -50,6 +52,31 @@ export function App() {
   }, [session])
 
   useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const checkin = params.get('a')
+    const classId = params.get('c')
+    if (!checkin && !classId) return
+    const [shortSessionId, code, extra] = (checkin ?? '').split('.')
+    if (!classId || !shortSessionId || !code || extra || !/^\d{6}$/.test(code)) {
+      setError('This attendance QR link is invalid or incomplete.')
+      navigate('/', { replace: true })
+      return
+    }
+    try {
+      const sessionId = shortIdToUuid(shortSessionId)
+      const targetClassId = shortIdToUuid(classId)
+      if (!session) {
+        if (location.pathname !== '/login') navigate(`/login${location.search}`, { replace: true })
+        return
+      }
+      navigate(`/classes/${targetClassId}?attendance=${encodeURIComponent(`${sessionId}.${code}`)}`, { replace: true })
+    } catch {
+      setError('This attendance QR link is invalid or incomplete.')
+      navigate('/', { replace: true })
+    }
+  }, [location.pathname, location.search, navigate, session])
+
+  useEffect(() => {
     if (!logoutOpen) return
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setLogoutOpen(false) }
     window.addEventListener('keydown', closeOnEscape)
@@ -76,16 +103,23 @@ export function App() {
       <div className="workspace-label">WORKSPACE</div>
       <nav className="side-nav">
         <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
-        <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
-        <span className="nav-muted"><CalendarDays size={18} />Calendar <small>Later phase</small></span>
-        <span className="nav-muted"><ChartNoAxesCombined size={18} />Reports <small>Later phase</small></span>
+        {profile.role === 'super_admin' ? <>
+          <NavLink to="/administration#academic-setup" className={() => location.hash === '#academic-setup' ? 'active' : ''} onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Academic setup</NavLink>
+          <NavLink to="/administration#class-enrollment" className={() => location.hash === '#class-enrollment' ? 'active' : ''} onClick={() => setMenuOpen(false)}><BookOpen size={18} />Classes & enrollment</NavLink>
+          <NavLink to="/administration#user-accounts" className={() => location.hash === '#user-accounts' ? 'active' : ''} onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
+          <NavLink to="/administration#school-policy" className={() => location.hash === '#school-policy' ? 'active' : ''} onClick={() => setMenuOpen(false)}><ShieldCheck size={18} />School policy</NavLink>
+        </> : <>
+          <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
+          <span className="nav-muted"><CalendarDays size={18} />Calendar <small>Later phase</small></span>
+          <span className="nav-muted"><ChartNoAxesCombined size={18} />Reports <small>Later phase</small></span>
+        </>}
         <NavLink to="/profile" onClick={() => setMenuOpen(false)}><UserRound size={18} />Profile</NavLink>
-        <NavLink to={profile.role === 'super_admin' ? '/administration' : '/settings'} onClick={() => setMenuOpen(false)}><Settings2 size={18} />Settings</NavLink>
+        <NavLink to="/settings" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Settings</NavLink>
       </nav>
       <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><ShieldCheck size={18} /></div><strong>Your learning space</strong><p>Classes and records are protected by your account permissions.</p></div><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>Workspace</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
       <Routes>
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
         <Route path="/classes" element={<ClassesPage profile={profile} />} />
@@ -108,7 +142,7 @@ function SetupScreen() {
 function ProfilePage({ profile, email }: { profile: Profile; email: string }) {
   const fullName = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ')
   const initials = [profile.first_name, profile.last_name].filter(Boolean).map(part => part[0]).join('').toUpperCase()
-  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><div className="profile-page-avatar">{initials || <UserRound size={26} />}</div><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Student profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div><div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div><div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section></div>
+  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><div className="profile-page-avatar">{initials || <UserRound size={26} />}</div><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section></div>
 }
 
 function Dashboard({ profile, name, email }: { profile: Profile; name: string; email: string }) {
@@ -121,6 +155,7 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
     })
   }, [])
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'
+  if (profile.role === 'super_admin') return <AdminOverview name={name} email={email} greeting={greeting} />
   const isStudent = profile.role === 'student'
   return <div className="page-content">
     {isStudent ? <section className="student-welcome-hero"><div className="student-welcome-copy"><div className="student-hero-kicker"><span /> STUDENT DASHBOARD</div><h1>{greeting}, <strong>{name.split(' ')[0]}</strong></h1><p>Your learning space is ready. What would you like to work on today?</p><div className="student-hero-actions"><NavLink to="/classes" className="student-hero-button">View my classes <ArrowRight size={16} /></NavLink><span className="student-date-pill"><CalendarDays size={15} />{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span></div></div></section> : <div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR QUORVIA WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}<span className="wave">&#10033;</span></h1><p>Your academic space is ready. Here is a clear view of where things stand.</p></div><div className="date-card"><CalendarDays size={18} /><div><span>TODAY</span><b>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(new Date())}</b></div></div></div>}
@@ -134,5 +169,36 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
       {isStudent ? <section className="student-next-panel"><div className="student-next-icon"><BookOpen size={20} /></div><div className="student-next-copy"><span className="section-kicker">MY LEARNING SPACE</span><h2>{classCount === 0 ? 'Join a class to get started' : 'Your classes, all in one place'}</h2><p>{classCount === null ? 'Loading your class information...' : classCount === 0 ? 'Use the class code from your teacher to join and see your coursework.' : `${classCount} ${classCount === 1 ? 'class' : 'classes'} available. Open your classes to view updates, assignments, and quizzes.`}</p></div><NavLink to="/classes" className="student-next-link">{classCount === 0 ? 'Join a class' : 'Open classes'} <ArrowRight size={16} /></NavLink></section> : <section className="panel next-panel"><div className="panel-heading"><div><span className="section-kicker">GETTING STARTED</span><h2>Your learning space</h2></div><span className="panel-mark"><GraduationCap size={19} /></span></div><p className="panel-description">Quorvia brings your classes and academic tools together. Your available classes will appear here as your workspace grows.</p><NavLink to="/classes" className="button button-secondary">Explore my classes <ArrowRight size={16} /></NavLink><div className="panel-decoration"><div /><div /><div /></div></section>}
       {!isStudent && <section className="panel checklist-panel"><div className="panel-heading"><div><span className="section-kicker">ACCOUNT</span><h2>Profile overview</h2></div><div className="profile-large">{name.slice(0, 1).toUpperCase()}</div></div><div className="profile-detail"><span>NAME</span><b>{name}</b></div><div className="profile-detail"><span>EMAIL</span><b>{email || 'No email available'}</b></div><div className="profile-detail"><span>ROLE</span><b className="role-pill">{profile.role.replace('_', ' ')}</b></div></section>}
     </div>
+  </div>
+}
+
+function AdminOverview({ name, email, greeting }: { name: string; email: string; greeting: string }) {
+  const [stats, setStats] = useState({ teachers: 0, students: 0, classes: 0, pending: 0, years: 0 })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!supabase) return
+    let active = true
+    Promise.all([
+      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
+      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
+      supabase.from('classes').select('id', { count: 'exact', head: true }),
+      supabase.from('class_enrollments').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+      supabase.from('academic_years').select('id', { count: 'exact', head: true }),
+    ]).then(([teachers, students, classes, pending, years]) => {
+      if (!active) return
+      const failed = [teachers, students, classes, pending, years].find(result => result.error)
+      if (failed?.error) setError(failed.error.message)
+      else setStats({ teachers: teachers.count ?? 0, students: students.count ?? 0, classes: classes.count ?? 0, pending: pending.count ?? 0, years: years.count ?? 0 })
+      setLoading(false)
+    })
+    return () => { active = false }
+  }, [])
+  const value = (count: number) => loading ? '…' : count
+  return <div className="page-content admin-overview">
+    <section className="admin-overview-hero"><div><div className="eyebrow">SUPER ADMIN WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}</h1><p>Manage school access, academic structure, classes, and grading policy from one place.</p><span className="admin-overview-email"><ShieldCheck size={14} /> Signed in as {email}</span></div><NavLink to="/administration#user-accounts" className="admin-primary-link"><Users size={16} /> Manage accounts <ArrowRight size={15} /></NavLink></section>
+    {error && <div className="inline-error" role="alert">Could not load the admin overview: {error}</div>}
+    <div className="admin-overview-stats"><article><span>TEACHERS</span><strong>{value(stats.teachers)}</strong><small>Staff accounts</small></article><article><span>STUDENTS</span><strong>{value(stats.students)}</strong><small>Student accounts</small></article><article><span>CLASSES</span><strong>{value(stats.classes)}</strong><small>Across the school</small></article><article className={stats.pending ? 'has-pending' : ''}><span>JOIN REQUESTS</span><strong>{value(stats.pending)}</strong><small>{stats.pending ? 'Need a review' : 'Nothing waiting'}</small></article></div>
+    <div className="admin-overview-grid"><section className="admin-overview-section"><div className="section-kicker">ADMINISTRATION</div><h2>School controls</h2><p>Choose a task to open the relevant management tools.</p><div className="admin-quick-links"><NavLink to="/administration#academic-setup"><CalendarDays size={19} /><span><strong>Academic setup</strong><small>{value(stats.years)} academic years · semesters and grading periods</small></span><ArrowRight size={16} /></NavLink><NavLink to="/administration#class-enrollment"><BookOpen size={19} /><span><strong>Classes & enrollment</strong><small>Edit classes, assign teachers, review student requests</small></span><ArrowRight size={16} /></NavLink><NavLink to="/administration#user-accounts"><Users size={19} /><span><strong>User accounts</strong><small>Invite teachers, review accounts, update access</small></span><ArrowRight size={16} /></NavLink><NavLink to="/administration#school-policy"><ShieldCheck size={19} /><span><strong>School grading policy</strong><small>Set passing percentage and grade bands</small></span><ArrowRight size={16} /></NavLink></div></section><section className="admin-overview-section admin-overview-note"><span className="admin-note-mark"><ShieldCheck size={20} /></span><div className="section-kicker">ACCOUNT</div><h2>{name}</h2><p>{email || 'Email unavailable'}</p><span className="admin-role-badge">Super administrator</span><NavLink to="/profile">View profile <ArrowRight size={14} /></NavLink></section></div>
   </div>
 }
