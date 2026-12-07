@@ -495,3 +495,6 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 
 /* Academic date fields use separate full-width rows to prevent card collisions. */
 .admin-panel,.periods-panel{overflow:visible}.admin-dates,.admin-form>.admin-dates,.catalog-edit>.admin-dates,.periods-grid .admin-dates{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:12px;width:100%;min-width:0}.admin-dates>label{display:grid;width:100%;min-width:0;gap:6px}.admin-dates input[type=date]{display:block;width:100%;min-width:0;max-width:100%;height:40px;padding:0 10px;font-size:12px}
+
+/* Academic forms now render each date control as a regular full-width form row. */
+.admin-form{display:grid!important;grid-template-columns:minmax(0,1fr)!important;width:100%;min-width:0;max-width:100%}.admin-form>label,.catalog-edit>label{width:100%;min-width:0;max-width:100%}.admin-form>.academic-date-field,.catalog-edit>.academic-date-field{display:grid;width:100%;min-width:0;max-width:100%;gap:7px}.academic-date-field input[type=date]{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:42px;padding:0 12px;overflow:hidden;font-size:13px}
