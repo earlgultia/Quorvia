@@ -36,6 +36,8 @@ function isStandaloneApp() {
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const [sessionNotice, setSessionNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -60,16 +62,65 @@ export function App() {
 
   useEffect(() => {
     const userId = session?.user.id
-    if (!supabase || !userId) { setProfile(null); return }
+    if (!supabase || !userId || !session?.access_token) { setProfile(null); setActiveSessionId(null); return }
+    const client = supabase
     let alive = true
-    supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active').eq('id', userId).single()
-      .then(({ data, error: profileError }) => {
-        if (!alive) return
-        if (profileError) setError(profileError.message)
-        else setProfile(data as Profile)
-      })
+    setProfile(null)
+    setActiveSessionId(null)
+    const initializeAccount = async () => {
+      const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
+        : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
+      const { data: claimedSession, error: claimError } = await client.rpc('claim_user_session', { target_device_label: deviceLabel })
+      if (!alive) return
+      if (claimError || !claimedSession) {
+        const message = `Single-device login could not be secured. Apply Supabase SQL step 36 and sign in again.${claimError ? ` (${claimError.message})` : ''}`
+        setSessionNotice(message)
+        setError(message)
+        navigate('/login', { replace: true })
+        await client.auth.signOut({ scope: 'local' })
+        return
+      }
+      setSessionNotice('')
+      setActiveSessionId(String(claimedSession))
+      const { data, error: profileError } = await client.from('profiles')
+        .select('id,role,first_name,middle_name,last_name,student_number,is_active').eq('id', userId).single()
+      if (!alive) return
+      if (profileError) setError(profileError.message)
+      else { setProfile(data as Profile); setError('') }
+    }
+    void initializeAccount()
     return () => { alive = false }
-  }, [session?.user.id])
+  }, [session?.user.id, session?.access_token, navigate])
+
+  useEffect(() => {
+    const userId = session?.user.id
+    if (!supabase || !userId || !activeSessionId) return
+    let alive = true
+    let displaced = false
+    const client = supabase
+    const forceLocalLogout = async () => {
+      if (!alive || displaced) return
+      displaced = true
+      setSessionNotice('This account signed in on another device, so this device was logged out.')
+      await client.auth.signOut({ scope: 'local' })
+      navigate('/login', { replace: true })
+    }
+    const channel = client.channel(`active-session:${userId}:${activeSessionId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'active_user_sessions', filter: `user_id=eq.${userId}` }, payload => {
+        const nextSessionId = (payload.new as { session_id?: string }).session_id
+        if (nextSessionId && nextSessionId !== activeSessionId) void forceLocalLogout()
+      })
+      .subscribe()
+    const poll = window.setInterval(async () => {
+      const { data: isCurrent, error: checkError } = await client.rpc('is_current_user_session')
+      if (alive && !checkError && isCurrent === false) void forceLocalLogout()
+    }, 5000)
+    return () => {
+      alive = false
+      window.clearInterval(poll)
+      void client.removeChannel(channel)
+    }
+  }, [activeSessionId, session?.user.id, navigate])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -105,7 +156,7 @@ export function App() {
 
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
-  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to='/login' replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} />} /><Route path='*' element={<LandingPage />} /></Routes>
+  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to='/login' replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes>
   if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 

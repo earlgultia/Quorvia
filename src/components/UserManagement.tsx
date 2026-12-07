@@ -14,6 +14,18 @@ const roles: AppRole[] = ['student', 'teacher', 'super_admin']
 const inviteSchema = z.object({ first_name: z.string().trim().min(1).max(80), last_name: z.string().trim().min(1).max(80), email: z.email(), role: z.literal('teacher') })
 type InviteValues = z.infer<typeof inviteSchema>
 type BulkInviteRow = InviteValues & { line: number; issue?: string; sent?: boolean }
+const functionsErrorMessage = async (error: unknown) => {
+  const fallback = error instanceof Error ? error.message : 'Teacher invitation failed.'
+  if (!error || typeof error !== 'object' || !('context' in error)) return fallback
+  const context = error.context
+  if (!(context instanceof Response)) return fallback
+  try {
+    const payload = await context.clone().json() as { error?: unknown; message?: unknown }
+    if (typeof payload.error === 'string' && payload.error.trim()) return payload.error
+    if (typeof payload.message === 'string' && payload.message.trim()) return payload.message
+  } catch { /* Keep the SDK message when the function response is not JSON. */ }
+  return fallback
+}
 const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
 const parseCsv = (source: string) => {
   const rows: string[][] = []
@@ -66,10 +78,15 @@ export function UserManagement({ currentUserId, view = 'all' }: { currentUserId:
   const sendInvite = inviteForm.handleSubmit(async values => {
     if (!supabase) return
     setBusyId('invite'); setError(''); setNotice('')
-    const { error: inviteError } = await supabase.functions.invoke('invite-user', { body: values })
-    setBusyId('')
-    if (inviteError) setError(inviteError.message)
-    else { setNotice(`Invitation sent to ${values.email}.`); inviteForm.reset(); if (view !== 'invitations') await load() }
+    try {
+      const { error: inviteError } = await supabase.functions.invoke('invite-user', { body: values })
+      setBusyId('')
+      if (inviteError) setError(await functionsErrorMessage(inviteError))
+      else { setNotice(`Invitation sent to ${values.email}.`); inviteForm.reset(); if (view !== 'invitations') await load() }
+    } catch (cause) {
+      setBusyId('')
+      setError(await functionsErrorMessage(cause))
+    }
   })
   const loadInviteCsv = async (file?: File) => {
     setBulkRows([]); setBulkReport(''); setError('')
@@ -104,7 +121,7 @@ export function UserManagement({ currentUserId, view = 'all' }: { currentUserId:
       let inviteMessage = ''
       try {
         const { error: inviteError } = await supabase.functions.invoke('invite-user', { body: { first_name: row.first_name, last_name: row.last_name, email: row.email, role: 'teacher' } })
-        inviteMessage = inviteError?.message ?? ''
+        inviteMessage = inviteError ? await functionsErrorMessage(inviteError) : ''
       } catch (cause) { inviteMessage = cause instanceof Error ? cause.message : 'Invitation request failed.' }
       if (!inviteMessage) {
         sent++

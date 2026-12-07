@@ -37,6 +37,7 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 33. `33_exact_match_written_autograding.sql` — optionally grades short answers against a private accepted response using case-insensitive exact matching; other written answers remain pending for teacher grading.
 34. `34_multiple_select_questions.sql` — adds multiple-select question authoring, private answer keys, answer restoration, and server-side all-or-nothing scoring for quiz and exam attempts.
 35. `35_numeric_response_questions.sql` — adds numeric-response questions with configurable tolerance, private accepted values, autosave, and server-side automatic scoring.
+36. `36_single_active_login_session.sql` - Enforces one active device session per account, logs out replaced devices, and restricts their database access.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

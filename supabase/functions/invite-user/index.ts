@@ -3,7 +3,11 @@
 const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
 const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-const appOrigin = Deno.env.get('APP_ORIGIN') ?? ''
+const configuredAppUrl = (Deno.env.get('APP_ORIGIN') ?? '').trim()
+const appOrigin = (() => {
+  try { return configuredAppUrl ? new URL(configuredAppUrl).origin : '' }
+  catch { return '' }
+})()
 const corsHeaders = {
   'Access-Control-Allow-Origin': appOrigin,
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
