@@ -17,6 +17,13 @@ const toLocalInput = (date: Date) => { const offset = date.getTimezoneOffset(); 
 
 export function AssignmentsPanel({ classId, userId, topics, canManage }: { classId: string; userId: string; topics: Topic[]; canManage: boolean }) {
   const location = useLocation()
+  const notificationFocus = new URLSearchParams(location.search).get('focus')
+  const notificationSubmission = new URLSearchParams(location.search).get('submission')
+  const notificationAssignment = new URLSearchParams(location.search).get('assignment')
+  const notificationTarget = notificationFocus === 'assignment-published' ? notificationAssignment : notificationSubmission
+  const notificationKey = notificationFocus === 'assignment-submission' || notificationFocus === 'assignment-return' || notificationFocus === 'assignment-published'
+    ? `${notificationFocus}:${notificationTarget ?? ''}` : null
+  const lastNotificationKey = useRef(notificationKey)
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [people, setPeople] = useState<Person[]>([])
@@ -69,10 +76,34 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
-    const focus = new URLSearchParams(location.search).get('focus')
-    if (loading || focus !== 'assignment-submission') return
-    const submissionId = new URLSearchParams(location.search).get('submission')
+    if (!canManage || !supabase) return
+    const client = supabase
+    let refreshTimer: number | undefined
+    const channel = client.channel(`assignment-grading-updates-${classId}-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => {
+        const eventKey = (payload.new as { event_key?: string }).event_key ?? ''
+        if (!eventKey.startsWith('assignment-submission:')) return
+        window.clearTimeout(refreshTimer)
+        refreshTimer = window.setTimeout(() => { void load() }, 180)
+      })
+      .subscribe()
+    return () => { window.clearTimeout(refreshTimer); void client.removeChannel(channel) }
+  }, [canManage, classId, load, userId])
+  useEffect(() => {
+    if (notificationKey === lastNotificationKey.current) return
+    lastNotificationKey.current = notificationKey
+    if (notificationKey) void load()
+  }, [load, notificationKey])
+  useEffect(() => {
+    const focus = notificationFocus
+    if (loading || (focus !== 'assignment-submission' && focus !== 'assignment-return' && focus !== 'assignment-published')) return
+    const submissionId = focus === 'assignment-published' ? null : notificationSubmission
+    const assignmentId = focus === 'assignment-published' ? notificationAssignment : null
     const targetSubmission = submissionId ? submissions.find(item => item.id === submissionId) : null
+    if (assignmentId && assignments.some(item => item.id === assignmentId) && selected !== assignmentId) {
+      setSelected(assignmentId)
+      return
+    }
     if (submissionId && !targetSubmission && !showArchived) {
       setShowArchived(true)
       return
@@ -84,7 +115,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const targetId = targetSubmission ? `assignment-submission-${targetSubmission.id}` : 'assignments-panel'
     const frame = window.requestAnimationFrame(() => document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     return () => window.cancelAnimationFrame(frame)
-  }, [loading, location.search, selected, showArchived, submissions])
+  }, [assignments, loading, notificationAssignment, notificationFocus, notificationSubmission, location.search, selected, showArchived, submissions])
   const selectedSubmissions = useMemo(() => submissions.filter(row => row.assignment_id === selected), [submissions, selected])
   const missingStudents = useMemo(() => roster.filter(person => !selectedSubmissions.some(submission => submission.student_id === person.id)), [roster, selectedSubmissions])
   const submittedRosterCount = roster.length - missingStudents.length

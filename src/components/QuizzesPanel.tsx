@@ -24,6 +24,13 @@ const localDateTime = (value: Date) => new Date(value.getTime() - value.getTimez
 
 export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: string; userId: string; topics: Topic[]; canManage: boolean }) {
   const location = useLocation()
+  const notificationFocus = new URLSearchParams(location.search).get('focus')
+  const notificationAttempt = new URLSearchParams(location.search).get('attempt')
+  const notificationQuiz = new URLSearchParams(location.search).get('quiz')
+  const notificationTarget = notificationFocus === 'assessment-published' ? notificationQuiz : notificationAttempt
+  const notificationKey = notificationFocus === 'quiz-submission' || notificationFocus === 'quiz-review' || notificationFocus === 'assessment-published'
+    ? `${notificationFocus}:${notificationTarget ?? ''}` : null
+  const lastNotificationKey = useRef(notificationKey)
   const [questions, setQuestions] = useState<Question[]>([])
   const [quizzes, setQuizzes] = useState<Quiz[]>([])
   const [showArchived, setShowArchived] = useState(false)
@@ -152,13 +159,32 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   }, [canManage, classId, userId, showArchived])
   useEffect(() => { void load() }, [load])
   useEffect(() => {
-    const focus = new URLSearchParams(location.search).get('focus')
-    if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission')) return
+    if (!canManage || !supabase) return
+    const client = supabase
+    let refreshTimer: number | undefined
+    const channel = client.channel(`quiz-grading-updates-${classId}-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => {
+        const eventKey = (payload.new as { event_key?: string }).event_key ?? ''
+        if (!eventKey.startsWith('assessment-submission:')) return
+        window.clearTimeout(refreshTimer)
+        refreshTimer = window.setTimeout(() => { void load() }, 180)
+      })
+      .subscribe()
+    return () => { window.clearTimeout(refreshTimer); void client.removeChannel(channel) }
+  }, [canManage, classId, load, userId])
+  useEffect(() => {
+    if (notificationKey === lastNotificationKey.current) return
+    lastNotificationKey.current = notificationKey
+    if (notificationKey) void load()
+  }, [load, notificationKey])
+  useEffect(() => {
+    const focus = notificationFocus
+    if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission' && focus !== 'assessment-published')) return
     const attemptId = focus === 'quiz-submission' ? new URLSearchParams(location.search).get('attempt') : null
     const targetId = attemptId ? `quiz-attempt-${attemptId}` : 'quizzes-panel'
     const frame = window.requestAnimationFrame(() => (document.getElementById(targetId) ?? document.getElementById('quizzes-panel'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     return () => window.cancelAnimationFrame(frame)
-  }, [loading, location.search])
+  }, [loading, location.search, notificationFocus])
   useEffect(() => {
     if (!supabase || canManage) return
     let alive = true

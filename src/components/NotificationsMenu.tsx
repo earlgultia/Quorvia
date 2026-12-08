@@ -95,21 +95,47 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   function openNotification(item: Notification) {
     if (!item.read_at) void markRead([item.id])
     setOpen(false)
+    if (item.event_key.startsWith('enrollment-request:') && item.class_id) {
+      navigate(`/classes/${item.class_id}?tab=people`)
+      return
+    }
     if (item.event_key.startsWith('enrollment:')) {
       navigate('/classes')
       return
     }
     if (item.class_id) {
+      if (item.event_key.startsWith('material:')) {
+        const materialId = item.event_key.split(':')[1]
+        navigate(`/classes/${item.class_id}?tab=classwork&focus=material-published&material=${encodeURIComponent(materialId)}`)
+        return
+      }
+      if (item.event_key.startsWith('attendance-session:')) {
+        navigate(`/classes/${item.class_id}?tab=attendance`)
+        return
+      }
       const isAnswerReview = item.event_key.startsWith('assessment-review:')
+      const isAssignmentReturn = item.event_key.startsWith('assignment-return:')
+      const isAssignmentPublished = item.event_key.startsWith('assignment:')
+      const isAssessmentPublished = item.event_key.startsWith('assessment:')
       const focus = item.event_key.startsWith('assignment-submission:') ? 'assignment-submission'
         : item.event_key.startsWith('assessment-submission:') ? 'quiz-submission'
-          : isAnswerReview ? 'quiz-review' : ''
+          : isAssignmentReturn ? 'assignment-return'
+            : isAnswerReview ? 'quiz-review'
+              : isAssignmentPublished ? 'assignment-published'
+                : isAssessmentPublished ? 'assessment-published' : ''
       const opensClasswork = item.notification_type === 'submission' || item.notification_type === 'assignment' || item.notification_type === 'assessment'
-      const submissionId = focus === 'assignment-submission' ? item.event_key.split(':')[1] : ''
+      const submissionId = focus === 'assignment-submission' || focus === 'assignment-return' ? item.event_key.split(':')[1] : ''
       const attemptId = focus === 'quiz-submission' ? item.event_key.split(':')[1] : ''
-      const target = submissionId ? `&submission=${encodeURIComponent(submissionId)}` : attemptId ? `&attempt=${encodeURIComponent(attemptId)}` : ''
+      const assignmentId = focus === 'assignment-published' ? item.event_key.split(':')[1] : ''
+      const quizId = focus === 'assessment-published' ? item.event_key.split(':')[1] : ''
+      const target = submissionId ? `&submission=${encodeURIComponent(submissionId)}`
+        : attemptId ? `&attempt=${encodeURIComponent(attemptId)}`
+          : assignmentId ? `&assignment=${encodeURIComponent(assignmentId)}`
+            : quizId ? `&quiz=${encodeURIComponent(quizId)}` : ''
       const query = opensClasswork ? `?tab=classwork${focus ? `&focus=${focus}${target}` : ''}` : item.notification_type === 'grade' ? '?tab=grades' : ''
-      navigate(`/classes/${item.class_id}${query}`)
+      const gradeKey = item.notification_type === 'grade' ? item.event_key.split(':').slice(2).join(':') : ''
+      const gradeQuery = item.notification_type === 'grade' ? `?tab=grades&focus=grade-published&published=${encodeURIComponent(gradeKey)}` : ''
+      navigate(`/classes/${item.class_id}${gradeQuery || query}`)
     }
     else navigate('/reports')
   }
@@ -129,7 +155,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
           : items.length === 0 ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>No notifications yet</strong><span>{role === 'teacher' ? 'Student submissions and class updates will show up here.' : 'Class updates and released grades will show up here.'}</span></div>
             : items.map(item => <button key={item.id} className={`notification-item ${item.read_at ? '' : 'notification-unread'}`} onClick={() => openNotification(item)}>
               <span className={`notification-dot notification-dot-${item.notification_type}`} />
-              <span className="notification-copy"><span className="notification-meta">{typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
+              <span className="notification-copy"><span className="notification-meta">{item.event_key.startsWith('attendance-session:') ? 'Attendance' : item.event_key.startsWith('material:') ? 'Class material' : typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
             </button>)}
       </div>
       {items.length > 0 && <button className="notifications-footer" onClick={() => { setOpen(false); navigate(role === 'teacher' ? '/classes' : role === 'super_admin' ? '/admin/users' : '/reports') }}>{role === 'teacher' ? 'View my classes' : role === 'super_admin' ? 'View admin workspace' : 'View my records'} <span>→</span></button>}

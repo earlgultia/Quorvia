@@ -14,20 +14,28 @@
 2. In Supabase, use `supabase/README.md` as the SQL source of truth. On a new project, apply the numbered SQL files in order. On the existing project, check which steps have already run and apply only missing steps; do not blindly rerun earlier scripts.
 3. Confirm these later steps are applied when using their features:
    - Step 26 for student class notifications.
+   - Steps 37–39 for teacher-owned subjects/classes and student leave history.
    - Step 41 for live quiz/exam camera and microphone signaling.
    - Steps 42–43 for teacher submission alerts and live notification refresh.
    - Step 44 for locking assignment details after submissions arrive.
    - Step 45 for teacher-controlled student answer reviews.
    - Step 46 after steps 26 and 45 for answer-review notifications.
+   - Steps 47–48 for enrollment decisions, realtime updates, and student request status.
+   - Steps 49–50 for retrying declined requests and teacher enrollment alerts.
+   - Step 51 for student alerts when assignment grades and feedback are returned.
+   - Step 52 after steps 19 and 26 for attendance-open alerts.
+   - Step 53 after steps 10 and 26 for shared-material alerts.
+   - Step 54 after step 43 for realtime material list updates.
+   - Step 55 after step 43 for realtime teacher gradebook results.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. Create one test teacher, one class, and a few test student accounts. Use test data until the pilot passes.
 
 ## Pilot workflow
 
 - [ ] Teacher accepts invitation, sets a password, signs in, and remains signed in after refreshing the page.
-- [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code.
-- [ ] Teacher posts a class update and assignment; student can read, submit, and see the returned grade.
-- [ ] Teacher starts attendance; student can check in by QR and rotating code; teacher can see the attendance record.
+- [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code. If approval is required, verify teacher alert, approval/decline, student status, cancel, and retry flows.
+- [ ] Teacher shares a class material, posts a class update, and publishes an assignment; student receives the material alert, can read and submit work, then receives a returned-grade alert and opens the returned submission.
+- [ ] Teacher starts attendance; enrolled students receive an alert that opens the Attendance tab, can check in by QR and rotating code, and the teacher can see the record.
 - [ ] Teacher publishes a quiz; student grants camera/microphone permission, starts, saves answers, and submits; teacher can view the attempt and grade written answers.
 - [ ] Teacher releases answer review after grading; student receives the alert and can review their own answers.
 - [ ] Teacher computes and publishes class grades; the student can see the published grade in the class and Reports page.

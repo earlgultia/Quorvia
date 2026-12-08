@@ -5,12 +5,16 @@ import { supabase } from '../lib/supabase'
 
 type ClassItem = { id: string; name: string; section: string | null; grade_level: string | null; room: string | null; is_active: boolean }
 type UpcomingAssessment = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string }
+type PendingClassRequests = { class_id: string; class_name: string; count: number }
+type PendingReviewClass = { class_id: string; class_name: string; assignment_count: number; assessment_count: number }
 
 export function TeacherDashboard({ userId, name }: { userId: string; name: string }) {
   const [classes, setClasses] = useState<ClassItem[]>([])
   const [upcoming, setUpcoming] = useState<UpcomingAssessment[]>([])
   const [studentCount, setStudentCount] = useState<number | null>(null)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
+  const [pendingClasses, setPendingClasses] = useState<PendingClassRequests[]>([])
+  const [reviewClasses, setReviewClasses] = useState<PendingReviewClass[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const greeting = useMemo(() => {
@@ -23,41 +27,85 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
     if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     const client = supabase
     let active = true
-    const load = async () => {
-      setLoading(true)
+    let classIdsForRealtime = new Set<string>()
+    let refreshTimer: number | undefined
+    const load = async (showLoading = false) => {
+      if (showLoading) setLoading(true)
       setError('')
       const { data, error: classError } = await client.from('classes')
         .select('id,name,section,grade_level,room,is_active').eq('teacher_id', userId).order('name')
       if (!active) return
       if (classError) {
         setError(classError.message)
-        setClasses([]); setUpcoming([]); setStudentCount(0); setPendingCount(0); setLoading(false)
+        setClasses([]); setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setLoading(false)
         return
       }
       const classRows = (data ?? []) as ClassItem[]
       setClasses(classRows)
       const classIds = classRows.map(item => item.id)
+      classIdsForRealtime = new Set(classIds)
       if (!classIds.length) {
-        setUpcoming([]); setStudentCount(0); setPendingCount(0); setLoading(false)
+        setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setLoading(false)
         return
       }
       const now = new Date().toISOString()
-      const [enrolled, pending, assessments] = await Promise.all([
+      const [enrolled, pending, assessments, assignmentRows, quizRows] = await Promise.all([
         client.from('class_enrollments').select('id', { count: 'exact', head: true }).in('class_id', classIds).eq('status', 'enrolled'),
-        client.from('class_enrollments').select('id', { count: 'exact', head: true }).in('class_id', classIds).eq('status', 'pending'),
+        client.from('class_enrollments').select('class_id').in('class_id', classIds).eq('status', 'pending'),
         client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at').in('class_id', classIds)
           .not('published_at', 'is', null).gt('closes_at', now).order('opens_at').limit(5),
+        client.from('assignments').select('id,class_id').in('class_id', classIds),
+        client.from('quizzes').select('id,class_id').in('class_id', classIds),
       ])
       if (!active) return
-      const failure = enrolled.error || pending.error || assessments.error
+      const failure = enrolled.error || pending.error || assessments.error || assignmentRows.error || quizRows.error
       if (failure) setError(failure.message)
+      const requestCounts = new Map<string, number>()
+      for (const row of pending.data ?? []) requestCounts.set(row.class_id, (requestCounts.get(row.class_id) ?? 0) + 1)
+      const classNames = new Map(classRows.map(item => [item.id, item.name]))
+      const groupedRequests = [...requestCounts].map(([classId, count]) => ({ class_id: classId, class_name: classNames.get(classId) ?? 'Class', count }))
+        .sort((a, b) => b.count - a.count || a.class_name.localeCompare(b.class_name))
       setStudentCount(enrolled.count ?? 0)
-      setPendingCount(pending.count ?? 0)
+      setPendingCount(pending.data?.length ?? 0)
+      setPendingClasses(groupedRequests)
+      const assignmentIds = (assignmentRows.data ?? []).map(row => row.id)
+      const quizIds = (quizRows.data ?? []).map(row => row.id)
+      const [assignmentSubmissions, quizAttempts] = await Promise.all([
+        assignmentIds.length ? client.from('assignment_submissions').select('assignment_id').in('assignment_id', assignmentIds).eq('status', 'submitted') : Promise.resolve({ data: [], error: null }),
+        quizIds.length ? client.from('quiz_attempts').select('quiz_id').in('quiz_id', quizIds).eq('status', 'needs_grading') : Promise.resolve({ data: [], error: null }),
+      ])
+      if (!active) return
+      if (assignmentSubmissions.error || quizAttempts.error) setError(assignmentSubmissions.error?.message ?? quizAttempts.error?.message ?? 'Could not load pending grading work.')
+      const assignmentClassById = new Map((assignmentRows.data ?? []).map(row => [row.id, row.class_id]))
+      const quizClassById = new Map((quizRows.data ?? []).map(row => [row.id, row.class_id]))
+      const reviewCounts = new Map<string, { assignment_count: number; assessment_count: number }>()
+      for (const row of assignmentSubmissions.data ?? []) {
+        const id = assignmentClassById.get(row.assignment_id)
+        if (id) { const counts = reviewCounts.get(id) ?? { assignment_count: 0, assessment_count: 0 }; counts.assignment_count += 1; reviewCounts.set(id, counts) }
+      }
+      for (const row of quizAttempts.data ?? []) {
+        const id = quizClassById.get(row.quiz_id)
+        if (id) { const counts = reviewCounts.get(id) ?? { assignment_count: 0, assessment_count: 0 }; counts.assessment_count += 1; reviewCounts.set(id, counts) }
+      }
+      setReviewClasses([...reviewCounts].map(([id, counts]) => ({ class_id: id, class_name: classNames.get(id) ?? 'Class', ...counts }))
+        .sort((a, b) => (b.assignment_count + b.assessment_count) - (a.assignment_count + a.assessment_count) || a.class_name.localeCompare(b.class_name)))
       setUpcoming((assessments.data ?? []) as UpcomingAssessment[])
       setLoading(false)
     }
-    void load()
-    return () => { active = false }
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => { void load() }, 220)
+    }
+    const channel = client.channel(`teacher-dashboard-work-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments' }, payload => {
+        const classId = (payload.new as { class_id?: string }).class_id
+        if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, scheduleRefresh)
+      .subscribe()
+    void load(true)
+    return () => { active = false; window.clearTimeout(refreshTimer); void client.removeChannel(channel) }
   }, [userId])
 
   const classNames = new Map(classes.map(item => [item.id, item.name]))
@@ -87,6 +135,10 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       <article className={`teacher-dashboard-stat ${pendingCount ? 'teacher-stat-attention' : ''}`}><span className="teacher-stat-icon rose"><ClipboardList size={17} /></span><div><small>JOIN REQUESTS</small><strong>{loading ? '—' : pendingCount}</strong><span>{pendingCount ? 'Waiting for your review' : 'All caught up'}</span></div><Link to="/classes" aria-label="Review class requests"><ArrowUpRight size={16} /></Link></article>
       <article className="teacher-dashboard-stat"><span className="teacher-stat-icon green"><Activity size={17} /></span><div><small>OPEN ASSESSMENTS</small><strong>{loading ? '—' : openAssessments}</strong><span>{upcoming.length} upcoming in total</span></div><Link to="/classes" aria-label="Open classes and assessments"><ArrowUpRight size={16} /></Link></article>
     </section>
+
+    {pendingClasses.length > 0 && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>NEEDS YOUR ATTENTION</span><h2>Join requests</h2><p>{pendingCount} student {pendingCount === 1 ? 'request' : 'requests'} across {pendingClasses.length} {pendingClasses.length === 1 ? 'class' : 'classes'}.</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header><div className="teacher-dashboard-class-list">{pendingClasses.map(item => <Link to={`/classes/${item.class_id}?tab=people`} className="teacher-dashboard-class" key={item.class_id}><span className="teacher-class-icon"><UsersRound size={17} /></span><span className="teacher-class-copy"><strong>{item.class_name}</strong><small>{item.count} student {item.count === 1 ? 'request' : 'requests'} awaiting review</small></span><span className="teacher-class-status is-active">Review</span><ArrowRight className="teacher-class-arrow" size={16} /></Link>)}</div></section>}
+
+    {reviewClasses.length > 0 && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>GRADING WORKFLOW</span><h2>Work awaiting review</h2><p>Submitted work that needs grading across your classes.</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header><div className="teacher-dashboard-class-list">{reviewClasses.map(item => <div className="teacher-review-class-row" key={item.class_id}><span className="teacher-class-icon"><BookOpen size={17} /></span><span className="teacher-class-copy"><strong>{item.class_name}</strong><small>{item.assignment_count + item.assessment_count} items need review</small></span><div className="teacher-review-class-actions">{item.assignment_count > 0 && <Link to={`/classes/${item.class_id}?tab=classwork&focus=assignment-submission`} className="teacher-class-status is-active">{item.assignment_count} assignments <ArrowRight size={12} /></Link>}{item.assessment_count > 0 && <Link to={`/classes/${item.class_id}?tab=classwork&focus=quiz-submission`} className="teacher-class-status is-active">{item.assessment_count} quizzes <ArrowRight size={12} /></Link>}</div></div>)}</div></section>}
 
     <div className="teacher-dashboard-content">
       <section className="teacher-dashboard-panel teacher-classes-panel">

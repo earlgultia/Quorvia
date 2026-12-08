@@ -135,3 +135,17 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher class People tab refreshes its roster and join-request queue from Realtime when class enrollments change (requires SQL step 47).
 - [x] Students can cancel a pending class enrollment request; the existing audited leave-enrollment RPC preserves the enrollment history (no SQL change).
 - [x] Students can resubmit a declined enrollment request with its class code; repeated approval/decline cycles get distinct notification keys (SQL step 49).
+- [x] Teachers receive an in-app alert for each new or resubmitted enrollment request; opening it selects the class People tab (SQL step 50).
+- [x] Students receive an assignment-return notification that opens the exact graded submission; pilot setup documentation now includes SQL steps 47–51.
+- [x] Classwork reloads the exact assignment submission when its notification is opened from an already-mounted class tab, including switching between multiple alerts.
+- [x] Quiz submission and answer-review notifications refresh an already-mounted classwork panel before navigating to the matching quiz or attempt.
+- [x] Starting attendance notifies enrolled students and opens the class Attendance tab from the alert (SQL step 52).
+- [x] Teacher dashboard groups pending enrollment requests by class and opens the correct People review queue directly.
+- [x] Published assignment, quiz, and grade notifications refresh their destination panels when opened from an already-mounted class view.
+- [x] Teacher dashboard updates pending-request counts and class queues from Realtime enrollment changes without reloading its loading skeleton (requires SQL step 47).
+- [x] Attendance-open alerts use a dedicated Attendance label in the notification list.
+- [x] Newly shared class materials notify enrolled students and the alert refreshes and scrolls to the exact material in Classwork (SQL step 53).
+- [x] Open classwork views refresh shared files and links from class-scoped Realtime events (SQL step 54).
+- [x] Open teacher assignment and quiz grading panels refresh when a student submission notification arrives (uses existing SQL steps 42–43).
+- [x] Open teacher Gradebooks refresh draft calculations when assignment submissions or quiz attempts change (SQL step 55).
+- [x] Teacher dashboard refreshes join-request and pending-grading summaries from enrollment and grading Realtime events without replacing the dashboard with its loading skeleton (SQL steps 47 and 55).

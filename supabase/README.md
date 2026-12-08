@@ -51,6 +51,12 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 47. `47_enrollment_review_notifications.sql` — notifies students when a teacher approves or declines a class request and enables realtime enrollment updates for an open student class list.
 48. `48_student_enrollment_request_status.sql` — lets students securely see their own pending and declined class requests before they have access to that class.
 49. `49_resubmit_declined_class_request.sql` — allows a student to submit a declined request again using the class code and makes each review cycle generate a fresh notification.
+50. `50_teacher_enrollment_request_notifications.sql` — sends the assigned teacher a notification for each new or resubmitted enrollment request; opening it goes to that class's People tab.
+51. `51_assignment_return_notifications.sql` — notifies a student when an assignment grade or feedback is returned; the alert opens that exact submission in Classwork.
+52. `52_attendance_session_notifications.sql` — notifies enrolled students when the teacher opens attendance; opening the alert goes to the class Attendance tab.
+53. `53_class_material_notifications.sql` — notifies enrolled students when a teacher shares a file or link; opening the alert goes to and scrolls to that material in Classwork.
+54. `54_realtime_class_materials.sql` — publishes class material changes so open Classwork tabs refresh when files or links are added or removed.
+55. `55_realtime_gradebook_results.sql` — publishes assignment submissions and quiz attempts so open teacher Gradebooks refresh draft calculations when results change.
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 
@@ -63,6 +69,18 @@ Apply SQL step 47 after steps 26, 37, and 43 so students receive enrollment deci
 Apply SQL step 48 after steps 37 and 47 to display pending and declined class requests in the student's My Classes page. It returns only the signed-in student's requests.
 
 Apply SQL step 49 after steps 38 and 47 so a student can retry joining a class after a teacher declines the first request.
+
+Apply SQL step 50 after steps 37 and 47 to notify teachers when students request or retry enrollment.
+
+Apply SQL step 51 after step 26 to notify students when assignment grades and feedback are returned.
+
+Apply SQL step 52 after steps 19 and 26 to alert enrolled students when attendance check-in opens.
+
+Apply SQL step 53 after steps 10 and 26 to notify students when their teacher shares a class material.
+
+Apply SQL step 54 after step 43 to refresh open Classwork tabs when shared materials change.
+
+Apply SQL step 55 after step 43 to refresh open teacher Gradebooks when assignment submissions or quiz attempts are graded or updated.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

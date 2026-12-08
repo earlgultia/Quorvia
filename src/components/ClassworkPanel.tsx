@@ -1,4 +1,5 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Download, FileText, Link2, Plus, Trash2, Upload } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -19,6 +20,12 @@ const maxSize = 25 * 1024 * 1024
 const allowedTypes = new Set(['application/pdf','image/jpeg','image/png','image/webp','text/plain','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
 
 export function ClassworkPanel({ classId, userId, topics, canManage }: { classId: string; userId: string; topics: Topic[]; canManage: boolean }) {
+  const location = useLocation()
+  const notificationParams = new URLSearchParams(location.search)
+  const materialFocus = notificationParams.get('focus')
+  const materialId = notificationParams.get('material')
+  const materialNotificationKey = materialFocus === 'material-published' ? `${materialFocus}:${materialId ?? ''}` : null
+  const lastMaterialNotificationKey = useRef(materialNotificationKey)
   const [items, setItems] = useState<Material[]>([])
   const [people, setPeople] = useState<Person[]>([])
   const [file, setFile] = useState<File | null>(null)
@@ -42,7 +49,25 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     }
     setLoading(false)
   }, [classId])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    if (!supabase) return
+    const client = supabase
+    const channel = client.channel(`class-materials-${classId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_materials', filter: `class_id=eq.${classId}` }, () => void load())
+      .subscribe()
+    return () => { void client.removeChannel(channel) }
+  }, [classId, load])
+  useEffect(() => {
+    if (materialNotificationKey === lastMaterialNotificationKey.current) return
+    lastMaterialNotificationKey.current = materialNotificationKey
+    if (materialNotificationKey) void load()
+  }, [load, materialNotificationKey])
+  useEffect(() => {
+    if (materialFocus !== 'material-published' || !materialId || loading) return
+    const frame = window.requestAnimationFrame(() => document.getElementById(`class-material-${materialId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [items, loading, location.search, materialFocus, materialId])
   const groups = useMemo(() => topics.map(topic => ({ topic, items: items.filter(item => item.topic_id === topic.id) })).filter(group => group.items.length), [topics, items])
   const ungrouped = items.filter(item => !item.topic_id)
   const personName = (id: string) => { const p = people.find(row => row.id === id); return p ? [p.first_name,p.middle_name,p.last_name].filter(Boolean).join(' ') || 'Teacher' : id === userId ? 'You' : 'Class teacher' }
@@ -88,6 +113,6 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     const { data, error: signedError } = await supabase.storage.from('class-materials').createSignedUrl(item.storage_path, 60, { download: item.file_name ?? true })
     if (signedError) setError(signedError.message); else window.location.assign(data.signedUrl)
   }
-  const materialCard = (item: Material) => <article className="material-card" key={item.id}><div className="material-icon">{item.storage_path ? <FileText size={18} /> : <Link2 size={18} />}</div><div className="material-copy"><strong>{item.title}</strong><span>{item.file_name ?? (item.resource_url ? parsePreviewUrl(item.resource_url)?.host : 'Web link')} · Added by {personName(item.uploader_id)} · {new Date(item.created_at).toLocaleDateString()}</span>{item.description && <p>{item.description}</p>}{item.resource_url && <LinkPreviewCard url={item.resource_url} compact />}</div>{item.storage_path ? <Button variant="outline" size="sm" onClick={() => void openFile(item)}><Download size={13} /> Download</Button> : null}{canManage && <button className="icon-button material-delete" disabled={busy} aria-label={`Delete ${item.title}`} onClick={() => void remove(item)}><Trash2 size={14} /></button>}</article>
+  const materialCard = (item: Material) => <article id={`class-material-${item.id}`} className="material-card" key={item.id}><div className="material-icon">{item.storage_path ? <FileText size={18} /> : <Link2 size={18} />}</div><div className="material-copy"><strong>{item.title}</strong><span>{item.file_name ?? (item.resource_url ? parsePreviewUrl(item.resource_url)?.host : 'Web link')} · Added by {personName(item.uploader_id)} · {new Date(item.created_at).toLocaleDateString()}</span>{item.description && <p>{item.description}</p>}{item.resource_url && <LinkPreviewCard url={item.resource_url} compact />}</div>{item.storage_path ? <Button variant="outline" size="sm" onClick={() => void openFile(item)}><Download size={13} /> Download</Button> : null}{canManage && <button className="icon-button material-delete" disabled={busy} aria-label={`Delete ${item.title}`} onClick={() => void remove(item)}><Trash2 size={14} /></button>}</article>
   return <section className="classwork-panel"><div className="classwork-header"><div><div className="eyebrow eyebrow-dark">CLASSWORK</div><h2>Learning materials</h2><p>Files and links shared with this class, organized by topic.</p></div>{canManage && <div className="classwork-count">{items.length} {items.length === 1 ? 'item' : 'items'}</div>}</div>{error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}{canManage && <form className="panel material-form" onSubmit={save}><div className="admin-heading"><div className="panel-mark"><Plus size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>Add a material</h2></div></div><div className="material-form-grid"><label>Title<Input placeholder="Chapter 1 notes" {...form.register('title')} />{form.formState.errors.title && <span className="field-error">{form.formState.errors.title.message}</span>}</label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Material type<select {...form.register('source')}><option value="file">Upload a file</option><option value="link">Share a link</option></select></label>{source === 'file' ? <label className="material-file-label">Choose file<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx" onChange={event => setFile(event.target.files?.[0] ?? null)} />{file && <small>{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</small>}</label> : <label>Web link<Input type="url" placeholder="https://school.edu/resource" {...form.register('resource_url')} /></label>}</div><label className="material-description-label">Description<textarea rows={2} placeholder="Optional context for students" {...form.register('description')} /></label><div className="material-form-actions"><Button disabled={busy}><Upload size={14} /> {busy ? 'Adding…' : 'Add to classwork'}</Button><span>Private class storage · Max 25 MB</span></div></form>}{loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading classwork…</p></div> : items.length === 0 ? <div className="empty-state"><div className="empty-icon"><FileText size={20} /></div><h2>No learning materials yet</h2><p>Materials shared by the teacher will appear here.</p></div> : <div className="materials-list">{groups.map(group => <section className="material-group" key={group.topic.id}><h3>{group.topic.name}</h3>{group.items.map(materialCard)}</section>)}{ungrouped.length > 0 && <section className="material-group"><h3>General materials</h3>{ungrouped.map(materialCard)}</section>}</div>}<AssignmentsPanel classId={classId} userId={userId} topics={topics} canManage={canManage} /><QuizzesPanel classId={classId} userId={userId} topics={topics} canManage={canManage} /></section>
 }

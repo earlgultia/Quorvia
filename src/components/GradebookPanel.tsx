@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router-dom'
 import { BookMarked, CheckCircle2, Download, GraduationCap, Save, Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
@@ -16,6 +17,12 @@ type PublishedGrade = { assignment_percentage: number | null; assessment_percent
 const percentage = (value: number | null | undefined) => value === null || value === undefined ? '—' : `${Number(value).toFixed(1)}%`
 
 export function GradebookPanel({ classId, canManage }: { classId: string; canManage: boolean }) {
+  const location = useLocation()
+  const search = new URLSearchParams(location.search)
+  const notificationFocus = search.get('focus')
+  const notificationPublished = search.get('published')
+  const notificationKey = notificationFocus === 'grade-published' ? `${notificationFocus}:${notificationPublished ?? ''}` : null
+  const lastNotificationKey = useRef(notificationKey)
   const [data, setData] = useState<GradebookData | null>(null)
   const [studentGrade, setStudentGrade] = useState<PublishedGrade | null>(null)
   const [assignmentWeight, setAssignmentWeight] = useState('50')
@@ -41,6 +48,49 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
   }, [canManage, classId])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (notificationKey === lastNotificationKey.current) return
+    lastNotificationKey.current = notificationKey
+    if (notificationKey) void load()
+  }, [load, notificationKey])
+  useEffect(() => {
+    if (!canManage || !supabase) return
+    const client = supabase
+    let alive = true
+    let refreshTimer: number | undefined
+    let assignmentIds = new Set<string>()
+    let quizIds = new Set<string>()
+    let channel: ReturnType<typeof client.channel> | null = null
+    const refreshIfRelevant = (table: 'assignment_submissions' | 'quiz_attempts') => (payload: { new: Record<string, unknown> }) => {
+      const row = payload.new
+      const related = table === 'assignment_submissions'
+        ? assignmentIds.has(String(row.assignment_id ?? ''))
+        : quizIds.has(String(row.quiz_id ?? ''))
+      if (!related) return
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => { void load() }, 220)
+    }
+    const subscribe = async () => {
+      const [assignments, quizzes] = await Promise.all([
+        client.from('assignments').select('id').eq('class_id', classId),
+        client.from('quizzes').select('id').eq('class_id', classId),
+      ])
+      if (!alive) return
+      if (assignments.error || quizzes.error) return
+      assignmentIds = new Set((assignments.data ?? []).map(row => row.id))
+      quizIds = new Set((quizzes.data ?? []).map(row => row.id))
+      channel = client.channel(`gradebook-results-${classId}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, refreshIfRelevant('assignment_submissions'))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, refreshIfRelevant('quiz_attempts'))
+        .subscribe()
+    }
+    void subscribe()
+    return () => {
+      alive = false
+      window.clearTimeout(refreshTimer)
+      if (channel) void client.removeChannel(channel)
+    }
+  }, [canManage, classId, load])
   useEffect(() => {
     if (!confirmPublishOpen) return
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) setConfirmPublishOpen(false) }
