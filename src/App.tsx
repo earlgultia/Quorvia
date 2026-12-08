@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
@@ -25,7 +25,7 @@ const TeacherDashboard = lazy(() => import('./components/TeacherDashboard').then
 const TeacherSubjectsPage = lazy(() => import('./components/TeacherSubjectsPage').then(module => ({ default: module.TeacherSubjectsPage })))
 const ClassroomPage = lazy(() => import('./components/ClassroomPage').then(module => ({ default: module.ClassroomPage })))
 
-type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean }
+type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean; avatar_url: string | null; avatar_updated_at: string | null }
 
 function isStandaloneApp() {
   return window.matchMedia('(display-mode: standalone)').matches
@@ -42,7 +42,10 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
   const navigate = useNavigate()
+  const navigateRef = useRef(navigate)
   const location = useLocation()
+
+  useEffect(() => { navigateRef.current = navigate }, [navigate])
 
   useEffect(() => {
     if (!supabase) { setLoading(false); return }
@@ -61,7 +64,7 @@ export function App() {
 
   useEffect(() => {
     const userId = session?.user.id
-    if (!supabase || !userId || !session?.access_token) { setProfile(null); setActiveSessionId(null); return }
+    if (!supabase || !userId) { setProfile(null); setActiveSessionId(null); return }
     const client = supabase
     let alive = true
     setProfile(null)
@@ -75,21 +78,23 @@ export function App() {
         const message = `Single-device login could not be secured. Apply Supabase SQL step 36 and sign in again.${claimError ? ` (${claimError.message})` : ''}`
         setSessionNotice(message)
         setError(message)
-        navigate('/login', { replace: true })
+        navigateRef.current('/login', { replace: true })
         await client.auth.signOut({ scope: 'local' })
         return
       }
       setSessionNotice('')
       setActiveSessionId(String(claimedSession))
-      const { data, error: profileError } = await client.from('profiles')
-        .select('id,role,first_name,middle_name,last_name,student_number,is_active').eq('id', userId).single()
+      let { data, error: profileError } = await client.from('profiles')
+        .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).single()
+      if (profileError?.code === '42703') ({ data, error: profileError } = await client.from('profiles')
+        .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).single())
       if (!alive) return
       if (profileError) setError(profileError.message)
       else { setProfile(data as Profile); setError('') }
     }
     void initializeAccount()
     return () => { alive = false }
-  }, [session?.user.id, session?.access_token, navigate])
+  }, [session?.user.id])
 
   useEffect(() => {
     const userId = session?.user.id
@@ -193,10 +198,10 @@ export function App() {
         <NavLink to="/profile" onClick={() => setMenuOpen(false)}><UserRound size={18} />Profile</NavLink>
         <NavLink to="/settings" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Settings</NavLink>
       </nav>
-      <div className="sidebar-bottom"><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
+      <div className="sidebar-bottom"><div className="profile-mini"><Avatar profile={profile} name={name} className="avatar" /><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><Avatar profile={profile} name={name} className="avatar avatar-small" /></div></header>
       <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading workspace…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />
@@ -207,7 +212,7 @@ export function App() {
         <Route path="/calendar" element={profile.role === 'super_admin' ? <Navigate to="/" replace /> : <CalendarPage userId={profile.id} role={profile.role} />} />
         <Route path="/reports" element={profile.role === 'student' ? <AcademicRecordsPage userId={profile.id} /> : profile.role === 'teacher' ? <TeacherReportsPage userId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/classes/:classId" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <ClassroomPage userId={profile.id} role={profile.role} />} />
-        <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} />} />
+        <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} onProfileUpdated={setProfile} />} />
         <Route path="/settings" element={<ResetPasswordPage hasSession />} />
         <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminUsersHome /> : <Navigate to="/" replace />} />
         <Route path="/admin/users/:view" element={profile.role === 'super_admin' ? <AdminUsersSection currentUserId={profile.id} /> : <Navigate to="/" replace />} />
@@ -229,14 +234,88 @@ function SetupScreen() {
   return <div className="setup-page"><div className="setup-card"><div className="brand setup-brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div></div><div className="setup-kicker">PHASE 1 · PROJECT CONNECTION</div><h1>Connect your Supabase project</h1><p>Quorvia is ready for your project credentials. Add the two browser-safe values below to a local <code>.env</code> file.</p><div className="env-block"><span>VITE_SUPABASE_URL=https://…</span><span>VITE_SUPABASE_ANON_KEY=…</span></div><ol><li>Check that <code>.env</code> contains the Supabase project URL and publishable key.</li><li>Run the numbered SQL files in <code>supabase/</code>.</li><li>Restart the development server.</li></ol><div className="setup-note"><ShieldCheck size={18} /><span>Use the anon/publishable key only. Never put a service-role key in frontend configuration.</span></div></div></div>
 }
 
-function ProfilePage({ profile, email }: { profile: Profile; email: string }) {
+function Avatar({ profile, name, className }: { profile: Profile; name: string; className: string }) {
+  const [src, setSrc] = useState<string | null>(null)
+  const fallback = name.trim().slice(0, 1).toUpperCase() || <UserRound size={16} />
+  useEffect(() => {
+    let active = true
+    const avatar = profile.avatar_url
+    if (!avatar) { setSrc(null); return () => { active = false } }
+    if (/^https?:\/\//i.test(avatar)) { setSrc(avatar); return () => { active = false } }
+    const [path, cacheKey] = avatar.split('?')
+    supabase?.storage.from('profile-avatars').createSignedUrl(path, 60 * 60 * 24)
+      .then(({ data, error }) => { if (active) setSrc(error || !data ? null : `${data.signedUrl}${cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : ''}`) })
+    return () => { active = false }
+  }, [profile.avatar_url])
+  return <div className={className}>{src ? <img src={src} alt="" loading="lazy" decoding="async" /> : fallback}</div>
+}
+
+function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; email: string; onProfileUpdated: (profile: Profile) => void }) {
   const navigate = useNavigate()
+  const [avatarBusy, setAvatarBusy] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+  const [avatarNotice, setAvatarNotice] = useState('')
   const [deleteStep, setDeleteStep] = useState<'confirm' | 'password' | null>(null)
   const [deletePassword, setDeletePassword] = useState('')
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const fullName = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ')
   const initials = [profile.first_name, profile.last_name].filter(Boolean).map(part => part[0]).join('').toUpperCase()
+  const changeAvailableAt = profile.avatar_updated_at ? new Date(new Date(profile.avatar_updated_at).getTime() + 15 * 86400000) : null
+  const changeAllowed = !changeAvailableAt || changeAvailableAt.getTime() <= Date.now()
+  const uploadAvatar = async (file?: File) => {
+    if (!file || !supabase) return
+    setAvatarError(''); setAvatarNotice('')
+    if (!file.type.startsWith('image/')) { setAvatarError('Choose an image file.'); return }
+    if (file.size > 25 * 1024 * 1024) { setAvatarError('The selected image must be 25 MB or smaller.'); return }
+    if (!changeAllowed) { setAvatarError(`You can change your profile picture again on ${changeAvailableAt?.toLocaleDateString()}.`); return }
+    setAvatarBusy(true)
+    let bitmap: ImageBitmap | null = null
+    let temporaryUrl: string | null = null
+    try {
+      let source: CanvasImageSource
+      let width: number
+      let height: number
+      if (typeof createImageBitmap === 'function') {
+        try { bitmap = await createImageBitmap(file) } catch { /* fall back to the browser image decoder */ }
+      }
+      if (bitmap) { source = bitmap; width = bitmap.width; height = bitmap.height }
+      else {
+        temporaryUrl = URL.createObjectURL(file)
+        const image = new Image()
+        image.src = temporaryUrl
+        await image.decode()
+        source = image; width = image.naturalWidth; height = image.naturalHeight
+      }
+      const edge = Math.min(width, height)
+      if (!edge) throw new Error('The selected image could not be decoded. Choose a JPEG, PNG, or WebP image.')
+      const canvas = document.createElement('canvas')
+      canvas.width = 512; canvas.height = 512
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('This browser could not prepare the image. Try another browser or image.')
+      context.drawImage(source, (width - edge) / 2, (height - edge) / 2, edge, edge, 0, 0, 512, 512)
+      const compressed = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image compression failed. Please try another image.')), 'image/webp', 0.78))
+      if (compressed.type !== 'image/webp') throw new Error('This browser cannot create optimized WebP images. Update your browser and try again.')
+      if (compressed.size > 1_000_000) throw new Error('The compressed image is still too large. Choose a smaller image.')
+      const path = `${profile.id}/profile.webp`
+      const { error: uploadError } = await supabase.storage.from('profile-avatars').upload(path, compressed, { contentType: 'image/webp', upsert: true, cacheControl: '31536000' })
+      if (uploadError) throw uploadError
+      const versionedPath = `${path}?v=${Date.now()}`
+      const { error: updateError } = await supabase.from('profiles').update({ avatar_url: versionedPath }).eq('id', profile.id)
+      if (updateError) throw updateError
+      let { data: updatedProfile, error: profileError } = await supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', profile.id).single()
+      if (profileError?.code === '42703') ({ data: updatedProfile, error: profileError } = await supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', profile.id).single())
+      if (profileError || !updatedProfile) throw profileError ?? new Error('The picture uploaded but the profile did not refresh. Reload this page to see it.')
+      onProfileUpdated({ ...updatedProfile, avatar_updated_at: updatedProfile.avatar_updated_at ?? new Date().toISOString() } as Profile)
+      setAvatarNotice(`Profile picture updated (${(compressed.size / 1024).toFixed(0)} KB).`)
+    } catch (cause) {
+      setAvatarError(cause instanceof Error ? cause.message : 'The profile picture could not be uploaded.')
+    } finally {
+      bitmap?.close()
+      if (temporaryUrl) URL.revokeObjectURL(temporaryUrl)
+      setAvatarBusy(false)
+    }
+  }
   const deleteAccount = async () => {
     if (!supabase || !deletePassword) return
     setDeleteBusy(true); setDeleteError('')
@@ -254,8 +333,8 @@ function ProfilePage({ profile, email }: { profile: Profile; email: string }) {
     await supabase.auth.signOut({ scope: 'local' })
     navigate('/login', { replace: true })
   }
-  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><div className="profile-page-avatar">{initials || <UserRound size={26} />}</div><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
-    <section className="profile-delete-section"><div><span className="section-kicker">DANGER ZONE</span><h2>Delete account</h2><p>Permanently delete your Quorvia account and associated data. If you teach classes, their classwork, submissions, attendance, and grades will also be deleted.</p></div><button type="button" className="profile-delete-button" onClick={() => { setDeleteError(''); setDeleteStep('confirm') }}><Trash2 size={15} /> Delete account</button></section>
+  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><Avatar profile={profile} name={initials || fullName} className="profile-page-avatar" /><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
+    <section className="panel profile-picture-panel"><div className="profile-picture-copy"><span className="section-kicker">PROFILE PHOTO</span><h2>Your profile picture</h2><p>Upload a photo up to 25 MB. Quorvia crops and compresses it to a 512 px WebP image before saving to keep pages quick to load.</p>{changeAvailableAt && <small>{changeAllowed ? 'You may update your picture now.' : `Next change available ${changeAvailableAt.toLocaleDateString()}`}</small>}</div><label className={`profile-picture-upload ${!changeAllowed || avatarBusy ? 'disabled' : ''}`}><Camera size={16} /><span>{avatarBusy ? 'Compressing and uploading…' : profile.avatar_url ? 'Change picture' : 'Upload picture'}</span><input type="file" accept="image/*" disabled={!changeAllowed || avatarBusy} onChange={event => { void uploadAvatar(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{avatarError && <p className="profile-picture-message error" role="alert">{avatarError}</p>}{avatarNotice && <p className="profile-picture-message success" role="status">{avatarNotice}</p>}</section><section className="profile-delete-section"><div><span className="section-kicker">DANGER ZONE</span><h2>Delete account</h2><p>Permanently delete your Quorvia account and associated data. If you teach classes, their classwork, submissions, attendance, and grades will also be deleted.</p></div><button type="button" className="profile-delete-button" onClick={() => { setDeleteError(''); setDeleteStep('confirm') }}><Trash2 size={15} /> Delete account</button></section>
     {deleteStep && <div className="profile-delete-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) { setDeleteStep(null); setDeletePassword(''); setDeleteError('') } }}><section className="profile-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description"><div className="profile-delete-icon"><ShieldAlert size={22} /></div>{deleteStep === 'confirm' ? <><h2 id="delete-account-title">Are you sure you want to delete your account?</h2><p id="delete-account-description">This action is permanent. Your profile, account files, and personal records will be deleted. Classes you own and their attached records will also be removed.</p><div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" onClick={() => setDeleteStep(null)}>No, keep my account</button><button type="button" className="profile-delete-confirm" onClick={() => { setDeleteError(''); setDeleteStep('password') }}>Yes, continue</button></div></> : <><h2 id="delete-account-title">Confirm your password</h2><p id="delete-account-description">Enter your current account password to permanently delete this account.</p><label className="profile-delete-password"><span>Password</span><span className="profile-delete-password-input"><KeyRound size={16} /><input type="password" autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void deleteAccount() }} autoFocus /></span></label>{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-confirm" disabled={deleteBusy || !deletePassword} onClick={() => void deleteAccount()}>{deleteBusy ? 'Deleting…' : 'Delete my account'}</button></div></>}</section></div>}
   </div>
 }

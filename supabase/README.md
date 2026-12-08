@@ -82,6 +82,8 @@ Apply SQL step 54 after step 43 to refresh open Classwork tabs when shared mater
 
 Apply SQL step 55 after step 43 to refresh open teacher Gradebooks when assignment submissions or quiz attempts are graded or updated.
 
+Apply SQL step 56 after step 2 to create the private profile-avatar bucket and enforce the 15-day profile-picture change limit. Each user can read only their own avatar. Users can upload images up to 25 MB; the app crops and compresses them to a 512 px WebP before upload. Redeploy `delete-account` after updating the app so account deletion also removes the private avatar file.
+
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 
 ## First super-admin account

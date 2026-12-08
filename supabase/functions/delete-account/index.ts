@@ -55,7 +55,7 @@ Deno.serve(async (request) => {
 
   const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
   const { data: profile, error: profileError } = await admin.from('profiles')
-    .select('role,is_active').eq('id', callerData.user.id).maybeSingle()
+    .select('role,is_active,avatar_url').eq('id', callerData.user.id).maybeSingle()
   if (profileError || !profile || !profile.is_active) return reply({ error: 'Could not verify your active Quorvia profile.' }, 403)
   if (profile.role === 'super_admin') {
     const { count, error: adminCountError } = await admin.from('profiles')
@@ -65,6 +65,8 @@ Deno.serve(async (request) => {
   }
 
   const userId = callerData.user.id
+  const avatarPath = profile.avatar_url?.split('?')[0] === `${userId}/profile.webp`
+    ? `${userId}/profile.webp` : null
   const { data: ownedClasses, error: classesError } = await admin.from('classes').select('id').eq('teacher_id', userId)
   if (classesError) return reply({ error: 'Could not prepare your class data for deletion. No files or account data were removed.' }, 500)
   const classIds = (ownedClasses ?? []).map(row => row.id as string)
@@ -96,6 +98,7 @@ Deno.serve(async (request) => {
   try {
     await removeStorageObjects(admin, 'class-materials', materialPaths)
     await removeStorageObjects(admin, 'assignment-submissions', submissionPaths)
+    if (avatarPath) await removeStorageObjects(admin, 'profile-avatars', [avatarPath])
   } catch (error) {
     return reply({ error: error instanceof Error ? error.message : 'Could not remove your uploaded files. No account data was deleted.' }, 500)
   }

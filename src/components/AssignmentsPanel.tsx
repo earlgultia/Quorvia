@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
 import { Archive, ClipboardList, Download, FileUp, Pencil, RotateCcw, Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -31,12 +32,26 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   const [selected, setSelected] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null)
+  const [assignmentModalOpen, setAssignmentModalOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const assignmentFormRef = useRef<HTMLFormElement | null>(null)
   const selectedAssignment = assignments.find(item => item.id === selected) ?? null
+
+  useEffect(() => {
+    const openAction = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== 'assignment') return
+      assignmentFormRef.current?.reset()
+      setEditingAssignmentId(null)
+      setError('')
+      setNotice('')
+      setAssignmentModalOpen(true)
+    }
+    window.addEventListener('quorvia:classwork-action', openAction)
+    return () => window.removeEventListener('quorvia:classwork-action', openAction)
+  }, [])
 
   const load = useCallback(async () => {
     if (!supabase) { setLoading(false); return }
@@ -138,12 +153,13 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       : await supabase.from('assignments').insert({ class_id: classId, author_id: userId, ...values, published_at: new Date().toISOString() })
     setBusy(false)
     if (saveResult.error) setError(saveResult.error.message)
-    else { const wasEditing = Boolean(editingAssignmentId); formElement.reset(); setEditingAssignmentId(null); setNotice(wasEditing ? 'Assignment updated.' : 'Assignment published.'); await load() }
+    else { const wasEditing = Boolean(editingAssignmentId); formElement.reset(); setEditingAssignmentId(null); setNotice(wasEditing ? 'Assignment updated.' : 'Assignment published.'); setAssignmentModalOpen(false); await load() }
   }
 
   const cancelAssignmentEdit = () => {
     assignmentFormRef.current?.reset()
     setEditingAssignmentId(null)
+    setAssignmentModalOpen(false)
     setError('')
     setNotice('Assignment editing canceled.')
   }
@@ -175,7 +191,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     setError('')
     setNotice('Editing this assignment. Its changes will be visible to enrolled students after saving.')
     setEditingAssignmentId(assignment.id)
-    form.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setAssignmentModalOpen(true)
   }
 
   const submitWork = async (event: FormEvent<HTMLFormElement>, assignment: Assignment) => {
@@ -275,9 +291,10 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   }
 
   return <section id="assignments-panel" className="assignments-panel">
-    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">ASSIGNMENTS</div><h2>Assignments</h2><p>{canManage ? 'Publish work, review submissions, and return grades.' : 'View class assignments and submit your work here.'}</p></div>{canManage ? <div className="assignment-archive-toolbar"><Button type="button" variant="outline" size="sm" onClick={() => { assignmentFormRef.current?.reset(); setEditingAssignmentId(null); setShowArchived(value => !value) }}>{showArchived ? 'Active assignments' : 'Archived assignments'}</Button><span className="classwork-count">{assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}</span></div> : <div className="classwork-count">{assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}</div>}</div>
+    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">ASSIGNMENTS</div><h2>Assignments</h2><p>{canManage ? 'Publish work, review submissions, and return grades.' : 'View class assignments and submit your work here.'}</p></div>{canManage ? <div className="assignment-archive-toolbar"><Button type="button" size="sm" onClick={() => { assignmentFormRef.current?.reset(); setEditingAssignmentId(null); setError(''); setNotice(''); setAssignmentModalOpen(true) }}><Send size={14} /> Create assignment</Button><Button type="button" variant="outline" size="sm" onClick={() => { assignmentFormRef.current?.reset(); setEditingAssignmentId(null); setShowArchived(value => !value) }}>{showArchived ? 'Active assignments' : 'Archived assignments'}</Button><span className="classwork-count">{assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}</span></div> : <div className="classwork-count">{assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}</div>}</div>
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
-    {canManage && <form ref={assignmentFormRef} className="panel material-form assignment-create-form" onSubmit={createAssignment}><div className="admin-heading"><div className="panel-mark"><ClipboardList size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editingAssignmentId ? 'Edit assignment' : 'Create an assignment'}</h2></div></div><div className="material-form-grid">
+
+    {canManage && createPortal(<div className={`classwork-modal-backdrop ${assignmentModalOpen ? '' : 'is-closed'}`} onMouseDown={event => { if (event.target === event.currentTarget && !busy) setAssignmentModalOpen(false) }}><section className="classwork-modal" role="dialog" aria-modal="true" aria-labelledby="assignment-modal-title"><div className="classwork-modal-heading"><div><span className="section-kicker">TEACHER TOOLS</span><h2 id="assignment-modal-title">{editingAssignmentId ? 'Edit assignment' : 'Create an assignment'}</h2></div><button type="button" className="icon-button" aria-label="Close assignment form" disabled={busy} onClick={() => setAssignmentModalOpen(false)}>×</button></div><form ref={assignmentFormRef} className="panel material-form assignment-create-form" onSubmit={createAssignment}><div className="admin-heading"><div className="panel-mark"><ClipboardList size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editingAssignmentId ? 'Edit assignment' : 'Create an assignment'}</h2></div></div><div className="material-form-grid">
       <label>Title<input name="title" maxLength={180} required placeholder="Reading response" /></label>
       <label>Topic<select name="topic_id" defaultValue=""><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label>
       <label>Submission type<select name="submission_type" defaultValue="text_response"><option value="text_response">Text response</option><option value="file_upload">File upload</option><option value="link_submission">Web link</option><option value="any">Text, link, or file</option></select></label>
@@ -286,7 +303,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       <label>Due date<input name="due_at" type="datetime-local" defaultValue={toLocalInput(new Date(Date.now() + 7 * 86400000))} required /></label>
       <label>Late work<select name="late_policy" defaultValue="mark_late"><option value="mark_late">Accept and mark late</option><option value="allow_late">Accept without a late mark</option><option value="reject_late">Do not accept late work</option></select></label>
       <label className="assignment-checkbox"><input name="allow_resubmission" type="checkbox" /> Allow students to resubmit</label>
-    </div><label className="material-description-label">Instructions<textarea name="instructions" rows={3} maxLength={20000} placeholder="What should students do?" /></label><label className="material-description-label">Description (optional)<textarea name="description" rows={2} maxLength={5000} placeholder="Extra context" /></label><div className="material-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editingAssignmentId ? 'Save changes' : 'Publish assignment'}</Button>{editingAssignmentId && <Button type="button" variant="outline" disabled={busy} onClick={cancelAssignmentEdit}>Cancel</Button>}<span>Student file uploads are private · Max 25 MB</span></div></form>}
+    </div><label className="material-description-label">Instructions<textarea name="instructions" rows={3} maxLength={20000} placeholder="What should students do?" /></label><label className="material-description-label">Description (optional)<textarea name="description" rows={2} maxLength={5000} placeholder="Extra context" /></label><div className="material-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editingAssignmentId ? 'Save changes' : 'Publish assignment'}</Button>{editingAssignmentId && <Button type="button" variant="outline" disabled={busy} onClick={cancelAssignmentEdit}>Cancel</Button>}<span>Student file uploads are private · Max 25 MB</span></div></form></section></div>, document.body)}
     {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading assignments…</p></div> : assignments.length === 0 ? <div className="empty-state"><div className="empty-icon"><ClipboardList size={20} /></div><h2>No assignments yet</h2><p>{canManage ? 'Create an assignment above to get started.' : 'Your teacher has not published an assignment yet.'}</p></div> : <div className="assignment-layout"><nav className="assignment-list" aria-label="Assignments">{assignments.map(assignment => { const assignmentSubmissions = submissions.filter(row => row.assignment_id === assignment.id); const count = assignmentSubmissions.length; const enrolledCount = roster.filter(person => assignmentSubmissions.some(row => row.student_id === person.id)).length; const pending = assignmentSubmissions.filter(row => row.status === 'submitted').length; return <button key={assignment.id} className={`assignment-list-item ${selected === assignment.id ? 'active' : ''}`} onClick={() => { if (editingAssignmentId) { assignmentFormRef.current?.reset(); setEditingAssignmentId(null) }; setSelected(assignment.id); setError(''); setNotice('') }}><strong>{assignment.title}</strong><span>Due {new Date(assignment.due_at).toLocaleString()}</span><small>{canManage ? roster.length ? `${enrolledCount}/${roster.length} submitted · ${pending} to grade` : `${count} submissions` : `${assignment.max_points} points`}</small></button> })}</nav>
       {selectedAssignment && <article className="assignment-detail"><div className="assignment-detail-heading"><div><span className="section-kicker">{topics.find(topic => topic.id === selectedAssignment.topic_id)?.name ?? 'CLASS ASSIGNMENT'}</span><h3>{selectedAssignment.title}</h3></div><span className="classwork-count">{selectedAssignment.max_points} points</span></div>{canManage && <div className="assignment-detail-actions">{!selectedAssignment.archived_at && selectedSubmissions.length === 0 && <Button type="button" size="sm" variant="outline" onClick={() => startAssignmentEdit(selectedAssignment)}><Pencil size={14} /> Edit assignment</Button>}<Button type="button" size="sm" variant="outline" onClick={() => exportAssignmentRoster(selectedAssignment)}><Download size={14} /> Export roster CSV</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void toggleArchive(selectedAssignment)}><Archive size={14} /> {selectedAssignment.archived_at ? 'Reopen for students' : 'Close to new submissions'}</Button>{selectedAssignment.archived_at && <span>Archived · student work and grades are preserved</span>}</div>}<div className="assignment-meta"><span>Available {new Date(selectedAssignment.assigned_at).toLocaleString()}</span><span>Due {new Date(selectedAssignment.due_at).toLocaleString()}</span><span>{selectedAssignment.late_policy === 'reject_late' ? 'Late work not accepted' : selectedAssignment.late_policy === 'mark_late' ? 'Late work marked late' : 'Late work accepted'}</span></div>{selectedAssignment.description && <p className="assignment-description">{selectedAssignment.description}</p>}{selectedAssignment.instructions && <div className="assignment-instructions">{selectedAssignment.instructions}</div>}
         {!canManage && <div className="assignment-student-work">{studentSubmission && <div className={`submission-status ${studentSubmission.status}`}><strong>{studentSubmission.status === 'returned' ? `Returned · ${studentSubmission.score}/${selectedAssignment.max_points} points` : 'Submitted'}</strong><span>Submitted {new Date(studentSubmission.submitted_at).toLocaleString()}{studentSubmission.is_late ? ' · Late' : ''}</span>{studentSubmission.feedback && <p>{studentSubmission.feedback}</p>}</div>}{selectedAssignment.archived_at ? <p className="assignment-muted">This assignment is closed. Your previous submission and returned grade remain available above.</p> : studentSubmission && !selectedAssignment.allow_resubmission && studentSubmission.status !== 'returned' ? <p className="assignment-muted">Your work has been submitted.</p> : <form className="assignment-submit-form" onSubmit={event => void submitWork(event, selectedAssignment)}><h4>{studentSubmission ? 'Resubmit your work' : 'Your work'}</h4>{['text_response', 'any'].includes(selectedAssignment.submission_type) && <label>Text response<textarea name="response_text" rows={5} maxLength={20000} defaultValue={studentSubmission?.response_text ?? ''} placeholder="Write your response" /></label>}{['link_submission', 'any'].includes(selectedAssignment.submission_type) && <label>Link<input name="response_url" type="url" defaultValue={studentSubmission?.response_url ?? ''} placeholder="https://" /></label>}{['file_upload', 'any'].includes(selectedAssignment.submission_type) && <label>File upload<input name="submission_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx" />{studentSubmission?.file_name && <small>Current file: {studentSubmission.file_name}</small>}</label>}<Button disabled={busy}><FileUp size={14} /> {busy ? 'Submitting…' : 'Submit work'}</Button></form>}</div>}

@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Eye, EyeOff } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -13,6 +14,8 @@ export function ResetPasswordPage({ hasSession }: { hasSession: boolean }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const navigate = useNavigate()
   const { register, handleSubmit, formState: { errors } } = useForm<Values>({ resolver: zodResolver(schema) })
   if (!hasSession) return <Navigate to="/" replace />
@@ -24,5 +27,5 @@ export function ResetPasswordPage({ hasSession }: { hasSession: boolean }) {
     if (updateError) setError(updateError.message)
     else { setMessage('Password updated. You can continue to your workspace.'); window.setTimeout(() => navigate('/'), 900) }
   })
-  return <main className="reset-page"><form className="reset-card" onSubmit={submit}><div className="auth-overline">ACCOUNT SECURITY</div><h1>Set a new password</h1><p>Choose a strong password with at least 10 characters.</p><label>New password<Input type="password" autoComplete="new-password" {...register('password')} /></label>{errors.password && <span className="field-error">{errors.password.message}</span>}<label>Confirm password<Input type="password" autoComplete="new-password" {...register('confirm')} /></label>{errors.confirm && <span className="field-error">{errors.confirm.message}</span>}{error && <div className="form-alert">{error}</div>}{message && <div className="form-success">{message}</div>}<Button className="submit-button" disabled={busy}>{busy ? 'Saving…' : 'Update password'}</Button></form></main>
+  return <main className="reset-page"><form className="reset-card" onSubmit={submit}><div className="auth-overline">ACCOUNT SECURITY</div><h1>Set a new password</h1><p>Choose a strong password with at least 10 characters.</p><label>New password<div className="reset-password-field"><Input type={showPassword ? 'text' : 'password'} autoComplete="new-password" {...register('password')} /><button type="button" className="reset-password-toggle" aria-label={showPassword ? 'Hide new password' : 'Show new password'} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>{errors.password && <span className="field-error">{errors.password.message}</span>}<label>Confirm password<div className="reset-password-field"><Input type={showConfirm ? 'text' : 'password'} autoComplete="new-password" {...register('confirm')} /><button type="button" className="reset-password-toggle" aria-label={showConfirm ? 'Hide confirmation password' : 'Show confirmation password'} aria-pressed={showConfirm} onClick={() => setShowConfirm(value => !value)}>{showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></label>{errors.confirm && <span className="field-error">{errors.confirm.message}</span>}{error && <div className="form-alert">{error}</div>}{message && <div className="form-success">{message}</div>}<Button className="submit-button" disabled={busy}>{busy ? 'Saving…' : 'Update password'}</Button></form></main>
 }
