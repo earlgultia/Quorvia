@@ -65,8 +65,9 @@ Deno.serve(async (request) => {
   }
 
   const userId = callerData.user.id
-  const avatarPath = profile.avatar_url?.split('?')[0] === `${userId}/profile.webp`
-    ? `${userId}/profile.webp` : null
+  const storedAvatarPath = profile.avatar_url?.split('?')[0]
+  const avatarPaths = storedAvatarPath === `${userId}/profile.webp` || storedAvatarPath === `${userId}/profile.jpg`
+    ? [`${userId}/profile.webp`, `${userId}/profile.jpg`] : []
   const { data: ownedClasses, error: classesError } = await admin.from('classes').select('id').eq('teacher_id', userId)
   if (classesError) return reply({ error: 'Could not prepare your class data for deletion. No files or account data were removed.' }, 500)
   const classIds = (ownedClasses ?? []).map(row => row.id as string)
@@ -98,7 +99,7 @@ Deno.serve(async (request) => {
   try {
     await removeStorageObjects(admin, 'class-materials', materialPaths)
     await removeStorageObjects(admin, 'assignment-submissions', submissionPaths)
-    if (avatarPath) await removeStorageObjects(admin, 'profile-avatars', [avatarPath])
+    if (avatarPaths.length) await removeStorageObjects(admin, 'profile-avatars', avatarPaths)
   } catch (error) {
     return reply({ error: error instanceof Error ? error.message : 'Could not remove your uploaded files. No account data was deleted.' }, 500)
   }

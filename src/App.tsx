@@ -234,7 +234,7 @@ function SetupScreen() {
   return <div className="setup-page"><div className="setup-card"><div className="brand setup-brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div></div><div className="setup-kicker">PHASE 1 · PROJECT CONNECTION</div><h1>Connect your Supabase project</h1><p>Quorvia is ready for your project credentials. Add the two browser-safe values below to a local <code>.env</code> file.</p><div className="env-block"><span>VITE_SUPABASE_URL=https://…</span><span>VITE_SUPABASE_ANON_KEY=…</span></div><ol><li>Check that <code>.env</code> contains the Supabase project URL and publishable key.</li><li>Run the numbered SQL files in <code>supabase/</code>.</li><li>Restart the development server.</li></ol><div className="setup-note"><ShieldCheck size={18} /><span>Use the anon/publishable key only. Never put a service-role key in frontend configuration.</span></div></div></div>
 }
 
-function Avatar({ profile, name, className }: { profile: Profile; name: string; className: string }) {
+function Avatar({ profile, name, className, onClick }: { profile: Profile; name: string; className: string; onClick?: () => void }) {
   const [src, setSrc] = useState<string | null>(null)
   const fallback = name.trim().slice(0, 1).toUpperCase() || <UserRound size={16} />
   useEffect(() => {
@@ -247,7 +247,10 @@ function Avatar({ profile, name, className }: { profile: Profile; name: string; 
       .then(({ data, error }) => { if (active) setSrc(error || !data ? null : `${data.signedUrl}${cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : ''}`) })
     return () => { active = false }
   }, [profile.avatar_url])
-  return <div className={className}>{src ? <img src={src} alt="" loading="lazy" decoding="async" /> : fallback}</div>
+  const contents = src ? <img src={src} alt="" loading="lazy" decoding="async" /> : fallback
+  return onClick && src
+    ? <button type="button" className={`${className} avatar-image-button`} onClick={onClick} aria-label="View profile picture">{contents}</button>
+    : <div className={className}>{contents}</div>
 }
 
 function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; email: string; onProfileUpdated: (profile: Profile) => void }) {
@@ -255,6 +258,7 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [avatarError, setAvatarError] = useState('')
   const [avatarNotice, setAvatarNotice] = useState('')
+  const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false)
   const [deleteStep, setDeleteStep] = useState<'confirm' | 'password' | null>(null)
   const [deletePassword, setDeletePassword] = useState('')
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -263,6 +267,12 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
   const initials = [profile.first_name, profile.last_name].filter(Boolean).map(part => part[0]).join('').toUpperCase()
   const changeAvailableAt = profile.avatar_updated_at ? new Date(new Date(profile.avatar_updated_at).getTime() + 15 * 86400000) : null
   const changeAllowed = !changeAvailableAt || changeAvailableAt.getTime() <= Date.now()
+  useEffect(() => {
+    if (!avatarPreviewOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setAvatarPreviewOpen(false) }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [avatarPreviewOpen])
   const uploadAvatar = async (file?: File) => {
     if (!file || !supabase) return
     setAvatarError(''); setAvatarNotice('')
@@ -294,11 +304,14 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
       const context = canvas.getContext('2d')
       if (!context) throw new Error('This browser could not prepare the image. Try another browser or image.')
       context.drawImage(source, (width - edge) / 2, (height - edge) / 2, edge, edge, 0, 0, 512, 512)
-      const compressed = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image compression failed. Please try another image.')), 'image/webp', 0.78))
-      if (compressed.type !== 'image/webp') throw new Error('This browser cannot create optimized WebP images. Update your browser and try again.')
+      const encodeCanvas = (type: string, quality: number) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image compression failed. Please try another image.')), type, quality))
+      let compressed = await encodeCanvas('image/webp', 0.78)
+      if (compressed.type !== 'image/webp') compressed = await encodeCanvas('image/jpeg', 0.82)
+      if (!['image/webp', 'image/jpeg'].includes(compressed.type)) throw new Error('This browser could not encode the image. Try a JPEG, PNG, or WebP file.')
       if (compressed.size > 1_000_000) throw new Error('The compressed image is still too large. Choose a smaller image.')
-      const path = `${profile.id}/profile.webp`
-      const { error: uploadError } = await supabase.storage.from('profile-avatars').upload(path, compressed, { contentType: 'image/webp', upsert: true, cacheControl: '31536000' })
+      const extension = compressed.type === 'image/webp' ? 'webp' : 'jpg'
+      const path = `${profile.id}/profile.${extension}`
+      const { error: uploadError } = await supabase.storage.from('profile-avatars').upload(path, compressed, { contentType: compressed.type, upsert: true, cacheControl: '31536000' })
       if (uploadError) throw uploadError
       const versionedPath = `${path}?v=${Date.now()}`
       const { error: updateError } = await supabase.from('profiles').update({ avatar_url: versionedPath }).eq('id', profile.id)
@@ -309,7 +322,10 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
       onProfileUpdated({ ...updatedProfile, avatar_updated_at: updatedProfile.avatar_updated_at ?? new Date().toISOString() } as Profile)
       setAvatarNotice(`Profile picture updated (${(compressed.size / 1024).toFixed(0)} KB).`)
     } catch (cause) {
-      setAvatarError(cause instanceof Error ? cause.message : 'The profile picture could not be uploaded.')
+      const reason = cause instanceof Error ? cause.message : 'The profile picture could not be uploaded.'
+      setAvatarError(/row-level security|mime.*not allowed|mime type/i.test(reason)
+        ? 'Supabase is still using the earlier avatar upload policy. Apply SQL step 57, then try again.'
+        : reason)
     } finally {
       bitmap?.close()
       if (temporaryUrl) URL.revokeObjectURL(temporaryUrl)
@@ -333,7 +349,8 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
     await supabase.auth.signOut({ scope: 'local' })
     navigate('/login', { replace: true })
   }
-  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><Avatar profile={profile} name={initials || fullName} className="profile-page-avatar" /><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
+  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><Avatar profile={profile} name={initials || fullName} className="profile-page-avatar" onClick={() => setAvatarPreviewOpen(true)} /><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
+    {avatarPreviewOpen && profile.avatar_url && <div className="profile-image-preview" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setAvatarPreviewOpen(false) }}><section className="profile-image-preview-card" role="dialog" aria-modal="true" aria-label="Profile picture preview"><button type="button" className="profile-image-preview-close" aria-label="Close image preview" onClick={() => setAvatarPreviewOpen(false)}>×</button><Avatar profile={profile} name={fullName || initials} className="profile-image-preview-avatar" /></section></div>}
     <section className="panel profile-picture-panel"><div className="profile-picture-copy"><span className="section-kicker">PROFILE PHOTO</span><h2>Your profile picture</h2><p>Upload a photo up to 25 MB. Quorvia crops and compresses it to a 512 px WebP image before saving to keep pages quick to load.</p>{changeAvailableAt && <small>{changeAllowed ? 'You may update your picture now.' : `Next change available ${changeAvailableAt.toLocaleDateString()}`}</small>}</div><label className={`profile-picture-upload ${!changeAllowed || avatarBusy ? 'disabled' : ''}`}><Camera size={16} /><span>{avatarBusy ? 'Compressing and uploading…' : profile.avatar_url ? 'Change picture' : 'Upload picture'}</span><input type="file" accept="image/*" disabled={!changeAllowed || avatarBusy} onChange={event => { void uploadAvatar(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{avatarError && <p className="profile-picture-message error" role="alert">{avatarError}</p>}{avatarNotice && <p className="profile-picture-message success" role="status">{avatarNotice}</p>}</section><section className="profile-delete-section"><div><span className="section-kicker">DANGER ZONE</span><h2>Delete account</h2><p>Permanently delete your Quorvia account and associated data. If you teach classes, their classwork, submissions, attendance, and grades will also be deleted.</p></div><button type="button" className="profile-delete-button" onClick={() => { setDeleteError(''); setDeleteStep('confirm') }}><Trash2 size={15} /> Delete account</button></section>
     {deleteStep && <div className="profile-delete-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) { setDeleteStep(null); setDeletePassword(''); setDeleteError('') } }}><section className="profile-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description"><div className="profile-delete-icon"><ShieldAlert size={22} /></div>{deleteStep === 'confirm' ? <><h2 id="delete-account-title">Are you sure you want to delete your account?</h2><p id="delete-account-description">This action is permanent. Your profile, account files, and personal records will be deleted. Classes you own and their attached records will also be removed.</p><div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" onClick={() => setDeleteStep(null)}>No, keep my account</button><button type="button" className="profile-delete-confirm" onClick={() => { setDeleteError(''); setDeleteStep('password') }}>Yes, continue</button></div></> : <><h2 id="delete-account-title">Confirm your password</h2><p id="delete-account-description">Enter your current account password to permanently delete this account.</p><label className="profile-delete-password"><span>Password</span><span className="profile-delete-password-input"><KeyRound size={16} /><input type="password" autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void deleteAccount() }} autoFocus /></span></label>{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-confirm" disabled={deleteBusy || !deletePassword} onClick={() => void deleteAccount()}>{deleteBusy ? 'Deleting…' : 'Delete my account'}</button></div></>}</section></div>}
   </div>
