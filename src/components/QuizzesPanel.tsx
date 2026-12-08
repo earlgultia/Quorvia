@@ -1,35 +1,45 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, CheckCircle2, CircleHelp, Clock3, Plus, RotateCcw, Send, ShieldCheck, X } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
+import { ArrowDown, ArrowUp, CheckCircle2, CircleHelp, Clock3, Download, Plus, RotateCcw, Send, ShieldCheck, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
+import { QuizProctoring } from './QuizProctoring'
 
 type Topic = { id: string; name: string }
 type Question = { id: string; class_id: string; topic_id: string | null; author_id: string; question_type: 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric'; prompt: string; options: string[] | null; answer_index: number | null; answer_indices: number[] | null; explanation: string; expected_response: string; numeric_tolerance: number; auto_grade_exact: boolean; points: number }
-type Quiz = { id: string; class_id: string; activity_type: 'quiz' | 'exam'; topic_id: string | null; grading_period_id: string | null; author_id: string; title: string; instructions: string; opens_at: string; closes_at: string; time_limit_minutes: number; attempts_allowed: number; shuffle_questions: boolean; published_at: string | null; archived_at: string | null }
+type Quiz = { id: string; class_id: string; activity_type: 'quiz' | 'exam'; topic_id: string | null; grading_period_id: string | null; author_id: string; title: string; instructions: string; opens_at: string; closes_at: string; time_limit_minutes: number; attempts_allowed: number; shuffle_questions: boolean; published_at: string | null; archived_at: string | null; results_released_at: string | null }
 type Attempt = { id: string; quiz_id: string; student_id: string; attempt_number: number; status: 'in_progress' | 'needs_grading' | 'submitted' | 'expired'; started_at: string; ends_at: string; submitted_at: string | null; score: number | null; max_score: number; time_expired: boolean }
 type StudentProfile = { id: string; first_name: string; middle_name: string | null; last_name: string; student_number: string | null }
 type SafeQuestion = { question_id: string; question_type: 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric'; prompt: string; options: string[] | null; points: number; position: number; selected_index: number | null; selected_indices: number[] | null; response_text: string | null }
 type SubmitResult = { status: 'submitted' | 'needs_grading' | 'expired'; score: number; max_score: number; answered?: number; pending_manual?: number; time_expired?: boolean }
-type TeacherResponse = { id: string; attempt_id: string; question_id: string; prompt: string; expected_response: string; auto_grade_exact: boolean; response_text: string; selected_index: number | null; is_correct: boolean | null; points_awarded: number | null; manual_points_awarded: number | null; teacher_feedback: string | null; max_points: number }
+type TeacherResponse = { id: string; attempt_id: string; question_id: string; prompt: string; expected_response: string; auto_grade_exact: boolean; question_type: Question['question_type']; options: string[] | null; answer_index: number | null; answer_indices: number[] | null; response_text: string | null; selected_index: number | null; selected_indices: number[] | null; is_correct: boolean | null; points_awarded: number | null; manual_points_awarded: number | null; teacher_feedback: string | null; max_points: number }
 type StudentResponse = { question_id: string; prompt: string; response_text: string; points: number; awarded_points: number | null; feedback: string | null }
+type StudentReviewQuestion = { question_id: string; prompt: string; question_type: Question['question_type']; options: string[] | null; student_selected_index: number | null; student_selected_indices: number[] | null; student_response: string | null; correct_indices: number[] | null; accepted_response: string | null; is_correct: boolean | null; points: number; points_awarded: number | null; teacher_feedback: string | null }
+type StudentAttemptReview = { released: boolean; released_at: string | null; questions: StudentReviewQuestion[] }
 const questionFields = 'id,class_id,topic_id,author_id,question_type,prompt,options,answer_index,answer_indices,explanation,expected_response,numeric_tolerance,auto_grade_exact,points'
-const quizFields = 'id,class_id,activity_type,topic_id,grading_period_id,author_id,title,instructions,opens_at,closes_at,time_limit_minutes,attempts_allowed,shuffle_questions,published_at,archived_at'
+const quizFields = 'id,class_id,activity_type,topic_id,grading_period_id,author_id,title,instructions,opens_at,closes_at,time_limit_minutes,attempts_allowed,shuffle_questions,published_at,archived_at,results_released_at'
 const attemptFields = 'id,quiz_id,student_id,attempt_number,status,started_at,ends_at,submitted_at,score,max_score,time_expired'
 const localDateTime = (value: Date) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
 export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: string; userId: string; topics: Topic[]; canManage: boolean }) {
+  const location = useLocation()
   const [questions, setQuestions] = useState<Question[]>([])
   const [quizzes, setQuizzes] = useState<Quiz[]>([])
+  const [showArchived, setShowArchived] = useState(false)
   const [attempts, setAttempts] = useState<Attempt[]>([])
   const [students, setStudents] = useState<StudentProfile[]>([])
+  const [enrolledStudentIds, setEnrolledStudentIds] = useState<string[]>([])
   const [teacherResponses, setTeacherResponses] = useState<TeacherResponse[]>([])
   const [studentResponses, setStudentResponses] = useState<Record<string, StudentResponse[]>>({})
+  const [studentReviews, setStudentReviews] = useState<Record<string, StudentAttemptReview>>({})
   const [activeQuiz, setActiveQuiz] = useState('')
   const [activeAttempt, setActiveAttempt] = useState<Attempt | null>(null)
   const [studentIdentity, setStudentIdentity] = useState('Quorvia student')
   const [screenPaused, setScreenPaused] = useState(false)
   const [focusLossCount, setFocusLossCount] = useState(0)
+  const [proctorStream, setProctorStream] = useState<MediaStream | null>(null)
+  const [watchAttemptId, setWatchAttemptId] = useState('')
   const [safeQuestions, setSafeQuestions] = useState<SafeQuestion[]>([])
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [multiAnswers, setMultiAnswers] = useState<Record<string, number[]>>({})
@@ -60,13 +70,17 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     if (!supabase) { setLoading(false); return }
     const client = supabase
     const [quizResult, questionResult] = await Promise.all([
-      client.from('quizzes').select(quizFields).eq('class_id', classId).is('archived_at', null).order('opens_at'),
+      (() => {
+        let query = client.from('quizzes').select(quizFields).eq('class_id', classId).order('opens_at')
+        if (canManage) query = showArchived ? query.not('archived_at', 'is', null) : query.is('archived_at', null)
+        else query = query.not('published_at', 'is', null)
+        return query
+      })(),
       canManage ? client.from('question_bank').select(questionFields).eq('class_id', classId).order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
     ])
     if (quizResult.error) setError(quizResult.error.message)
     if (questionResult.error) setError(questionResult.error.message)
     const quizRows = (quizResult.data ?? []) as Quiz[]
-    setQuizzes(quizRows)
     setQuestions((questionResult.data ?? []) as Question[])
     if (quizRows.length) {
       const { error: expiryError } = await client.rpc('finalize_expired_quiz_attempts', { target_class: classId })
@@ -76,45 +90,75 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
       const { data, error: attemptError } = await attemptQuery
       if (attemptError) setError(attemptError.message)
       const attemptRows = (data ?? []) as Attempt[]
+      setQuizzes(canManage ? quizRows : quizRows.filter(quiz => !quiz.archived_at || attemptRows.some(attempt => attempt.quiz_id === quiz.id)))
       setAttempts(attemptRows)
       if (canManage) {
-        const attemptIds = attemptRows.filter(attempt => attempt.status === 'needs_grading' || attempt.status === 'submitted').map(attempt => attempt.id)
+        const attemptIds = attemptRows.filter(attempt => attempt.status !== 'in_progress').map(attempt => attempt.id)
         if (attemptIds.length) {
-          const { data: answerRows, error: answerError } = await client.from('quiz_attempt_answers').select('id,attempt_id,question_id,response_text,selected_index,is_correct,points_awarded,manual_points_awarded,teacher_feedback').in('attempt_id', attemptIds)
+          const { data: answerRows, error: answerError } = await client.from('quiz_attempt_answers').select('id,attempt_id,question_id,response_text,selected_index,selected_indices,is_correct,points_awarded,manual_points_awarded,teacher_feedback').in('attempt_id', attemptIds)
           if (answerError) setError(answerError.message)
           const rawAnswers = (answerRows ?? []) as Omit<TeacherResponse, 'prompt' | 'max_points'>[]
           const qIds = [...new Set(rawAnswers.map(answer => answer.question_id))]
           const prompts = new Map((questionResult.data ?? []).map((question: Record<string, unknown>) => [String(question.id), question]))
           if (qIds.length) {
-            const { data: bankRows, error: bankError } = await client.from('question_bank').select('id,prompt,points,expected_response,auto_grade_exact').in('id', qIds)
+            const { data: bankRows, error: bankError } = await client.from('question_bank').select('id,prompt,points,expected_response,auto_grade_exact,question_type,options,answer_index,answer_indices').in('id', qIds)
             if (bankError) setError(bankError.message)
             for (const row of bankRows ?? []) prompts.set(row.id, row)
           }
-          setTeacherResponses(rawAnswers.filter(answer => answer.response_text !== null).map(answer => {
-            const question = prompts.get(answer.question_id) as { prompt?: string; points?: number; expected_response?: string; auto_grade_exact?: boolean } | undefined
-            return { ...answer, response_text: answer.response_text ?? '', prompt: question?.prompt ?? 'Written response', expected_response: question?.expected_response ?? '', auto_grade_exact: question?.auto_grade_exact ?? false, max_points: question?.points ?? 0 }
+          setTeacherResponses(rawAnswers.map(answer => {
+            const question = prompts.get(answer.question_id) as { prompt?: string; points?: number; expected_response?: string; auto_grade_exact?: boolean; question_type?: Question['question_type']; options?: string[] | null; answer_index?: number | null; answer_indices?: number[] | null } | undefined
+            return { ...answer, prompt: question?.prompt ?? 'Question', expected_response: question?.expected_response ?? '', auto_grade_exact: question?.auto_grade_exact ?? false, question_type: question?.question_type ?? 'multiple_choice', options: question?.options ?? null, answer_index: question?.answer_index ?? null, answer_indices: question?.answer_indices ?? null, max_points: question?.points ?? 0 }
           }))
         } else setTeacherResponses([])
         setStudentResponses({})
       } else {
         setTeacherResponses([])
-        const graded = attemptRows.filter(attempt => attempt.status === 'needs_grading' || attempt.status === 'submitted')
-        const feedbackRows = await Promise.all(graded.map(async attempt => {
-          const { data: feedbackData } = await client.rpc('get_student_quiz_written_feedback', { target_attempt: attempt.id })
-          return [attempt.id, (feedbackData ?? []) as StudentResponse[]] as const
+        const completed = attemptRows.filter(attempt => attempt.status !== 'in_progress')
+        const feedbackRows = await Promise.all(completed.map(async attempt => {
+          const [{ data: feedbackData }, { data: reviewData, error: reviewError }] = await Promise.all([
+            attempt.status === 'needs_grading' || attempt.status === 'submitted'
+              ? client.rpc('get_student_quiz_written_feedback', { target_attempt: attempt.id })
+              : Promise.resolve({ data: [], error: null }),
+            client.rpc('get_student_quiz_attempt_review', { target_attempt: attempt.id }),
+          ])
+          if (reviewError) setError(`Apply Supabase SQL step 45 to enable teacher-released answer reviews. ${reviewError.message}`)
+          return [attempt.id, (feedbackData ?? []) as StudentResponse[], reviewData as StudentAttemptReview | null] as const
         }))
-        setStudentResponses(Object.fromEntries(feedbackRows))
+        setStudentResponses(Object.fromEntries(feedbackRows.map(([id, feedback]) => [id, feedback])))
+        setStudentReviews(Object.fromEntries(feedbackRows.filter(([, , review]) => Boolean(review)).map(([id, , review]) => [id, review])) as Record<string, StudentAttemptReview>)
       }
       const studentIds = [...new Set(attemptRows.map(attempt => attempt.student_id))]
-      if (canManage && studentIds.length) {
-        const { data: profileData, error: profileError } = await client.from('profiles').select('id,first_name,middle_name,last_name,student_number').in('id', studentIds)
+      if (canManage) {
+        const { data: enrollmentRows, error: enrollmentError } = await client.from('class_enrollments').select('student_id').eq('class_id', classId).eq('status', 'enrolled')
+        if (enrollmentError) setError(enrollmentError.message)
+        const enrolledIds = (enrollmentRows ?? []).map(row => row.student_id as string)
+        setEnrolledStudentIds(enrolledIds)
+        const profileIds = [...new Set([...enrolledIds, ...studentIds])]
+        const { data: profileData, error: profileError } = profileIds.length
+          ? await client.from('profiles').select('id,first_name,middle_name,last_name,student_number').in('id', profileIds)
+          : { data: [], error: null }
         if (profileError) setError(profileError.message)
         setStudents((profileData ?? []) as StudentProfile[])
-      } else setStudents([])
-    } else { setAttempts([]); setStudents([]) }
+      } else { setStudents([]); setEnrolledStudentIds([]) }
+    } else {
+      setQuizzes(quizRows); setAttempts([]); setStudents([])
+      if (canManage) {
+        const { data: enrollmentRows, error: enrollmentError } = await client.from('class_enrollments').select('student_id').eq('class_id', classId).eq('status', 'enrolled')
+        if (enrollmentError) setError(enrollmentError.message)
+        setEnrolledStudentIds((enrollmentRows ?? []).map(row => row.student_id as string))
+      } else setEnrolledStudentIds([])
+    }
     setLoading(false)
-  }, [canManage, classId, userId])
+  }, [canManage, classId, userId, showArchived])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    const focus = new URLSearchParams(location.search).get('focus')
+    if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission')) return
+    const attemptId = focus === 'quiz-submission' ? new URLSearchParams(location.search).get('attempt') : null
+    const targetId = attemptId ? `quiz-attempt-${attemptId}` : 'quizzes-panel'
+    const frame = window.requestAnimationFrame(() => (document.getElementById(targetId) ?? document.getElementById('quizzes-panel'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [loading, location.search])
   useEffect(() => {
     if (!supabase || canManage) return
     let alive = true
@@ -126,6 +170,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     })
     return () => { alive = false }
   }, [canManage, userId])
+  useEffect(() => () => { proctorStream?.getTracks().forEach(track => track.stop()) }, [proctorStream])
   useEffect(() => {
     if (!activeAttempt || canManage) return
     const pauseOnHide = () => {
@@ -260,14 +305,31 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setSubmitReviewOpen(false)
     setScreenPaused(false)
     setBusy(true); setError(''); setNotice(''); setResult(null); setAnswers({}); setTextAnswers({})
+    const { error: proctoringSetupError } = await supabase.from('quiz_proctor_signals').select('id').limit(1)
+    if (proctoringSetupError) {
+      setBusy(false)
+      setError(`Live exam monitoring is not configured yet. Apply Supabase SQL step 41, then retry. ${proctoringSetupError.message}`)
+      return
+    }
+    let mediaStream: MediaStream
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot provide camera and microphone access. Open Quorvia over HTTPS in a supported browser.')
+      mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true })
+    } catch (cause) {
+      setBusy(false)
+      const reason = cause instanceof Error ? cause.message : 'Permission was not granted.'
+      setError(`Camera and microphone access is required for this monitored assessment. ${reason}`)
+      return
+    }
     let attempt = existing
     if (!attempt) {
       const { data, error: startError } = await supabase.rpc('start_quiz_attempt', { target_quiz: quiz.id })
-      if (startError) { setBusy(false); setError(startError.message); return }
+      if (startError) { mediaStream.getTracks().forEach(track => track.stop()); setBusy(false); setError(startError.message); return }
       const startData = data as { attempt_id: string; ends_at: string; attempt_number: number; max_score: number }
       attempt = { id: startData.attempt_id, quiz_id: quiz.id, student_id: userId, attempt_number: startData.attempt_number, status: 'in_progress', started_at: new Date().toISOString(), ends_at: startData.ends_at, submitted_at: null, score: null, max_score: Number(startData.max_score), time_expired: false }
     }
     if (Date.now() >= new Date(attempt.ends_at).getTime()) {
+      mediaStream.getTracks().forEach(track => track.stop())
       setBusy(false)
       await load()
       setNotice('This attempt has expired. Your saved answers have been finalized.')
@@ -275,11 +337,11 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     }
     const { data: questionData, error: questionsError } = await supabase.rpc('get_quiz_attempt_questions', { target_attempt: attempt.id })
     setBusy(false)
-    if (questionsError) { setError(questionsError.message); await load(); return }
+    if (questionsError) { mediaStream.getTracks().forEach(track => track.stop()); setError(questionsError.message); await load(); return }
     for (const timer of saveTimers.current.values()) window.clearTimeout(timer)
     saveTimers.current.clear(); dirtyAnswers.current.clear(); setSaveStates({})
     const restored = (questionData ?? []) as SafeQuestion[]
-    setActiveQuiz(quiz.id); setActiveAttempt(attempt); setSafeQuestions(restored)
+    setProctorStream(mediaStream); setActiveQuiz(quiz.id); setActiveAttempt(attempt); setSafeQuestions(restored)
     setAnswers(Object.fromEntries(restored.filter(question => question.selected_index !== null).map(question => [question.question_id, question.selected_index as number])))
     setMultiAnswers(Object.fromEntries(restored.filter(question => question.selected_indices?.length).map(question => [question.question_id, question.selected_indices as number[]])))
     setTextAnswers(Object.fromEntries(restored.filter(question => question.response_text).map(question => [question.question_id, question.response_text as string])))
@@ -337,7 +399,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     if (submitError) { setError(submitError.message); return }
     for (const timer of saveTimers.current.values()) window.clearTimeout(timer)
     saveTimers.current.clear(); dirtyAnswers.current.clear()
-    setResult(data as SubmitResult); setActiveAttempt(null); setActiveQuiz(''); setSafeQuestions([]); setSaveStates({}); setScreenPaused(false); await load()
+    setResult(data as SubmitResult); setProctorStream(null); setActiveAttempt(null); setActiveQuiz(''); setSafeQuestions([]); setSaveStates({}); setScreenPaused(false); await load()
   }
 
   const expiryHandled = useRef('')
@@ -364,6 +426,33 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setBusy(false)
     if (publishError) setError(publishError.message)
     else { setNotice('Assessment published. Its settings and question order are now locked.'); await load() }
+  }
+
+  const setQuizArchived = async (quiz: Quiz) => {
+    if (!supabase || !canManage) return
+    const closing = !quiz.archived_at
+    const prompt = closing
+      ? `Close “${quiz.title}” to new attempts? Existing attempts and results will remain available.`
+      : `Reopen “${quiz.title}” so students can start new attempts again?`
+    if (!window.confirm(prompt)) return
+    setBusy(true); setError(''); setNotice('')
+    const { error: archiveError } = await supabase.from('quizzes').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', quiz.id).not('published_at', 'is', null)
+    setBusy(false)
+    if (archiveError) setError(archiveError.message)
+    else { setNotice(closing ? 'Assessment closed. Existing attempts and results are retained.' : 'Assessment reopened for new attempts.'); await load() }
+  }
+
+  const setQuizResultsReleased = async (quiz: Quiz) => {
+    if (!supabase || !canManage) return
+    const releasing = !quiz.results_released_at
+    if (!window.confirm(releasing
+      ? `Release answer reviews for “${quiz.title}”? Students with completed attempts will be able to see correct answers and accepted responses.`
+      : `Hide the answer reviews for “${quiz.title}” from students?`)) return
+    setBusy(true); setError(''); setNotice('')
+    const { error: releaseError } = await supabase.rpc('set_quiz_results_released', { target_quiz: quiz.id, release_results: releasing })
+    setBusy(false)
+    if (releaseError) setError(`Could not change answer-review release. Apply Supabase SQL step 45 if it has not been applied. ${releaseError.message}`)
+    else { setNotice(releasing ? 'Answer reviews are available to students with completed attempts.' : 'Answer reviews are hidden from students.'); await load() }
   }
 
   const gradeResponse = async (event: FormEvent<HTMLFormElement>, response: TeacherResponse) => {
@@ -394,6 +483,47 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         : `${question.options?.length ?? 0} choices`
   const studentName = (id: string) => { const student = students.find(row => row.id === id); return student ? [student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ') : 'Student' }
   const attemptsForQuiz = (quizId: string) => attempts.filter(attempt => attempt.quiz_id === quizId).sort((a, b) => b.attempt_number - a.attempt_number)
+  const renderObjectiveReview = (response: TeacherResponse) => {
+    const selected = response.selected_indices ?? (response.selected_index === null ? [] : [response.selected_index])
+    const correct = response.answer_indices ?? (response.answer_index === null ? [] : [response.answer_index])
+    const choiceLabel = (index: number) => response.options?.[index] ?? `Choice ${index + 1}`
+    return <article className="quiz-objective-review" key={response.id}><strong>{response.prompt}<span>{response.points_awarded ?? 0} / {response.max_points} pts</span></strong><p>Student answer: {selected.length ? selected.map(choiceLabel).join(', ') : 'No answer recorded'}</p><small className={response.is_correct ? 'is-correct' : 'is-incorrect'}>{response.is_correct ? 'Correct' : 'Incorrect'} · Correct answer: {correct.length ? correct.map(choiceLabel).join(', ') : 'Not available'}</small></article>
+  }
+  const renderNumericReview = (response: TeacherResponse) => <article className="quiz-objective-review" key={response.id}><strong>{response.prompt}<span>{response.points_awarded ?? 0} / {response.max_points} pts</span></strong><p>Student answer: {response.response_text || 'No answer recorded'}</p><small className={response.is_correct ? 'is-correct' : 'is-incorrect'}>{response.is_correct ? 'Correct' : 'Incorrect'} · Accepted answer: {response.expected_response}{response.is_correct === false ? ' (outside the allowed tolerance)' : ''}</small></article>
+  const renderReleasedReview = (attemptId: string) => {
+    const review = studentReviews[attemptId]
+    if (!review) return null
+    if (!review.released) return <small className="quiz-review-release-note">Answer review has not been released by your teacher yet.</small>
+    return <section className="quiz-student-answer-review"><h4>Answer review released</h4>{review.questions.map(question => {
+      const selected = question.student_selected_indices ?? (question.student_selected_index === null ? [] : [question.student_selected_index])
+      const correct = question.correct_indices ?? []
+      const label = (index: number) => question.options?.[index] ?? `Choice ${index + 1}`
+      return <article className="quiz-objective-review" key={question.question_id}><strong>{question.prompt}<span>{question.points_awarded ?? 0} / {question.points} pts</span></strong>{question.options ? <><p>Your answer: {selected.length ? selected.map(label).join(', ') : 'No answer'}</p><small className={question.is_correct ? 'is-correct' : 'is-incorrect'}>{question.is_correct ? 'Correct' : 'Incorrect'} · Correct answer: {correct.map(label).join(', ') || 'Not available'}</small></> : <><p>Your answer: {question.student_response || 'No answer'}</p>{question.accepted_response && <small className={question.is_correct ? 'is-correct' : 'is-incorrect'}>{question.is_correct ? 'Correct' : 'Review answer'} · Accepted answer: {question.accepted_response}</small>}</>}{question.teacher_feedback && <small className="quiz-review-feedback">Teacher feedback: {question.teacher_feedback}</small>}</article>
+    })}</section>
+  }
+  const exportQuizRoster = (quiz: Quiz) => {
+    const quizAttempts = attemptsForQuiz(quiz.id)
+    const ids = [...new Set([...enrolledStudentIds, ...quizAttempts.map(attempt => attempt.student_id)])]
+    const csvCell = (value: unknown) => {
+      let text = String(value ?? '')
+      if (/^[\s\u0000-\u001f]*[=+@-]/.test(text)) text = `'${text}`
+      return `"${text.replace(/"/g, '""')}"`
+    }
+    const rows: unknown[][] = [['Student ID', 'Student name', 'Attempts', 'Latest status', 'Latest score', 'Maximum score', 'Latest submission']]
+    for (const id of ids) {
+      const studentAttempts = quizAttempts.filter(attempt => attempt.student_id === id)
+      const latest = studentAttempts[0]
+      const status = !latest ? 'Not started' : latest.status === 'in_progress' ? 'In progress' : latest.status === 'needs_grading' ? 'Needs grading' : latest.status === 'expired' ? 'Expired' : 'Submitted'
+      rows.push([students.find(student => student.id === id)?.student_number ?? '', studentName(id), studentAttempts.length, status, latest?.score ?? '', latest?.max_score ?? '', latest?.submitted_at ? new Date(latest.submitted_at).toLocaleString() : ''])
+    }
+    const blob = new Blob([`\uFEFF${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${quiz.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'assessment'}-roster.csv`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
   const activeQuizData = quizzes.find(quiz => quiz.id === activeQuiz)
   const hasAnswer = (question: SafeQuestion) => question.question_type === 'short_answer' || question.question_type === 'numeric'
     ? Boolean(textAnswers[question.question_id]?.trim())
@@ -408,8 +538,9 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   ), [questions, bankTypeFilter, bankSearch, topics])
   const selectedPoints = questions.filter(question => selectedQuestions.includes(question.id)).reduce((total, question) => total + Number(question.points), 0)
 
-  return <section className="assignments-panel quizzes-panel">
-    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">QUIZZES & EXAMS</div><h2>Quizzes and exams</h2><p>{canManage ? 'Build a class question bank and publish timed quizzes or objective exams.' : 'Take available quizzes and exams, then review your attempt scores.'}</p></div><div className="classwork-count">{quizzes.filter(quiz => quiz.published_at).length} published</div></div>
+  return <section id="quizzes-panel" className="assignments-panel quizzes-panel">
+    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">QUIZZES & EXAMS</div><h2>Quizzes and exams</h2><p>{canManage ? 'Build a class question bank and publish timed quizzes or objective exams.' : 'Take available quizzes and exams, then review your attempt scores.'}</p></div><div className="classwork-count">{quizzes.filter(quiz => quiz.published_at && !quiz.archived_at).length} published</div></div>
+    {canManage && <div className="quiz-archive-switch"><span>{showArchived ? 'Archived assessments are closed to new attempts.' : 'Published assessments are open according to their schedule.'}</span><Button type="button" size="sm" variant="outline" onClick={() => setShowArchived(value => !value)}>{showArchived ? 'View active assessments' : 'View archived assessments'}</Button></div>}
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
     {canManage && <>
       <form className="panel material-form" onSubmit={addQuestion}><div className="admin-heading"><div className="panel-mark"><CircleHelp size={17} /></div><div><span className="section-kicker">QUESTION BANK</span><h2>Add a question</h2></div></div><div className="material-form-grid"><label>Question type<select name="question_type" value={questionType} onChange={event => setQuestionType(event.target.value as 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric')}><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></label><label>Topic<select name="topic_id" defaultValue=""><option value="">General</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Points<input name="points" type="number" min="0.01" step="0.01" defaultValue="1" required /></label><label className="quiz-question-wide">Question<textarea name="prompt" rows={2} maxLength={8000} required placeholder="Write the question" /></label>{questionType === 'multiple_choice' || questionType === 'multiple_select' ? <><label className="quiz-question-wide">Choices, one per line<textarea name="options" value={choiceText} onChange={event => setChoiceText(event.target.value)} rows={4} maxLength={3000} required placeholder={'First choice\nSecond choice\nThird choice'} /></label>{questionType === 'multiple_select' ? <div className="quiz-correct-choice-list"><strong>Select every correct choice</strong>{choiceText.split('\n').map(value => value.trim()).filter(Boolean).map((value, index) => <label key={`${index}-${value}`}><input type="checkbox" name="correct_choice" value={index} checked={correctChoiceIndices.includes(index)} onChange={event => setCorrectChoiceIndices(previous => event.target.checked ? [...previous, index] : previous.filter(item => item !== index))} /><span>{value}</span></label>)}</div> : <label>Correct choice<select name="answer_index" defaultValue="0"><option value="0">Choice 1</option><option value="1">Choice 2</option><option value="2">Choice 3</option><option value="3">Choice 4</option><option value="4">Choice 5</option><option value="5">Choice 6</option></select></label>}<label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : questionType === 'true_false' ? <><label>Correct answer<select name="true_false_answer" defaultValue="0"><option value="0">True</option><option value="1">False</option></select></label><label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : questionType === "numeric" ? <><label>Accepted numeric value<input type="number" name="expected_response" step="any" required placeholder="e.g. 3.14" /></label><label>Allowed tolerance<input type="number" name="numeric_tolerance" min="0" step="any" defaultValue="0" required /></label><label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : <><label className="assignment-checkbox quiz-auto-grade-toggle"><input name="auto_grade_exact" type="checkbox" /> Auto-grade exact matches (ignores letter case)</label><label className="quiz-question-wide">{questionType === 'short_answer' && 'Expected response or private grading notes'}<textarea name="expected_response" rows={3} maxLength={4000} placeholder="If exact-match grading is on, enter the accepted answer here." /></label></>}</div><div className="material-form-actions"><Button disabled={busy}><Plus size={14} /> Save question</Button><span>Answer keys and grading notes stay private.</span></div></form>
@@ -420,8 +551,8 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
       const quizAttempts = attemptsForQuiz(quiz.id)
       const inProgress = quizAttempts.find(attempt => attempt.status === 'in_progress')
       const submitted = quizAttempts.filter(attempt => attempt.status !== 'in_progress')
-      const canStart = new Date(quiz.opens_at).getTime() <= clock && new Date(quiz.closes_at).getTime() > clock && submitted.length < quiz.attempts_allowed && !inProgress
-      return <article className="quiz-card" key={quiz.id}><div className="quiz-card-heading"><div><span className="section-kicker">{quiz.activity_type === 'exam' ? 'EXAMINATION' : 'QUIZ'} · {topicName(quiz.topic_id)}</span><h3>{quiz.title}</h3></div>{!quiz.published_at && <span className="quiz-draft-badge">Draft</span>}<span className="quiz-time-limit"><Clock3 size={13} /> {quiz.time_limit_minutes} min</span></div>{quiz.instructions && <p>{quiz.instructions}</p>}<div className="quiz-card-meta"><span>Opens {new Date(quiz.opens_at).toLocaleString()}</span><span>Closes {new Date(quiz.closes_at).toLocaleString()}</span></div>{canManage ? <div className="quiz-teacher-results"><div className="quiz-teacher-toolbar"><strong>{quizAttempts.length} {quizAttempts.length === 1 ? 'attempt' : 'attempts'}</strong>{!quiz.published_at && <div className="quiz-draft-actions"><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void editDraft(quiz)}>Edit draft</Button><Button type="button" size="sm" className="quiz-discard-draft-button" disabled={busy} onClick={() => void discardDraft(quiz)}>Discard</Button><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void publishDraft(quiz)}>Publish</Button></div>}</div>{quizAttempts.length > 0 && quizAttempts.map(attempt => <div className="quiz-teacher-attempt" key={attempt.id}><div className="quiz-teacher-result-row"><span>{studentName(attempt.student_id)}{students.find(student => student.id === attempt.student_id)?.student_number ? ` · ID ${students.find(student => student.id === attempt.student_id)?.student_number}` : ''} · attempt {attempt.attempt_number}</span>{attempt.time_expired && attempt.status !== 'expired' && <em className="quiz-time-expired">Timed out</em>}<small>{attempt.status === 'in_progress' ? 'In progress' : attempt.status === 'expired' ? 'Expired' : attempt.status === 'needs_grading' ? `Pending written grading · ${attempt.score}/${attempt.max_score}` : `${attempt.score}/${attempt.max_score}`}</small></div>{teacherResponses.filter(response => response.attempt_id === attempt.id).map(response => <article className="quiz-written-response" key={response.id}><strong>{response.prompt} · {response.max_points} pts</strong>{response.expected_response && <small className="quiz-marking-note">Teacher notes: {response.expected_response}</small>}<p>{response.response_text}</p><form className="quiz-grade-written" onSubmit={event => void gradeResponse(event, response)}><label>Score<input name="score" type="number" min="0" max={response.max_points} step="0.01" defaultValue={response.manual_points_awarded ?? ''} required /></label><label>Feedback<textarea name="feedback" rows={2} maxLength={10000} defaultValue={response.teacher_feedback ?? ''} placeholder="Optional feedback" /></label><Button size="sm" disabled={busy}>{response.manual_points_awarded === null ? 'Grade response' : 'Update grade'}</Button></form></article>)}</div>)}</div> : <><div className="quiz-attempt-history">{submitted.map(attempt => <div className="quiz-student-attempt" key={attempt.id}><span>Attempt {attempt.attempt_number}: {attempt.time_expired && attempt.status !== 'expired' ? 'Timed out - ' : ''}{attempt.status === 'expired' ? 'Time expired' : attempt.status === 'needs_grading' ? `Awaiting written grading · ${attempt.score}/${attempt.max_score} so far` : `${attempt.score}/${attempt.max_score}`}</span>{(studentResponses[attempt.id] ?? []).map(response => <div className="quiz-student-feedback" key={response.question_id}><strong>{response.prompt}</strong><p>{response.response_text}</p>{response.awarded_points === null ? <small>Waiting for teacher feedback</small> : <><small>{response.awarded_points} / {response.points} points</small>{response.feedback && <p>{response.feedback}</p>}</>}</div>)}</div>)}</div>{inProgress && <div className="quiz-attempt-history"><span>Attempt {inProgress.attempt_number} is in progress · ends {new Date(inProgress.ends_at).toLocaleTimeString()}</span></div>}{activeQuiz === quiz.id && activeAttempt ? <div className="quiz-taking"><div className={`quiz-countdown ${remainingSeconds < 60 ? 'urgent' : ''}`}><Clock3 size={14} /> {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')} remaining</div><div className="quiz-integrity-notice"><ShieldCheck size={14} /><span>Personalized watermark active. Leaving this screen pauses the assessment.</span></div><div className="quiz-save-status">{Object.values(saveStates).includes('error') ? 'Some answers need saving; submit will retry.' : Object.values(saveStates).includes('saving') ? 'Saving answers…' : 'Answers save automatically'}</div>{activeQuizData?.instructions && <p className="quiz-instructions">{activeQuizData.instructions}</p>}<nav className="quiz-question-nav" aria-label="Jump to a question">{safeQuestions.map((question, index) => { const answered = hasAnswer(question); return <button type="button" key={question.question_id} className={answered ? 'answered' : ''} aria-label={`Question ${index + 1}, ${answered ? 'answered' : 'unanswered'}`} onClick={() => document.getElementById(`quiz-question-${question.question_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>{index + 1}</button> })}</nav>{safeQuestions.map((question, index) => <fieldset id={`quiz-question-${question.question_id}`} className="quiz-question" key={question.question_id} disabled={busy} tabIndex={-1}><legend>{index + 1}. {question.prompt} <small>{question.points} pts</small> <small className={`quiz-question-save ${questionSaveState(question)}`}>{saveStates[question.question_id] === 'saving' ? 'Saving…' : saveStates[question.question_id] === 'error' ? 'Not saved' : (questionSaveState(question) === 'saved') ? 'Saved' : ''}</small></legend>{question.question_type === 'numeric' ? <label className="quiz-written-input">Your numeric answer<input type="number" step="any" value={textAnswers[question.question_id] ?? ''} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Enter a number" /></label> : question.question_type === 'multiple_select' ? (question.options ?? []).map((option, optionIndex) => { const selected = (multiAnswers[question.question_id] ?? []).includes(optionIndex); return <label key={optionIndex}><input type="checkbox" checked={selected} onChange={event => { const next = event.target.checked ? [...(multiAnswers[question.question_id] ?? []), optionIndex].sort((a, b) => a - b) : (multiAnswers[question.question_id] ?? []).filter(index => index !== optionIndex); setMultiAnswers(previous => ({ ...previous, [question.question_id]: next })); queueAnswerSave(question.question_id, null, null, next) }} /><span>{option}</span></label> }) : question.question_type !== 'short_answer' ? (question.options ?? []).map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={question.question_id} checked={answers[question.question_id] === optionIndex} onChange={() => { setAnswers(previous => ({ ...previous, [question.question_id]: optionIndex })); queueAnswerSave(question.question_id, optionIndex, null) }} /><span>{option}</span></label>) : <label className="quiz-written-input">Your response<textarea value={textAnswers[question.question_id] ?? ''} maxLength={20000} rows={5} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Write your response" /></label>}</fieldset>)}<div className="quiz-answer-progress"><span>{answeredQuestionCount} of {safeQuestions.length} questions answered</span><div><i style={{ width: `${safeQuestions.length ? answeredQuestionCount / safeQuestions.length * 100 : 0}%` }} /></div></div><Button disabled={busy} onClick={() => remainingSeconds === 0 ? void submitAttempt() : setSubmitReviewOpen(true)}><CheckCircle2 size={14} /> {busy ? 'Submitting…' : remainingSeconds === 0 ? 'Submit expired attempt' : 'Submit activity'}</Button></div> : <div className="quiz-card-actions">{inProgress ? <Button size="sm" disabled={busy} onClick={() => void beginAttempt(quiz, inProgress)}><RotateCcw size={13} /> Resume attempt</Button> : <Button size="sm" disabled={busy || !canStart} onClick={() => void beginAttempt(quiz)}>{canStart ? 'Start' : new Date(quiz.opens_at).getTime() > clock ? 'Not open yet' : submitted.length >= quiz.attempts_allowed ? 'No attempts remaining' : 'Closed'}</Button>}</div>}</>}</article>
+      const canStart = !quiz.archived_at && new Date(quiz.opens_at).getTime() <= clock && new Date(quiz.closes_at).getTime() > clock && submitted.length < quiz.attempts_allowed && !inProgress
+      return <article className="quiz-card" key={quiz.id}><div className="quiz-card-heading"><div><span className="section-kicker">{quiz.activity_type === 'exam' ? 'EXAMINATION' : 'QUIZ'} · {topicName(quiz.topic_id)}</span><h3>{quiz.title}</h3></div>{!quiz.published_at && <span className="quiz-draft-badge">Draft</span>}{quiz.archived_at && <span className="quiz-draft-badge">Archived</span>}<span className="quiz-time-limit"><Clock3 size={13} /> {quiz.time_limit_minutes} min</span></div>{quiz.instructions && <p>{quiz.instructions}</p>}<div className="quiz-card-meta"><span>Opens {new Date(quiz.opens_at).toLocaleString()}</span><span>Closes {new Date(quiz.closes_at).toLocaleString()}</span></div>{canManage ? <div className="quiz-teacher-results"><div className="quiz-teacher-toolbar"><strong>{quizAttempts.length} {quizAttempts.length === 1 ? 'attempt' : 'attempts'}</strong><span className="quiz-roster-counts">{new Set(quizAttempts.map(attempt => attempt.student_id)).size} started · {quizAttempts.filter(attempt => attempt.status === "needs_grading").length} to grade · {enrolledStudentIds.filter(id => !quizAttempts.some(attempt => attempt.student_id === id)).length} not started</span><Button type="button" size="sm" variant="outline" disabled={busy || (!quiz.results_released_at && (!quizAttempts.some(attempt => attempt.status !== "in_progress") || quizAttempts.some(attempt => attempt.status === "needs_grading")))} onClick={() => void setQuizResultsReleased(quiz)}>{quiz.results_released_at ? "Hide answer review" : "Release answer review"}</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => exportQuizRoster(quiz)}><Download size={13} /> Export roster CSV</Button>{!quiz.published_at ? <div className="quiz-draft-actions"><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void editDraft(quiz)}>Edit draft</Button><Button type="button" size="sm" className="quiz-discard-draft-button" disabled={busy} onClick={() => void discardDraft(quiz)}>Discard</Button><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void publishDraft(quiz)}>Publish</Button></div> : <div className="quiz-draft-actions"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void setQuizArchived(quiz)}>{quiz.archived_at ? 'Reopen assessment' : 'Close to new attempts'}</Button></div>}</div>{enrolledStudentIds.filter(id => !quizAttempts.some(attempt => attempt.student_id === id)).map(id => <div className="quiz-teacher-attempt quiz-attempt-not-started" key={`${quiz.id}-${id}`}><div className="quiz-teacher-result-row"><span>{studentName(id)}{students.find(student => student.id === id)?.student_number ? ` · ID ${students.find(student => student.id === id)?.student_number}` : ""}</span><small>Not started</small></div></div>)}{quizAttempts.length > 0 && quizAttempts.map(attempt => <div id={`quiz-attempt-${attempt.id}`} className="quiz-teacher-attempt" key={attempt.id}><div className="quiz-teacher-result-row"><span>{studentName(attempt.student_id)}{students.find(student => student.id === attempt.student_id)?.student_number ? ` · ID ${students.find(student => student.id === attempt.student_id)?.student_number}` : ''} · attempt {attempt.attempt_number}</span>{attempt.time_expired && attempt.status !== 'expired' && <em className="quiz-time-expired">Timed out</em>}<small>{attempt.status === 'in_progress' ? 'In progress' : attempt.status === 'expired' ? 'Expired' : attempt.status === 'needs_grading' ? `Pending written grading · ${attempt.score}/${attempt.max_score}` : `${attempt.score}/${attempt.max_score}`}</small></div>{attempt.status === "in_progress" && <div className="quiz-live-watch-actions">{watchAttemptId === attempt.id ? <><Button type="button" size="sm" variant="outline" onClick={() => setWatchAttemptId("closed")}>Close live view</Button><QuizProctoring mode="teacher" attemptId={attempt.id} userId={userId} peerId={attempt.student_id} /></> : <Button type="button" size="sm" onClick={() => setWatchAttemptId(attempt.id)}>Watch live camera and mic</Button>}</div>}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.question_type === "short_answer").map(response => <article className="quiz-written-response" key={response.id}><strong>{response.prompt} · {response.max_points} pts</strong>{response.expected_response && <small className="quiz-marking-note">Teacher notes: {response.expected_response}</small>}<p>{response.response_text}</p><form className="quiz-grade-written" onSubmit={event => void gradeResponse(event, response)}><label>Score<input name="score" type="number" min="0" max={response.max_points} step="0.01" defaultValue={response.manual_points_awarded ?? ''} required /></label><label>Feedback<textarea name="feedback" rows={2} maxLength={10000} defaultValue={response.teacher_feedback ?? ''} placeholder="Optional feedback" /></label><Button size="sm" disabled={busy}>{response.manual_points_awarded === null ? 'Grade response' : 'Update grade'}</Button></form></article>)}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.response_text === null).map(renderObjectiveReview)}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.question_type === "numeric").map(renderNumericReview)}</div>)}</div> : <><p className="quiz-proctor-disclosure">Starting this assessment requests camera and microphone access. Your live feed is shared with the teacher when they open live view. It is not recorded. Automated face and eye-direction flags can be inaccurate and are for teacher review, not proof of cheating.</p><div className="quiz-attempt-history">{submitted.map(attempt => <div className="quiz-student-attempt" key={attempt.id}><span>Attempt {attempt.attempt_number}: {attempt.time_expired && attempt.status !== 'expired' ? 'Timed out - ' : ''}{attempt.status === 'expired' ? 'Time expired' : attempt.status === 'needs_grading' ? `Awaiting written grading · ${attempt.score}/${attempt.max_score} so far` : `${attempt.score}/${attempt.max_score}`}</span>{(studentResponses[attempt.id] ?? []).map(response => <div className="quiz-student-feedback" key={response.question_id}><strong>{response.prompt}</strong><p>{response.response_text}</p>{response.awarded_points === null ? <small>Waiting for teacher feedback</small> : <><small>{response.awarded_points} / {response.points} points</small>{response.feedback && <p>{response.feedback}</p>}</>}</div>)}{renderReleasedReview(attempt.id)}</div>)}</div>{inProgress && <div className="quiz-attempt-history"><span>Attempt {inProgress.attempt_number} is in progress · ends {new Date(inProgress.ends_at).toLocaleTimeString()}</span></div>}{activeQuiz === quiz.id && activeAttempt ? <div className="quiz-taking"><div className={`quiz-countdown ${remainingSeconds < 60 ? 'urgent' : ''}`}><Clock3 size={14} /> {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')} remaining</div><QuizProctoring mode="student" attemptId={activeAttempt.id} userId={userId} peerId={activeQuizData?.author_id || userId} stream={proctorStream ?? undefined} /><div className="quiz-integrity-notice"><ShieldCheck size={14} /><span>A traceable watermark is displayed. Switching tabs covers the questions, but the timer keeps running. Browsers cannot block screenshots or photos from another device.</span></div><div className="quiz-save-status">{Object.values(saveStates).includes('error') ? 'Some answers need saving; submit will retry.' : Object.values(saveStates).includes('saving') ? 'Saving answers…' : 'Answers save automatically'}</div>{activeQuizData?.instructions && <p className="quiz-instructions">{activeQuizData.instructions}</p>}<nav className="quiz-question-nav" aria-label="Jump to a question">{safeQuestions.map((question, index) => { const answered = hasAnswer(question); return <button type="button" key={question.question_id} className={answered ? 'answered' : ''} aria-label={`Question ${index + 1}, ${answered ? 'answered' : 'unanswered'}`} onClick={() => document.getElementById(`quiz-question-${question.question_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>{index + 1}</button> })}</nav>{safeQuestions.map((question, index) => <fieldset id={`quiz-question-${question.question_id}`} className="quiz-question" key={question.question_id} disabled={busy} tabIndex={-1}><legend>{index + 1}. {question.prompt} <small>{question.points} pts</small> <small className={`quiz-question-save ${questionSaveState(question)}`}>{saveStates[question.question_id] === 'saving' ? 'Saving…' : saveStates[question.question_id] === 'error' ? 'Not saved' : (questionSaveState(question) === 'saved') ? 'Saved' : ''}</small></legend>{question.question_type === 'numeric' ? <label className="quiz-written-input">Your numeric answer<input type="number" step="any" value={textAnswers[question.question_id] ?? ''} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Enter a number" /></label> : question.question_type === 'multiple_select' ? (question.options ?? []).map((option, optionIndex) => { const selected = (multiAnswers[question.question_id] ?? []).includes(optionIndex); return <label key={optionIndex}><input type="checkbox" checked={selected} onChange={event => { const next = event.target.checked ? [...(multiAnswers[question.question_id] ?? []), optionIndex].sort((a, b) => a - b) : (multiAnswers[question.question_id] ?? []).filter(index => index !== optionIndex); setMultiAnswers(previous => ({ ...previous, [question.question_id]: next })); queueAnswerSave(question.question_id, null, null, next) }} /><span>{option}</span></label> }) : question.question_type !== 'short_answer' ? (question.options ?? []).map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={question.question_id} checked={answers[question.question_id] === optionIndex} onChange={() => { setAnswers(previous => ({ ...previous, [question.question_id]: optionIndex })); queueAnswerSave(question.question_id, optionIndex, null) }} /><span>{option}</span></label>) : <label className="quiz-written-input">Your response<textarea value={textAnswers[question.question_id] ?? ''} maxLength={20000} rows={5} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Write your response" /></label>}</fieldset>)}<div className="quiz-answer-progress"><span>{answeredQuestionCount} of {safeQuestions.length} questions answered</span><div><i style={{ width: `${safeQuestions.length ? answeredQuestionCount / safeQuestions.length * 100 : 0}%` }} /></div></div><Button disabled={busy} onClick={() => remainingSeconds === 0 ? void submitAttempt() : setSubmitReviewOpen(true)}><CheckCircle2 size={14} /> {busy ? 'Submitting…' : remainingSeconds === 0 ? 'Submit expired attempt' : 'Submit activity'}</Button></div> : <div className="quiz-card-actions">{inProgress ? <Button size="sm" disabled={busy} onClick={() => void beginAttempt(quiz, inProgress)}><RotateCcw size={13} /> Resume attempt</Button> : <Button size="sm" disabled={busy || !canStart} onClick={() => void beginAttempt(quiz)}>{canStart ? 'Start' : new Date(quiz.opens_at).getTime() > clock ? 'Not open yet' : submitted.length >= quiz.attempts_allowed ? 'No attempts remaining' : 'Closed'}</Button>}</div>}</>}</article>
     })}</div>}
     {result && <div className="quiz-result" role="status"><CheckCircle2 size={18} /><div><strong>{result.time_expired ? 'Time expired' : result.status === 'needs_grading' ? 'Submitted · written answers need grading' : result.status === 'expired' ? 'Time expired' : 'Quiz submitted'}</strong><span>Score: {result.score} / {result.max_score}{typeof result.answered === 'number' ? ` · ${result.answered} answered` : ''}{typeof result.pending_manual === 'number' && result.pending_manual > 0 ? ` · ${result.pending_manual} response${result.pending_manual === 1 ? '' : 's'} awaiting grading` : ''}</span></div><button className="icon-button" onClick={() => setResult(null)} aria-label="Dismiss result">×</button></div>}
     {submitReviewOpen && <div className="quiz-submit-review-backdrop"><section className="quiz-submit-review" role="alertdialog" aria-modal="true" aria-labelledby="quiz-submit-review-title"><span className="quiz-submit-review-icon"><CheckCircle2 size={20} /></span><h3 id="quiz-submit-review-title">Submit this assessment?</h3><p>You answered <strong>{answeredQuestionCount} of {safeQuestions.length}</strong> questions. {safeQuestions.length - answeredQuestionCount > 0 ? `${safeQuestions.length - answeredQuestionCount} unanswered question${safeQuestions.length - answeredQuestionCount === 1 ? '' : 's'} will receive no points.` : 'All questions have a response.'} You cannot reopen an attempt after submitting.</p><div><Button type="button" variant="outline" disabled={busy} onClick={() => setSubmitReviewOpen(false)}>Keep working</Button><Button type="button" disabled={busy} onClick={() => void submitAttempt()}>{busy ? 'Submitting…' : 'Submit now'}</Button></div></section></div>}

@@ -85,10 +85,12 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
       if (/^[\s]*[=+@\-]/.test(text)) text = `'${text}`
       return `"${text.replaceAll('"', '""')}"`
     }
-    const rows = [['Student ID', 'Student name', 'Assignments', 'Quizzes and exams', 'Overall', 'Grade', 'Passing'],
+    const rows: unknown[][] = [['Student ID', 'Student name', 'Assignments', 'Assignments graded', 'Assignments pending', 'Quizzes and exams', 'Assessments completed', 'Assessments pending', 'Current overall', 'Current grade', 'Current result', 'Published overall', 'Published grade', 'Student snapshot updated'],
       ...data.students.map(student => [student.student_number ?? '', [student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' '),
-        percentage(student.assignment_percentage), percentage(student.assessment_percentage), percentage(student.overall_percentage),
-        student.grade_label ?? '', student.is_passing === null ? 'Not graded' : student.is_passing ? 'Passing' : 'Not passing'])]
+        percentage(student.assignment_percentage), `${student.graded_assignments}/${student.possible_assignments}`, student.pending_assignments,
+        percentage(student.assessment_percentage), `${student.graded_assessments}/${student.possible_assessments}`, student.pending_assessments,
+        percentage(student.overall_percentage), student.grade_label ?? '', student.is_passing === null ? 'Not graded' : student.is_passing ? 'Passing' : 'Not passing',
+        percentage(student.published_percentage), student.published_grade_label ?? 'Not published', student.student_published_at ? new Date(student.student_published_at).toLocaleString() : 'Not published'])]
     const blob = new Blob([`\uFEFF${rows.map(row => row.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a'); link.href = url; link.download = `quorvia-gradebook-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(url)

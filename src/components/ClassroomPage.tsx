@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -7,11 +7,13 @@ import { ArrowLeft, Edit3, MessageCircle, Pin, Plus, Send, Trash2 } from 'lucide
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { ClassworkPanel } from './ClassworkPanel'
-import { PeoplePanel } from './PeoplePanel'
-import { AttendancePanel } from './AttendancePanel'
-import { GradebookPanel } from './GradebookPanel'
 import { findFirstWebUrl, LinkPreviewCard } from './LinkPreviewCard'
+const ClassworkPanel = lazy(() => import('./ClassworkPanel').then(module => ({ default: module.ClassworkPanel })))
+const PeoplePanel = lazy(() => import('./PeoplePanel').then(module => ({ default: module.PeoplePanel })))
+const AttendancePanel = lazy(() => import('./AttendancePanel').then(module => ({ default: module.AttendancePanel })))
+const GradebookPanel = lazy(() => import('./GradebookPanel').then(module => ({ default: module.GradebookPanel })))
+
+
 
 type Props = { userId: string; role: 'super_admin' | 'teacher' | 'student' }
 type Topic = { id: string; name: string; position: number }
@@ -42,7 +44,10 @@ export function ClassroomPage({ userId, role }: Props) {
   const [notice, setNotice] = useState('')
   const [topicFormOpen, setTopicFormOpen] = useState(false)
   const [topicFilter, setTopicFilter] = useState('')
-  const [activeTab, setActiveTab] = useState<'stream' | 'classwork' | 'attendance' | 'grades' | 'people'>('stream')
+  const [activeTab, setActiveTab] = useState<'stream' | 'classwork' | 'attendance' | 'grades' | 'people'>(() => {
+    const requestedTab = searchParams.get('tab')
+    return requestedTab === 'classwork' || requestedTab === 'attendance' || requestedTab === 'grades' || requestedTab === 'people' ? requestedTab : 'stream'
+  })
   const form = useForm<PostValues>({ resolver: zodResolver(postSchema), defaultValues: { title: '', content: '', topic_id: '', post_type: 'announcement', published_at: '' } })
   const topicForm = useForm<TopicValues>({ resolver: zodResolver(topicSchema), defaultValues: { name: '' } })
   const canTeach = role === 'super_admin' || role === 'teacher'
@@ -53,6 +58,10 @@ export function ClassroomPage({ userId, role }: Props) {
   }, [searchParams, setSearchParams])
 
   useEffect(() => { if (checkinLink) setActiveTab('attendance') }, [checkinLink])
+  useEffect(() => {
+    const requestedTab = searchParams.get('tab')
+    if (requestedTab === 'classwork' || requestedTab === 'attendance' || requestedTab === 'grades' || requestedTab === 'people' || requestedTab === 'stream') setActiveTab(requestedTab)
+  }, [searchParams])
 
   const load = useCallback(async () => {
     if (!supabase || !classId) { setLoading(false); return }
@@ -145,7 +154,7 @@ export function ClassroomPage({ userId, role }: Props) {
         const scheduled = new Date(post.published_at) > new Date()
         const postLink = findFirstWebUrl(post.content)
         return <article className="panel stream-post" key={post.id}><div className="stream-post-top"><div className="post-avatar">{personName(post.author_id).slice(0,1).toUpperCase()}</div><div className="post-author"><strong>{personName(post.author_id)}</strong><span>{scheduled ? `Scheduled · ${new Date(post.published_at).toLocaleString()}` : new Date(post.published_at).toLocaleString()}</span></div>{post.is_pinned && <span className="pinned-tag"><Pin size={12} /> PINNED</span>}{canTeach && <div className="post-actions"><button className="icon-button" aria-label={post.is_pinned ? 'Unpin post' : 'Pin post'} onClick={() => void togglePin(post)}><Pin size={15} /></button>{post.author_id === userId && <button className="icon-button" aria-label="Edit post" onClick={() => startEdit(post)}><Edit3 size={15} /></button>}<button className="icon-button" aria-label="Delete post" onClick={() => void deletePost(post)}><Trash2 size={15} /></button></div>}</div><div className="post-title-row"><h2>{post.title}</h2><span className="post-type-label">{post.post_type}</span></div>{topics.find(t => t.id === post.topic_id) && <span className="post-topic-label">{topics.find(t => t.id === post.topic_id)?.name}</span>}<p className="post-body">{post.content}</p>{postLink && <LinkPreviewCard url={postLink} />}<div className="comment-heading"><MessageCircle size={14} /> {postComments.length} {postComments.length === 1 ? 'comment' : 'comments'}</div><div className="comment-list">{postComments.map(comment => <div className="comment-item" key={comment.id}><div className="comment-avatar">{personName(comment.author_id).slice(0,1).toUpperCase()}</div><div><strong>{personName(comment.author_id)}</strong><p>{comment.content}</p></div><span>{new Date(comment.created_at).toLocaleString()}</span></div>)}</div><div className="comment-compose"><Input value={drafts[post.id] ?? ''} disabled={scheduled} onChange={e => setDrafts(prev => ({ ...prev, [post.id]: e.target.value }))} placeholder={scheduled ? "Comments open when this post is published" : "Add a class comment…"} maxLength={5000} /><Button size="sm" disabled={scheduled || busy || !drafts[post.id]?.trim()} onClick={() => void addComment(post)} aria-label="Send comment"><Send size={14} /></Button></div></article>
-      })}</section></div>}{activeTab === 'classwork' && <ClassworkPanel classId={classId} userId={userId} topics={topics} canManage={canTeach} />}{activeTab === 'attendance' && <AttendancePanel classId={classId} canManage={canTeach} checkinLink={checkinLink} onCheckinLinkConsumed={clearCheckinLink} />}{activeTab === 'grades' && <GradebookPanel classId={classId} canManage={canTeach} />}{activeTab === 'people' && <PeoplePanel classId={classId} />}</div>
+      })}</section></div>}{activeTab === 'classwork' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading classwork...</p></div>}><ClassworkPanel classId={classId} userId={userId} topics={topics} canManage={canTeach} /></Suspense>}{activeTab === 'attendance' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading attendance...</p></div>}><AttendancePanel classId={classId} canManage={canTeach} checkinLink={checkinLink} onCheckinLinkConsumed={clearCheckinLink} /></Suspense>}{activeTab === 'grades' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading grades...</p></div>}><GradebookPanel classId={classId} canManage={canTeach} /></Suspense>}{activeTab === 'people' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading class roster...</p></div>}><PeoplePanel classId={classId} /></Suspense>}</div>
 }
 
 

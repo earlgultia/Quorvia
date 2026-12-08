@@ -1,0 +1,15 @@
+-- Step 43: enable immediate notification updates for the signed-in recipient.
+-- Run after step 26; RLS on user_notifications still limits rows to their owner.
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (
+       select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime'
+         and schemaname = 'public'
+         and tablename = 'user_notifications'
+     ) then
+    alter publication supabase_realtime add table public.user_notifications;
+  end if;
+end;
+$$;

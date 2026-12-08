@@ -31,7 +31,7 @@ Quorvia uses client-side routes such as `/login` and `/classes`. The included `v
 
 ## Current implementation
 
-Quorvia includes Supabase Auth, student signup with school ID, super-admin teacher invitations, role-protected administration, class creation/enrollment, and class Stream, Classwork, and People views. Classwork supports private file uploads and shared links. Features require their corresponding numbered SQL steps; see `supabase/README.md`. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for scope and next steps.
+Quorvia includes Supabase Auth, student signup with school ID, super-admin teacher invitations, role-protected administration, class creation/enrollment, and class Stream, Classwork, and People views. Classwork supports private file uploads and shared links, teacher submission alerts, and monitored quizzes/exams. Features require their corresponding numbered SQL steps; see `supabase/README.md`. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for scope and next steps.
 
 ## Current app scope
 
@@ -53,4 +53,8 @@ The admin screen can invite teacher accounts with the `invite-user` Supabase Edg
 
 Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to the function runtime. Never add the service-role secret to `.env` or frontend code. For local development, set `APP_ORIGIN` to the local app origin used in the browser. Add the same redirect URL in Supabase Auth URL configuration so invite links return to the app.
 
+
+# Teacher pilot
+
+Use [TEACHER_PILOT_READINESS.md](./TEACHER_PILOT_READINESS.md) for the concrete preflight, test-account workflow, and web/mobile proctoring checks. It distinguishes locally build-verified work from Supabase and device checks that still need to happen in the pilot environment.
 

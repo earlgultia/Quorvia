@@ -5,10 +5,12 @@ import { supabase } from '../lib/supabase'
 
 type Notification = {
   id: string
+  recipient_id: string
   class_id: string | null
-  notification_type: 'announcement' | 'assignment' | 'assessment' | 'grade'
+  notification_type: 'announcement' | 'assignment' | 'assessment' | 'grade' | 'submission'
   title: string
   message: string
+  event_key: string
   created_at: string
   read_at: string | null
 }
@@ -18,6 +20,7 @@ const typeLabels: Record<Notification['notification_type'], string> = {
   assignment: 'Assignment',
   assessment: 'Assessment',
   grade: 'Grade released',
+  submission: 'Student submission',
 }
 
 function timeAgo(value: string) {
@@ -30,7 +33,7 @@ function timeAgo(value: string) {
   return days < 7 ? `${days}d ago` : new Date(value).toLocaleDateString()
 }
 
-export function NotificationsMenu({ userId }: { userId: string }) {
+export function NotificationsMenu({ userId, role }: { userId: string; role: 'teacher' | 'student' | 'super_admin' }) {
   const [items, setItems] = useState<Notification[]>([])
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -42,7 +45,7 @@ export function NotificationsMenu({ userId }: { userId: string }) {
     if (!supabase) return
     setLoading(true)
     const { data, error } = await supabase.from('user_notifications')
-      .select('id,class_id,notification_type,title,message,created_at,read_at')
+      .select('id,recipient_id,class_id,notification_type,title,message,event_key,created_at,read_at')
       .eq('recipient_id', userId).order('created_at', { ascending: false }).limit(30)
     if (error) setLoadError('Notifications are unavailable. Confirm SQL step 26 has been applied.')
     else { setItems((data ?? []) as Notification[]); setLoadError('') }
@@ -52,7 +55,20 @@ export function NotificationsMenu({ userId }: { userId: string }) {
   useEffect(() => {
     void load()
     const interval = window.setInterval(() => void load(), 60_000)
-    return () => window.clearInterval(interval)
+    if (!supabase) return () => window.clearInterval(interval)
+    const client = supabase
+    const applyRealtimeRow = (row: Notification) => {
+      if (row.recipient_id !== userId) return
+      setItems(current => {
+        const exists = current.some(item => item.id === row.id)
+        return exists ? current.map(item => item.id === row.id ? row : item) : [row, ...current].slice(0, 30)
+      })
+    }
+    const channel = client.channel(`notifications-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => applyRealtimeRow(payload.new as Notification))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => applyRealtimeRow(payload.new as Notification))
+      .subscribe(status => { if (status === 'SUBSCRIBED') void load() })
+    return () => { window.clearInterval(interval); void client.removeChannel(channel) }
   }, [load])
 
   useEffect(() => {
@@ -78,7 +94,18 @@ export function NotificationsMenu({ userId }: { userId: string }) {
   function openNotification(item: Notification) {
     if (!item.read_at) void markRead([item.id])
     setOpen(false)
-    if (item.class_id) navigate(`/classes/${item.class_id}`)
+    if (item.class_id) {
+      const isAnswerReview = item.event_key.startsWith('assessment-review:')
+      const focus = item.event_key.startsWith('assignment-submission:') ? 'assignment-submission'
+        : item.event_key.startsWith('assessment-submission:') ? 'quiz-submission'
+          : isAnswerReview ? 'quiz-review' : ''
+      const opensClasswork = item.notification_type === 'submission' || item.notification_type === 'assignment' || item.notification_type === 'assessment'
+      const submissionId = focus === 'assignment-submission' ? item.event_key.split(':')[1] : ''
+      const attemptId = focus === 'quiz-submission' ? item.event_key.split(':')[1] : ''
+      const target = submissionId ? `&submission=${encodeURIComponent(submissionId)}` : attemptId ? `&attempt=${encodeURIComponent(attemptId)}` : ''
+      const query = opensClasswork ? `?tab=classwork${focus ? `&focus=${focus}${target}` : ''}` : item.notification_type === 'grade' ? '?tab=grades' : ''
+      navigate(`/classes/${item.class_id}${query}`)
+    }
     else navigate('/reports')
   }
 
@@ -94,13 +121,13 @@ export function NotificationsMenu({ userId }: { userId: string }) {
       <div className="notifications-list">
         {loadError ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>Could not load notifications</strong><span>{loadError}</span><button className="notifications-read-all" onClick={() => void load()}>Try again</button></div>
           : loading && items.length === 0 ? <div className="notifications-empty"><LoaderCircle className="notifications-spinner" size={19} />Loading notifications…</div>
-          : items.length === 0 ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>No notifications yet</strong><span>Class updates and released grades will show up here.</span></div>
+          : items.length === 0 ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>No notifications yet</strong><span>{role === 'teacher' ? 'Student submissions and class updates will show up here.' : 'Class updates and released grades will show up here.'}</span></div>
             : items.map(item => <button key={item.id} className={`notification-item ${item.read_at ? '' : 'notification-unread'}`} onClick={() => openNotification(item)}>
               <span className={`notification-dot notification-dot-${item.notification_type}`} />
               <span className="notification-copy"><span className="notification-meta">{typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
             </button>)}
       </div>
-      {items.length > 0 && <button className="notifications-footer" onClick={() => { setOpen(false); navigate('/reports') }}>View my records <span>→</span></button>}
+      {items.length > 0 && <button className="notifications-footer" onClick={() => { setOpen(false); navigate(role === 'teacher' ? '/classes' : role === 'super_admin' ? '/admin/users' : '/reports') }}>{role === 'teacher' ? 'View my classes' : role === 'super_admin' ? 'View admin workspace' : 'View my records'} <span>→</span></button>}
     </section>}
   </div>
 }

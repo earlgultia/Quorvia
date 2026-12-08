@@ -1,4 +1,4 @@
-﻿# Quorvia Supabase SQL setup
+# Quorvia Supabase SQL setup
 
 Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on a development project first.
 
@@ -42,6 +42,18 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 38. `38_student_leave_class.sql` — lets students leave and later rejoin a class.
 39. `39_teacher_delete_own_classes.sql` — lets a teacher delete classes they own.
 40. `40_account_deletion.sql` — applies cascading deletion rules used by the authenticated account-deletion function.
+41. `41_quiz_live_proctoring.sql` — creates private, short-lived WebRTC signaling for student camera/microphone streams and teacher-visible proctoring flags. It stores no media recordings.
+42. `42_teacher_submission_notifications.sql` — notifies each assigned teacher when an enrolled student submits or resubmits assignment work or completes a quiz/exam attempt.
+43. `43_realtime_user_notifications.sql` — adds user notifications to Supabase Realtime so unread counts and alerts update immediately, while the app keeps periodic refresh as a fallback.
+44. `44_lock_assignment_details_after_submission.sql` — lets teachers edit a published assignment until its first submission, then locks its details while still allowing archive/reopen.
+45. `45_release_quiz_answer_reviews.sql` — lets teachers release completed quiz/exam answer reviews after all written grading is complete; students can only retrieve keys for their own attempts after release.
+46. `46_quiz_answer_review_notifications.sql` — alerts active students enrolled in a class when the teacher releases answer reviews for a quiz or exam.
+
+For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
+
+For student answer review, apply SQL step 45. In each published quiz or exam, the teacher can release answer reviews after at least one attempt is completed and all written responses are graded. Students can then review only their own attempts. Releasing answer review does not expose private written-response grading notes.
+
+Apply SQL step 46 after step 45 and notification step 26 to send students an in-app assessment notification when answer review is released.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

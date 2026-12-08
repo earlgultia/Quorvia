@@ -34,6 +34,10 @@
 
 - [x] Phase 3 started: class stream, topics, and comments are implemented.
 - [x] Phase 4 started: teacher assignment publishing, text/link/private-file student submissions, late-work rules, resubmission option, and returned grades.
+- [x] Phase 4: assignment grading shows every currently enrolled student, missing submissions, submissions needing a grade, and per-assignment submission progress.
+- [x] Phase 4: teachers can close assignments to new work and reopen them later without deleting submissions or grades; students retain access to their previous submitted results.
+- [x] Phase 4: teachers can export a full assignment roster CSV with missing/submitted/returned status, scores, late flags, and feedback (no SQL change).
+- [x] Phase 4: teachers can correct published assignment details before the first submission; database protection locks scoring/submission rules after work arrives (SQL step 44).
 - [x] Phase 4: reusable multiple-choice question bank, timed quiz publishing, attempt limits, and server-side scoring.
 - [x] Phase 4: objective timed examination activities use the same controlled quiz attempt and scoring flow.
 - [x] Phase 4: written-response questions and teacher grading for mixed objective/written quizzes and exams.
@@ -53,7 +57,8 @@
 - [x] Phase 5: timed-out attempts retain autosaved scores and written answers for grading, and finalize automatically when a class is opened (SQL step 18).
 - [x] Phase 5: source question prompts, options, and answer keys cannot be changed after a linked assessment is published or has attempt history (SQL step 28).
 - [x] Phase 5: the attempt question RPC rejects expired attempts so timed assessment content cannot be retrieved after the server deadline (SQL step 29).
-- [ ] Phase 5 remaining: broader attempt security controls and optional proctoring.
+- [x] Phase 5: monitored quizzes/exams request camera and microphone access, provide a live teacher view, and flag face/eye/head-direction estimates (SQL step 41).
+- [ ] Phase 5 remaining: apply SQL step 41, add TURN for restrictive networks, and verify camera/microphone flows with student and teacher accounts on Android/iOS/web.
 - [x] Phase 6 started: timed attendance sessions with rotating check-in codes, QR check-in links, enrollment checks, rate limits, and teacher attendance views (SQL step 19).
 - [x] Phase 6: completed-session present/absent reports, date filtering, summary totals, and CSV export (SQL step 20).
 - [x] Phase 6: teacher and super-admin attendance summaries by configured grading period, with session totals, present/absent totals, and attendance rate (SQL step 27).
@@ -79,7 +84,12 @@
 - [x] Phase 9: active super admins can review attendance records across school classes (SQL step 25).
 - [x] Phase 9: students receive in-app alerts for class posts, assignments, quizzes/exams, and published grades (SQL step 26).
 - [x] Phase 9 hardening: notification read access is limited to the owning account, scheduled assignments do not alert early, and notification load failures have a retry state.
-- [ ] Phase 9 remaining: apply SQL step 26 and verify notifications in the connected Supabase project.
+- [x] Phase 9: teachers are notified when students submit assignment work or complete a quiz/exam, and submission alerts open the classwork page (SQL step 42).
+- [x] Phase 9: unread notification counts and menus update through Supabase Realtime, with periodic refresh as a fallback (SQL step 43).
+- [ ] Phase 9 remaining: apply SQL steps 26, 42, and 43 and verify student and teacher notifications in the connected Supabase project.
+- [x] Teacher pilot preflight and end-to-end acceptance checklist documented in `TEACHER_PILOT_READINESS.md`; live Supabase and device verification remains pending.
+- [x] Dashboard routes and class tabs load on demand to reduce the initial mobile class-page download; the class route chunk is about 18 KB minified (no SQL change).
+- [x] PWA service-worker cache version bumped so installed clients replace the previous app shell and old hashed bundles after deployment.
 
 Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, and 23 and verify them in Supabase.
 
@@ -97,6 +107,8 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Assignment publishing, student submissions, private file handling, and teacher grading (SQL step 11).
 - [x] Quiz activity module with class question bank and secure timed attempts (SQL step 12).
 - [x] Timed examination activities (SQL step 12).
+- [x] Teachers can close and reopen published quizzes/exams; closed assessments stop accepting new attempts while existing submissions and results remain available.
+- [x] Quiz/exam teacher view includes enrolled students who have not started and exports the assessment roster with attempt status and latest score (no SQL change).
 - [x] Written-response questions, teacher scoring, and feedback on quiz/exam attempts (SQL step 13).
 - [ ] Additional assessment question types and authoring improvements (Phase 4; true/false is implemented).
 
@@ -104,3 +116,13 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 
 
 
+
+- [x] Teachers can review each submitted multiple-choice, true/false, multiple-select, and numeric response with correctness, points, and the correct answer; written answers remain teacher-graded.
+- [x] Teachers can release or hide completed quiz/exam answer reviews; students can see correct answers only for their own attempts after release (SQL step 45).
+- [x] Students receive an in-app assessment alert when quiz/exam answer reviews are released (SQL step 46).
+- [x] Assignment and assessment notifications open classwork; answer-review alerts scroll to the quiz/exam area (no SQL change).
+- [x] Published-grade notifications open the matching class Grades tab (no SQL change).
+- [x] Teacher assignment and assessment submission notifications scroll to the matching grading panel (no SQL change).
+- [x] Teacher submission alerts select and scroll to the exact assignment submission or quiz attempt when available (no SQL change).
+- [x] Assignment authoring no longer asks teachers to choose a grading period; assignments contribute to the teacher-triggered class grade calculation (no SQL change).
+- [x] Teacher gradebook CSV includes pending/graded counts and compares current draft results against each student's published snapshot (no SQL change).

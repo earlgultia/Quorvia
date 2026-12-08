@@ -1,27 +1,29 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
-import { AuthScreen } from './components/AuthScreen'
-import { LandingPage } from './components/LandingPage'
-import { ResetPasswordPage } from './components/ResetPasswordPage'
-import { LegalPage } from './components/LegalPage'
-import { AdminUsersHome, AdminUsersSection } from './components/AdminUsersPage'
-import { ClassesPage } from './components/ClassesPage'
-import { CalendarPage } from './components/CalendarPage'
-import { AcademicRecordsPage } from './components/AcademicRecordsPage'
-import { StudentUpcomingWork } from './components/StudentUpcomingWork'
-import { StudentAcademicSnapshot } from './components/StudentAcademicSnapshot'
-import { StudentAttendanceSnapshot } from './components/StudentAttendanceSnapshot'
-import { AdminAuditPage } from './components/AdminAuditPage'
-import { TeacherReportsPage } from './components/TeacherReportsPage'
-import { TeacherDashboard } from './components/TeacherDashboard'
-import { TeacherSubjectsPage } from './components/TeacherSubjectsPage'
-import { ClassroomPage } from './components/ClassroomPage'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
 import './styles.css'
+
+const AuthScreen = lazy(() => import('./components/AuthScreen').then(module => ({ default: module.AuthScreen })))
+const LandingPage = lazy(() => import('./components/LandingPage').then(module => ({ default: module.LandingPage })))
+const ResetPasswordPage = lazy(() => import('./components/ResetPasswordPage').then(module => ({ default: module.ResetPasswordPage })))
+const LegalPage = lazy(() => import('./components/LegalPage').then(module => ({ default: module.LegalPage })))
+const AdminUsersHome = lazy(() => import('./components/AdminUsersPage').then(module => ({ default: module.AdminUsersHome })))
+const AdminUsersSection = lazy(() => import('./components/AdminUsersPage').then(module => ({ default: module.AdminUsersSection })))
+const ClassesPage = lazy(() => import('./components/ClassesPage').then(module => ({ default: module.ClassesPage })))
+const CalendarPage = lazy(() => import('./components/CalendarPage').then(module => ({ default: module.CalendarPage })))
+const AcademicRecordsPage = lazy(() => import('./components/AcademicRecordsPage').then(module => ({ default: module.AcademicRecordsPage })))
+const StudentUpcomingWork = lazy(() => import('./components/StudentUpcomingWork').then(module => ({ default: module.StudentUpcomingWork })))
+const StudentAcademicSnapshot = lazy(() => import('./components/StudentAcademicSnapshot').then(module => ({ default: module.StudentAcademicSnapshot })))
+const StudentAttendanceSnapshot = lazy(() => import('./components/StudentAttendanceSnapshot').then(module => ({ default: module.StudentAttendanceSnapshot })))
+const AdminAuditPage = lazy(() => import('./components/AdminAuditPage').then(module => ({ default: module.AdminAuditPage })))
+const TeacherReportsPage = lazy(() => import('./components/TeacherReportsPage').then(module => ({ default: module.TeacherReportsPage })))
+const TeacherDashboard = lazy(() => import('./components/TeacherDashboard').then(module => ({ default: module.TeacherDashboard })))
+const TeacherSubjectsPage = lazy(() => import('./components/TeacherSubjectsPage').then(module => ({ default: module.TeacherSubjectsPage })))
+const ClassroomPage = lazy(() => import('./components/ClassroomPage').then(module => ({ default: module.ClassroomPage })))
 
 type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean }
 
@@ -153,7 +155,7 @@ export function App() {
 
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
-  if (!session) return <Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to={`/login${location.search}`} replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes>
+  if (!session) return <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading Quorvia…</span></div>}><Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to={`/login${location.search}`} replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes></Suspense>
   if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 
@@ -194,8 +196,8 @@ export function App() {
       <div className="sidebar-bottom"><div className="profile-mini"><div className="avatar">{name.slice(0, 1).toUpperCase()}</div><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} /><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
-      <Routes>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="avatar avatar-small">{name.slice(0, 1).toUpperCase()}</div></div></header>
+      <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading workspace…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />
@@ -217,7 +219,7 @@ export function App() {
         <Route path="/admin/reports" element={<Navigate to="/admin/users" replace />} />
         <Route path="/reset-password" element={<ResetPasswordPage hasSession />} />
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      </Routes></Suspense>
     </main>
     {logoutOpen && <div className="logout-scrim" onMouseDown={event => { if (event.target === event.currentTarget) setLogoutOpen(false) }}><section className="logout-dialog" role="alertdialog" aria-modal="true" aria-labelledby="logout-title" aria-describedby="logout-description"><div className="logout-dialog-icon"><LogOut size={22} /></div><h2 id="logout-title">Log out?</h2><p id="logout-description">Are you sure you want to logout?</p><div className="logout-dialog-actions"><button className="logout-cancel" onClick={() => setLogoutOpen(false)}>No, stay</button><button className="logout-confirm" onClick={() => void signOut()}>Yes, log out</button></div></section></div>}
   </div>
