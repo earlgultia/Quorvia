@@ -90,6 +90,7 @@
 - [x] Teacher pilot preflight and end-to-end acceptance checklist documented in `TEACHER_PILOT_READINESS.md`; live Supabase and device verification remains pending.
 - [x] Dashboard routes and class tabs load on demand to reduce the initial mobile class-page download; the class route chunk is about 18 KB minified (no SQL change).
 - [x] PWA service-worker cache version bumped so installed clients replace the previous app shell and old hashed bundles after deployment.
+- [x] App-level recovery boundary provides a mobile-friendly reload action if a route or lazy-loaded screen fails (no SQL change).
 
 Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, and 23 and verify them in Supabase.
 
@@ -126,3 +127,11 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher submission alerts select and scroll to the exact assignment submission or quiz attempt when available (no SQL change).
 - [x] Assignment authoring no longer asks teachers to choose a grading period; assignments contribute to the teacher-triggered class grade calculation (no SQL change).
 - [x] Teacher gradebook CSV includes pending/graded counts and compares current draft results against each student's published snapshot (no SQL change).
+- [x] Teacher first-use dashboard guides new teachers through adding a subject, creating a class, and sharing the enrollment code; mobile actions stack cleanly (no SQL change).
+- [x] Teacher subject library offers a responsive next-step link to class creation after the first subject is saved, and loading labels render cleanly.
+- [x] Teachers can approve or decline pending student enrollment requests from the class People tab; requests show Student ID and adapt to narrow screens.
+- [x] Student classes page refreshes on reviewed enrollment changes and routes enrollment decision notifications back to classes; SQL step 47 sends approval/decline alerts and enables enrollment realtime.
+- [x] Students can review pending and declined class enrollment requests from My Classes; SQL step 48 returns only the signed-in student's request statuses.
+- [x] Teacher class People tab refreshes its roster and join-request queue from Realtime when class enrollments change (requires SQL step 47).
+- [x] Students can cancel a pending class enrollment request; the existing audited leave-enrollment RPC preserves the enrollment history (no SQL change).
+- [x] Students can resubmit a declined enrollment request with its class code; repeated approval/decline cycles get distinct notification keys (SQL step 49).

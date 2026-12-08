@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { BookOpen, Pencil, Plus, Trash2 } from 'lucide-react'
+﻿import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { ArrowRight, BookOpen, Pencil, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { Link } from 'react-router-dom'
 import { Button } from './ui/button'
 
 type Subject = { id: string; name: string; code: string | null; description: string | null }
@@ -66,7 +67,7 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
     <section className="panel teacher-subject-form"><div className="admin-heading"><div className="panel-mark"><Plus size={18} /></div><div><span className="section-kicker">SUBJECT LIBRARY</span><h2>{editing ? 'Edit subject' : 'Add a subject'}</h2></div></div>
       <form onSubmit={save} className="teacher-subject-fields"><label>Subject name<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="Mathematics" /></label><label>Code <span>(optional)</span><input maxLength={30} value={code} onChange={event => setCode(event.target.value)} placeholder="MATH 101" /></label><label className="teacher-subject-description">Description <span>(optional)</span><textarea maxLength={1000} rows={3} value={description} onChange={event => setDescription(event.target.value)} placeholder="What students will learn in this subject" /></label><div className="teacher-subject-form-actions">{editing && <Button type="button" variant="outline" disabled={busy} onClick={clearForm}>Cancel</Button>}<Button disabled={busy || !name.trim()}>{editing ? <Pencil size={15} /> : <Plus size={15} />}{busy ? 'Saving…' : editing ? 'Save changes' : 'Add subject'}</Button></div></form>
     </section>
-    <section className="teacher-subject-list"><div className="teacher-subject-list-heading"><div><span className="section-kicker">MY SUBJECTS</span><h2>Subjects you teach</h2></div><span>{subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'}</span></div>
+    <section className="teacher-subject-list"><div className="teacher-subject-list-heading"><div><span className="section-kicker">MY SUBJECTS</span><h2>Subjects you teach</h2></div><div className="teacher-subject-list-tools">{subjects.length > 0 && <Link to="/classes" className="teacher-subject-next-step">Next: create a class <ArrowRight size={15} /></Link>}<span>{subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'}</span></div></div>
       {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading subjects…</p></div> : subjects.length === 0 ? <div className="empty-state"><div className="empty-icon"><BookOpen size={22} /></div><h2>Your subject list is empty</h2><p>Add your first subject above. You can use it when you create a class.</p></div> : <div className="teacher-subject-grid">{subjects.map(subject => <article className="panel teacher-subject-card" key={subject.id}><div className="teacher-subject-icon"><BookOpen size={19} /></div><div className="teacher-subject-card-copy"><h3>{subject.name}</h3>{subject.code && <span>{subject.code}</span>}{subject.description && <p>{subject.description}</p>}<small>{usage[subject.id] ?? 0} {(usage[subject.id] ?? 0) === 1 ? 'class' : 'classes'}</small></div><div className="teacher-subject-card-actions"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => edit(subject)}><Pencil size={14} /> Edit</Button><Button type="button" size="sm" variant="ghost" disabled={busy} title="Delete subject" aria-label={`Delete ${subject.name}`} onClick={() => void remove(subject)}><Trash2 size={14} /></Button></div></article>)}</div>}
     </section>
   </div>

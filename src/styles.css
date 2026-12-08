@@ -638,6 +638,10 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .teacher-subject-list-heading { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin: 1.8rem 0 1rem; }
 .teacher-subject-list-heading h2 { margin: .35rem 0 0; }
 .teacher-subject-list-heading > span { color: var(--muted, #766b70); }
+.teacher-subject-list-tools { display: flex; align-items: center; justify-content: flex-end; gap: .8rem; }
+.teacher-subject-list-tools > span { color: var(--muted, #766b70); white-space: nowrap; }
+.teacher-subject-next-step { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 38px; padding: 0 .8rem; border: 1px solid #741b3c; border-radius: 10px; color: #741b3c; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.teacher-subject-next-step:hover { background: #fbf1f5; }
 .teacher-subject-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1rem; }
 .teacher-subject-card { display: flex; align-items: flex-start; gap: .9rem; min-width: 0; padding: 1.1rem; }
 .teacher-subject-icon { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 13px; color: var(--maroon, #741b3c); background: #f8eaf0; }
@@ -648,6 +652,9 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .teacher-subject-card-copy small { color: var(--muted, #766b70); }
 .teacher-subject-card-actions { display: flex; align-items: center; gap: .35rem; }
 @media (max-width: 640px) {
+  .teacher-subject-list-heading { align-items: flex-start; flex-direction: column; }
+  .teacher-subject-list-tools { width: 100%; justify-content: space-between; }
+  .teacher-subject-next-step { min-height: 40px; }
   .teacher-subject-fields { grid-template-columns: minmax(0, 1fr); }
   .teacher-subject-description, .teacher-subject-form-actions { grid-column: auto; }
   .teacher-subject-card { flex-wrap: wrap; }
@@ -731,3 +738,17 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 #quizzes-panel{scroll-margin-top:18px}
 
 #assignments-panel{scroll-margin-top:18px}
+
+.student-cancel-request{grid-column:1/-1;justify-self:end;min-height:34px}
+@media(max-width:480px){.student-cancel-request{width:100%}}
+
+.app-recovery{min-height:100dvh;display:grid;place-items:center;padding:24px;background:#faf7f8}.app-recovery-card{width:min(100%,440px);padding:clamp(24px,6vw,44px);border:1px solid #eadde2;border-radius:22px;background:#fff;box-shadow:0 18px 60px rgba(74,22,42,.1);text-align:center}.app-recovery-mark{display:grid;place-items:center;width:54px;height:54px;margin:0 auto 18px;border-radius:17px;background:#791f3d;color:#fff;font-size:24px;font-weight:800}.app-recovery-card h1{margin:12px 0 8px;color:#35212b;font-size:clamp(24px,6vw,34px);line-height:1.16}.app-recovery-card p{margin:0 auto 22px;max-width:34ch;color:#756b71;font-size:15px;line-height:1.55}.app-recovery-card button{min-height:46px;padding-inline:22px}
+
+.teacher-dashboard-empty-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px}.teacher-dashboard-empty-actions>a{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid #ead8df;border-radius:9px;background:#fff;color:#70203b;font-size:10px;font-weight:750;text-decoration:none}.teacher-dashboard-empty-actions>a:first-child{border-color:#70203b;background:#70203b;color:#fff}.teacher-dashboard-empty-actions>a:hover{filter:brightness(.96)}
+@media(max-width:480px){.teacher-dashboard-empty-actions{width:100%;display:grid;grid-template-columns:1fr}.teacher-dashboard-empty-actions>a{width:100%;min-height:40px}}
+
+.people-requests{margin:0 0 16px;padding:15px;border:1px solid #eadce2;border-radius:13px;background:#fff}.people-requests>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.people-requests>header h3{margin:4px 0 0;color:#3f1e2d;font-size:15px}.people-requests-empty{margin:0;padding:12px;border-radius:9px;background:#fbf7f9;color:#7f7479;font-size:12px;line-height:1.5}.people-request-list{display:grid}.people-request-row{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid #f0e8eb}.people-request-row:first-child{border-top:0}.people-request-copy{display:grid;gap:3px;min-width:0;flex:1}.people-request-copy strong{overflow:hidden;color:#40303a;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.people-request-copy span,.people-request-copy small{color:#81777c;font-size:10px;overflow-wrap:anywhere}.people-request-actions{display:flex;flex:none;gap:7px}.people-request-actions .button{min-height:34px;padding:0 9px;font-size:10px}
+@media(max-width:560px){.people-requests{padding:12px}.people-request-row{align-items:flex-start;flex-wrap:wrap}.people-request-row>.request-avatar{margin-top:2px}.people-request-copy{flex-basis:calc(100% - 52px)}.people-request-actions{width:100%;padding-left:48px}.people-request-actions .button{flex:1}}
+
+.student-enrollment-requests{margin:0 0 16px;padding:16px;border:1px solid #eadce2;border-radius:14px;background:#fff;box-shadow:0 8px 24px #37122008}.student-enrollment-requests>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.student-enrollment-requests>header h2{margin:4px 0 0;color:#3f1e2d;font-size:17px}.student-enrollment-requests>header>span{display:grid;place-items:center;min-width:27px;height:27px;padding:0 7px;border-radius:50%;background:#f8edf1;color:#76213f;font-size:11px;font-weight:800}.student-enrollment-request-list{display:grid;gap:8px}.student-enrollment-request-list article{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;border:1px solid #f0e7eb;border-radius:10px;background:#fdfafb}.student-enrollment-request-list article>div{display:grid;gap:4px;min-width:0}.student-enrollment-request-list strong{overflow-wrap:anywhere;color:#432331;font-size:13px}.student-enrollment-request-list small{color:#8b7d83;font-size:10px}.student-enrollment-status{align-self:start;padding:5px 8px;border-radius:999px;background:#fbf2df;color:#906119;font-size:9px;font-weight:750;white-space:nowrap}.student-enrollment-status.rejected{background:#faecee;color:#a14455}.student-enrollment-request-list p{grid-column:1/-1;margin:3px 0 0;color:#72676d;font-size:11px;line-height:1.5}
+@media(max-width:480px){.student-enrollment-requests{padding:12px}.student-enrollment-request-list article{grid-template-columns:1fr;gap:8px}.student-enrollment-status{justify-self:start}.student-enrollment-request-list p{grid-column:auto}}

@@ -48,12 +48,21 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 44. `44_lock_assignment_details_after_submission.sql` — lets teachers edit a published assignment until its first submission, then locks its details while still allowing archive/reopen.
 45. `45_release_quiz_answer_reviews.sql` — lets teachers release completed quiz/exam answer reviews after all written grading is complete; students can only retrieve keys for their own attempts after release.
 46. `46_quiz_answer_review_notifications.sql` — alerts active students enrolled in a class when the teacher releases answer reviews for a quiz or exam.
+47. `47_enrollment_review_notifications.sql` — notifies students when a teacher approves or declines a class request and enables realtime enrollment updates for an open student class list.
+48. `48_student_enrollment_request_status.sql` — lets students securely see their own pending and declined class requests before they have access to that class.
+49. `49_resubmit_declined_class_request.sql` — allows a student to submit a declined request again using the class code and makes each review cycle generate a fresh notification.
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 
 For student answer review, apply SQL step 45. In each published quiz or exam, the teacher can release answer reviews after at least one attempt is completed and all written responses are graded. Students can then review only their own attempts. Releasing answer review does not expose private written-response grading notes.
 
 Apply SQL step 46 after step 45 and notification step 26 to send students an in-app assessment notification when answer review is released.
+
+Apply SQL step 47 after steps 26, 37, and 43 so students receive enrollment decision alerts and their open class list updates as soon as a request is reviewed.
+
+Apply SQL step 48 after steps 37 and 47 to display pending and declined class requests in the student's My Classes page. It returns only the signed-in student's requests.
+
+Apply SQL step 49 after steps 38 and 47 so a student can retry joining a class after a teacher declines the first request.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

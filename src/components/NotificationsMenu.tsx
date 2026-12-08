@@ -7,7 +7,7 @@ type Notification = {
   id: string
   recipient_id: string
   class_id: string | null
-  notification_type: 'announcement' | 'assignment' | 'assessment' | 'grade' | 'submission'
+  notification_type: 'announcement' | 'assignment' | 'assessment' | 'grade' | 'submission' | 'enrollment'
   title: string
   message: string
   event_key: string
@@ -21,6 +21,7 @@ const typeLabels: Record<Notification['notification_type'], string> = {
   assessment: 'Assessment',
   grade: 'Grade released',
   submission: 'Student submission',
+  enrollment: 'Class enrollment',
 }
 
 function timeAgo(value: string) {
@@ -94,6 +95,10 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   function openNotification(item: Notification) {
     if (!item.read_at) void markRead([item.id])
     setOpen(false)
+    if (item.event_key.startsWith('enrollment:')) {
+      navigate('/classes')
+      return
+    }
     if (item.class_id) {
       const isAnswerReview = item.event_key.startsWith('assessment-review:')
       const focus = item.event_key.startsWith('assignment-submission:') ? 'assignment-submission'
