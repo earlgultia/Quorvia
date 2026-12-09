@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Award, BookOpenCheck, TrendingUp } from 'lucide-react'
+import { ArrowRight, Award, BookOpenCheck, ClipboardCheck, TrendingUp } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
@@ -15,22 +15,88 @@ type GradeRecord = {
   is_passing: boolean
   published_at: string
 }
+type ReturnedSubmission = { id: string; assignment_id: string; score: number | null; returned_at: string }
+type AssignmentSummary = { id: string; class_id: string; title: string; max_points: number }
+type ClassSummary = { id: string; name: string; section: string | null }
+type ReturnedWork = { id: string; assignment_id: string; class_id: string; class_name: string; title: string; score: number | null; max_points: number; returned_at: string }
 
 export function StudentAcademicSnapshot({ userId }: { userId: string }) {
   const [records, setRecords] = useState<GradeRecord[]>([])
+  const [returnedWork, setReturnedWork] = useState<ReturnedWork[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [returnedError, setReturnedError] = useState('')
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); setError('The school workspace is not connected.'); return }
+    const client = supabase
+    if (!client) { setLoading(false); setError('The school workspace is not connected.'); return }
     let active = true
-    supabase.rpc('get_student_academic_records').then(({ data, error: requestError }) => {
+    let refreshing = false
+    let queuedRefresh = false
+    const load = async () => {
+      setError('')
+      setReturnedError('')
+      const [gradeResult, submissionResult] = await Promise.all([
+        client.rpc('get_student_academic_records'),
+        client.from('assignment_submissions').select('id,assignment_id,score,returned_at').eq('student_id', userId).eq('status', 'returned').not('returned_at', 'is', null).order('returned_at', { ascending: false }).limit(5),
+      ])
       if (!active) return
-      if (requestError) setError(requestError.message)
-      else setRecords(((data ?? []) as GradeRecord[]).filter(record => !record.grading_period_id))
+      if (gradeResult.error) setError(gradeResult.error.message)
+      else setRecords(((gradeResult.data ?? []) as GradeRecord[]).filter(record => !record.grading_period_id))
+      if (submissionResult.error) {
+        setReturnedError(submissionResult.error.message)
+        setReturnedWork([])
+      } else {
+        const submissions = (submissionResult.data ?? []) as ReturnedSubmission[]
+        if (!submissions.length) setReturnedWork([])
+        else {
+          const assignmentIds = [...new Set(submissions.map(row => row.assignment_id))]
+          const { data: assignmentData, error: assignmentError } = await client.from('assignments').select('id,class_id,title,max_points').in('id', assignmentIds)
+          if (!active) return
+          if (assignmentError) {
+            setReturnedError(assignmentError.message)
+            setReturnedWork([])
+          } else {
+            const assignments = (assignmentData ?? []) as AssignmentSummary[]
+            const classIds = [...new Set(assignments.map(row => row.class_id))]
+            const { data: classData, error: classError } = classIds.length
+              ? await client.from('classes').select('id,name,section').in('id', classIds)
+              : { data: [], error: null }
+            if (!active) return
+            if (classError) {
+              setReturnedError(classError.message)
+              setReturnedWork([])
+            } else {
+              const assignmentById = new Map(assignments.map(row => [row.id, row]))
+              const classById = new Map(((classData ?? []) as ClassSummary[]).map(row => [row.id, `${row.name}${row.section ? ` · ${row.section}` : ''}`]))
+              setReturnedWork(submissions.flatMap(submission => {
+                const assignment = assignmentById.get(submission.assignment_id)
+                return assignment ? [{ id: submission.id, assignment_id: assignment.id, class_id: assignment.class_id, class_name: classById.get(assignment.class_id) ?? 'Class', title: assignment.title, score: submission.score, max_points: assignment.max_points, returned_at: submission.returned_at }] : []
+              }))
+            }
+          }
+        }
+      }
       setLoading(false)
-    })
-    return () => { active = false }
+    }
+    const refresh = () => {
+      if (refreshing) { queuedRefresh = true; return }
+      refreshing = true
+      void load().catch(loadError => {
+        if (active) { setError(loadError instanceof Error ? loadError.message : 'Could not load grade updates.'); setLoading(false) }
+      }).finally(() => {
+        refreshing = false
+        if (queuedRefresh && active) { queuedRefresh = false; refresh() }
+      })
+    }
+    const channel = client.channel(`student-returned-grades-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => {
+        if ((payload.new as { event_key?: string }).event_key?.startsWith('assignment-return:')) refresh()
+      })
+      .subscribe()
+    window.addEventListener('focus', refresh)
+    refresh()
+    return () => { active = false; window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [userId])
 
   const latestByClass = useMemo(() => {
@@ -60,5 +126,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
             </Link>)}</div>
             {latestByClass.length > 4 && <Link to="/reports" className="student-snapshot-more">See all {latestByClass.length} class results <ArrowRight size={14} /></Link>}
           </>}
+    {!loading && returnedError && <div className="student-snapshot-message student-snapshot-error">Couldn’t load returned assignment grades. Please try again later.</div>}
+    {!loading && returnedWork.length > 0 && <div className="student-returned-work"><header><div><span className="section-kicker">ASSIGNMENT FEEDBACK</span><h3>Recently returned</h3></div><span>{returnedWork.length} {returnedWork.length === 1 ? 'result' : 'results'}</span></header><div className="student-returned-work-list">{returnedWork.map(work => <Link key={work.id} to={`/classes/${work.class_id}?tab=classwork&focus=assignment-return&submission=${encodeURIComponent(work.id)}`} className="student-returned-work-row"><span className="student-returned-work-icon"><ClipboardCheck size={16} /></span><span className="student-returned-work-copy"><strong>{work.title}</strong><small>{work.class_name} · Returned {new Date(work.returned_at).toLocaleDateString()}</small></span><span className="student-returned-work-score">{work.score ?? '—'}<small> / {work.max_points}</small></span><ArrowRight className="student-snapshot-arrow" size={15} /></Link>)}</div></div>}
   </section>
 }

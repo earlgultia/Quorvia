@@ -44,6 +44,7 @@
 - [ ] Sign the same disposable account in on a second device and confirm the earlier session is signed out; then sign back in on the intended device.
 - [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code. If approval is required, verify teacher alert, approval/decline, student status, cancel, and retry flows.
 - [ ] Teacher shares a class material, posts a class update, and publishes an assignment; student receives the material alert, can read and submit work, then receives a returned-grade alert and opens the returned submission.
+- [ ] Confirm each returned assignment also appears in the student dashboard’s Recently returned list and opens the matching submission.
 - [ ] Teacher uses the assignment roster filters to review work needing grading, returned work, and missing submissions; verify the counts and CSV roster match the class.
 - [ ] Student enters a text or link response, navigates away, reopens the assignment, and confirms the private draft restores; submit it and confirm the draft is cleared. Uploaded files should remain unselected until submission.
 - [ ] Student assignment list correctly labels open, scheduled, overdue, draft saved, submitted, and returned work.

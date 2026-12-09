@@ -22,7 +22,8 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Production bundling separates shared React, Supabase, Router, and icon dependencies so app code and vendor caches can update independently; no output chunk exceeds 500 KB.
 - [x] Student Coming up refreshes at assignment and assessment schedule transitions and when the browser tab regains focus (no SQL change).
 - [x] Student Coming up refreshes when a classwork notification is inserted in realtime (uses existing SQL step 43).
-- [x] Landing, login, and student signup pages use low-intensity pointer tilt and layered card motion, with reduced-motion and touch-friendly behavior.
+- [x] Landing, login, and student signup pages use pointer tilt, layered card motion, and ambient 3D rings, with reduced-motion and touch-friendly behavior.
+- [x] Student dashboard lists recent returned assignment scores and opens the exact returned submission; return notifications refresh the list in realtime (uses existing SQL step 43 and return notifications from step 51).
 - [ ] Pilot verification with real Supabase accounts and Android/iOS devices is pending; see `TEACHER_PILOT_READINESS.md` for the current checklist.
 
 ## Phase 1 — Foundation
