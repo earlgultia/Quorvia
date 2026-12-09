@@ -57,6 +57,12 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 53. `53_class_material_notifications.sql` — notifies enrolled students when a teacher shares a file or link; opening the alert goes to and scrolls to that material in Classwork.
 54. `54_realtime_class_materials.sql` — publishes class material changes so open Classwork tabs refresh when files or links are added or removed.
 55. `55_realtime_gradebook_results.sql` — publishes assignment submissions and quiz attempts so open teacher Gradebooks refresh draft calculations when results change.
+56. `56_profile_avatars.sql` — adds private avatar storage and enforces the 15-day profile-picture change limit.
+57. `57_ios_profile_avatar_jpeg_support.sql` — allows JPEG avatar uploads for iOS browsers that cannot encode WebP; run after step 56.
+58. `58_teacher_published_grade_reports.sql` — returns published grade snapshots only to the active teacher assigned to the requested class; run after step 22.
+59. `59_private_assignment_drafts.sql` — stores a student's in-progress text/link response privately until assignment submission; run after step 11.
+60. `60_private_assignment_file_drafts.sql` — lets students keep an uploaded file in their private assignment draft; run after steps 11 and 59.
+61. `61_assignment_release_window.sql` — blocks assignment submissions and resubmissions until the scheduled availability time; drafts can still be prepared earlier.
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 
@@ -85,6 +91,12 @@ Apply SQL step 55 after step 43 to refresh open teacher Gradebooks when assignme
 Apply SQL step 56 after step 2 to create the private profile-avatar bucket and enforce the 15-day profile-picture change limit. Each user can read only their own avatar. Users can upload images up to 25 MB; the app crops and compresses them to a 512 px WebP, with a JPEG fallback for browsers that cannot encode WebP. Redeploy `delete-account` after updating the app so account deletion also removes profile avatar files.
 
 If step 56 was already applied, apply step 57 to allow the JPEG fallback used by iOS browsers that cannot encode WebP. New installs can also run step 57 after step 56 so the storage policies match the current uploader.
+
+Apply step 58 after step 22 to add the teacher's published-grade report and CSV export. It returns only published overall class snapshots and checks the caller is the active teacher assigned to that class.
+
+Apply step 59 after step 11 to let students privately save and resume text or link responses before submission. Draft rows are readable only by their student; teachers receive no access.
+
+Apply step 60 after steps 11 and 59 to keep selected assignment files in the same private bucket until submission. The student can read their own draft file; teachers cannot read it until submission. Redeploy `delete-account` after step 60 so account cleanup also removes saved draft files.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

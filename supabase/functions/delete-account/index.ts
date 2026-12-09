@@ -79,6 +79,11 @@ Deno.serve(async (request) => {
   if (ownSubmissionsError) return reply({ error: 'Could not prepare your uploaded files for deletion. No files or account data were removed.' }, 500)
   submissionPaths.push(...(ownSubmissions ?? []).map(row => row.storage_path as string))
 
+  const { data: ownDraftFiles, error: ownDraftFilesError } = await admin.from('assignment_submission_drafts')
+    .select('storage_path').eq('student_id', userId).not('storage_path', 'is', null)
+  if (ownDraftFilesError) return reply({ error: 'Could not prepare your saved assignment files for deletion. No files or account data were removed.' }, 500)
+  submissionPaths.push(...(ownDraftFiles ?? []).map(row => row.storage_path as string))
+
   if (classIds.length) {
     const { data: materials, error: materialsError } = await admin.from('class_materials')
       .select('storage_path').in('class_id', classIds).not('storage_path', 'is', null)
@@ -93,6 +98,11 @@ Deno.serve(async (request) => {
         .select('storage_path').in('assignment_id', assignmentIds).not('storage_path', 'is', null)
       if (classSubmissionsError) return reply({ error: 'Could not prepare class submissions for deletion. No files or account data were removed.' }, 500)
       submissionPaths.push(...(classSubmissions ?? []).map(row => row.storage_path as string))
+
+      const { data: classDraftFiles, error: classDraftFilesError } = await admin.from('assignment_submission_drafts')
+        .select('storage_path').in('assignment_id', assignmentIds).not('storage_path', 'is', null)
+      if (classDraftFilesError) return reply({ error: 'Could not prepare saved classwork files for deletion. No files or account data were removed.' }, 500)
+      submissionPaths.push(...(classDraftFiles ?? []).map(row => row.storage_path as string))
     }
   }
 

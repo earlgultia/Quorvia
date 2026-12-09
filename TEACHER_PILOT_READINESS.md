@@ -13,6 +13,7 @@
    - Open the installed PWA once while online after each deployment so its service worker can activate and replace the previous shell/cache.
 2. In Supabase, use `supabase/README.md` as the SQL source of truth. On a new project, apply the numbered SQL files in order. On the existing project, check which steps have already run and apply only missing steps; do not blindly rerun earlier scripts.
 3. Confirm these later steps are applied when using their features:
+   - Step 36 for single active login sessions; signing in on a second device replaces the first session.
    - Step 26 for student class notifications.
    - Steps 37–39 for teacher-owned subjects/classes and student leave history.
    - Step 41 for live quiz/exam camera and microphone signaling.
@@ -27,19 +28,35 @@
    - Step 53 after steps 10 and 26 for shared-material alerts.
    - Step 54 after step 43 for realtime material list updates.
    - Step 55 after step 43 for realtime teacher gradebook results.
+   - Step 56 after step 2 for private profile-avatar storage and the 15-day picture-change limit.
+   - Step 57 after step 56 for JPEG uploads from iOS browsers that cannot encode WebP.
+   - Step 58 after step 22 for teacher-only published-grade reports and CSV export.
+   - Step 59 after step 11 for private student assignment response drafts.
+   - Step 60 after steps 11 and 59 for private assignment draft file uploads; redeploy `delete-account` after applying it.
+   - Step 61 to enforce scheduled assignment release times in the database.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
-5. Create one test teacher, one class, and a few test student accounts. Use test data until the pilot passes.
+5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
+6. Create one test teacher, one class, and a few test student accounts. Use test data until the pilot passes.
 
 ## Pilot workflow
 
 - [ ] Teacher accepts invitation, sets a password, signs in, and remains signed in after refreshing the page.
+- [ ] Sign the same disposable account in on a second device and confirm the earlier session is signed out; then sign back in on the intended device.
 - [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code. If approval is required, verify teacher alert, approval/decline, student status, cancel, and retry flows.
 - [ ] Teacher shares a class material, posts a class update, and publishes an assignment; student receives the material alert, can read and submit work, then receives a returned-grade alert and opens the returned submission.
+- [ ] Teacher uses the assignment roster filters to review work needing grading, returned work, and missing submissions; verify the counts and CSV roster match the class.
+- [ ] Student enters a text or link response, navigates away, reopens the assignment, and confirms the private draft restores; submit it and confirm the draft is cleared. Uploaded files should remain unselected until submission.
+- [ ] Student assignment list correctly labels open, scheduled, overdue, draft saved, submitted, and returned work.
+- [ ] Schedule an assignment for later; confirm students can prepare a draft but cannot submit or resubmit before its availability time, including through a direct API request.
+- [ ] Confirm submitted assignments and exhausted assessments disappear from Coming up, and tapping a remaining item opens the exact classwork entry.
+- [ ] Student attaches a supported file, confirms it is saved as a private draft, navigates away and back, then submits; teacher must not see the draft file before submission.
 - [ ] Teacher starts attendance; enrolled students receive an alert that opens the Attendance tab, can check in by QR and rotating code, and the teacher can see the record.
 - [ ] Teacher publishes a quiz; student grants camera/microphone permission, starts, saves answers, and submits; teacher can view the attempt and grade written answers.
 - [ ] Teacher releases answer review after grading; student receives the alert and can review their own answers.
 - [ ] Teacher computes and publishes class grades; the student can see the published grade in the class and Reports page.
+- [ ] Teacher opens Reports, switches between attendance and published grades, and exports the class's published grade snapshots to CSV.
 - [ ] Teacher and student can export their relevant CSV records; sign-out and sign-in work on each account.
+- [ ] Teacher and student can upload and preview a profile picture; confirm JPEG upload on iOS, compressed output, and the 15-day change limit. Do not use an account whose picture should be retained for this check.
 
 ## Device and proctoring check
 

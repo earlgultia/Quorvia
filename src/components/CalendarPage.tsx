@@ -4,9 +4,9 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
 type ClassRow = { id: string; name: string; section: string | null }
-type AssignmentRow = { id: string; class_id: string; title: string; due_at: string; published_at: string | null }
-type QuizRow = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string; published_at: string | null }
-type CalendarEvent = { id: string; classId: string; className: string; title: string; kind: 'assignment' | 'quiz' | 'exam'; label: string; at: string; draft: boolean }
+type AssignmentRow = { id: string; class_id: string; title: string; assigned_at: string; due_at: string; published_at: string | null }
+type QuizRow = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string; published_at: string | null; attempts_allowed: number }
+type CalendarEvent = { id: string; targetId: string; classId: string; className: string; title: string; kind: 'assignment' | 'quiz' | 'exam'; label: string; at: string; draft: boolean }
 
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const monthLabel = (date: Date) => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(date)
@@ -38,10 +38,10 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
 
       const classIds = visibleClasses.map(item => item.id)
       const [assignmentResult, quizResult] = await Promise.all([
-        client.from('assignments').select('id,class_id,title,due_at,published_at')
-          .in('class_id', classIds).gte('due_at', start.toISOString()).lte('due_at', end.toISOString())
+        client.from('assignments').select('id,class_id,title,assigned_at,due_at,published_at')
+          .in('class_id', classIds).lte('assigned_at', end.toISOString()).gte('due_at', start.toISOString())
           .is('archived_at', null).order('due_at'),
-        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at,published_at')
+        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at,published_at,attempts_allowed')
           .in('class_id', classIds).lte('opens_at', end.toISOString()).gte('closes_at', start.toISOString())
           .is('archived_at', null).order('opens_at'),
       ])
@@ -49,16 +49,45 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
       if (quizResult.error) throw quizResult.error
       if (!active) return
 
+      const assignmentIds = (assignmentResult.data ?? []).map(item => item.id)
+      const quizIds = (quizResult.data ?? []).map(item => item.id)
+      const [submissionResult, attemptResult] = role === 'student' ? await Promise.all([
+        assignmentIds.length
+          ? client.from('assignment_submissions').select('assignment_id').eq('student_id', userId).in('assignment_id', assignmentIds)
+          : Promise.resolve({ data: [], error: null }),
+        quizIds.length
+          ? client.from('quiz_attempts').select('quiz_id,status,ends_at').eq('student_id', userId).in('quiz_id', quizIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]) : [{ data: [], error: null }, { data: [], error: null }]
+      if (submissionResult.error) throw submissionResult.error
+      if (attemptResult.error) throw attemptResult.error
+      const submittedIds = new Set((submissionResult.data ?? []).map(row => row.assignment_id))
+      const attemptsByQuiz = new Map<string, { status: string; ends_at: string }[]>()
+      for (const attempt of attemptResult.data ?? []) {
+        const list = attemptsByQuiz.get(attempt.quiz_id) ?? []
+        list.push(attempt)
+        attemptsByQuiz.set(attempt.quiz_id, list)
+      }
+
       const classNames = new Map(visibleClasses.map(item => [item.id, `${item.name}${item.section ? ` · ${item.section}` : ''}`]))
       const nextEvents: CalendarEvent[] = []
       for (const assignment of (assignmentResult.data ?? []) as AssignmentRow[]) {
-        nextEvents.push({ id: `assignment-${assignment.id}`, classId: assignment.class_id, className: classNames.get(assignment.class_id) ?? 'Class', title: assignment.title, kind: 'assignment', label: 'Due', at: assignment.due_at, draft: role === 'teacher' && !assignment.published_at })
+        if (role === 'student' && submittedIds.has(assignment.id)) continue
+        const className = classNames.get(assignment.class_id) ?? 'Class'
+        const availableAt = new Date(assignment.assigned_at)
+        const dueAt = new Date(assignment.due_at)
+        const isDraft = role === 'teacher' && !assignment.published_at
+        if (availableAt >= start && availableAt <= end) nextEvents.push({ id: `assignment-open-${assignment.id}`, targetId: assignment.id, classId: assignment.class_id, className, title: assignment.title, kind: 'assignment', label: 'Opens', at: assignment.assigned_at, draft: isDraft })
+        if (dueAt >= start && dueAt <= end) nextEvents.push({ id: `assignment-due-${assignment.id}`, targetId: assignment.id, classId: assignment.class_id, className, title: assignment.title, kind: 'assignment', label: 'Due', at: assignment.due_at, draft: isDraft })
       }
       for (const quiz of (quizResult.data ?? []) as QuizRow[]) {
+        const attempts = attemptsByQuiz.get(quiz.id) ?? []
+        const hasLiveAttempt = attempts.some(attempt => attempt.status === 'in_progress' && new Date(attempt.ends_at).getTime() > Date.now())
+        if (role === 'student' && !hasLiveAttempt && attempts.length >= quiz.attempts_allowed) continue
         const kind = quiz.activity_type
         const className = classNames.get(quiz.class_id) ?? 'Class'
-        if (new Date(quiz.opens_at) >= start && new Date(quiz.opens_at) <= end) nextEvents.push({ id: `open-${quiz.id}`, classId: quiz.class_id, className, title: quiz.title, kind, label: 'Opens', at: quiz.opens_at, draft: role === 'teacher' && !quiz.published_at })
-        if (new Date(quiz.closes_at) >= start && new Date(quiz.closes_at) <= end) nextEvents.push({ id: `close-${quiz.id}`, classId: quiz.class_id, className, title: quiz.title, kind, label: 'Closes', at: quiz.closes_at, draft: role === 'teacher' && !quiz.published_at })
+        if (new Date(quiz.opens_at) >= start && new Date(quiz.opens_at) <= end) nextEvents.push({ id: `open-${quiz.id}`, targetId: quiz.id, classId: quiz.class_id, className, title: quiz.title, kind, label: hasLiveAttempt ? 'In progress' : 'Opens', at: quiz.opens_at, draft: role === 'teacher' && !quiz.published_at })
+        if (new Date(quiz.closes_at) >= start && new Date(quiz.closes_at) <= end) nextEvents.push({ id: `close-${quiz.id}`, targetId: quiz.id, classId: quiz.class_id, className, title: quiz.title, kind, label: hasLiveAttempt ? 'In progress' : 'Closes', at: quiz.closes_at, draft: role === 'teacher' && !quiz.published_at })
       }
       setEvents(nextEvents.sort((a, b) => a.at.localeCompare(b.at)))
       setLoading(false)
@@ -111,7 +140,8 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
     <section className="calendar-agenda"><div className="calendar-agenda-heading"><div><span className="section-kicker">DAY AGENDA</span><h2>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(`${selectedDay}T12:00:00`))}</h2></div><span className="calendar-agenda-count">{currentEvents.length} {currentEvents.length === 1 ? 'item' : 'items'}</span></div>
       {loading ? <div className="calendar-empty"><span className="loading-mark" /><p>Loading your class schedule…</p></div> : currentEvents.length ? <div className="calendar-agenda-list">{currentEvents.map(event => {
         const Icon = event.kind === 'assignment' ? FileText : ClipboardCheck
-        return <Link className={`calendar-agenda-item is-${event.kind}`} to={`/classes/${event.classId}`} key={event.id}><span className="calendar-agenda-icon"><Icon size={17} /></span><span className="calendar-agenda-copy"><strong>{event.title}</strong><small>{event.className}{event.draft ? ' · Draft' : ''}</small></span><span className="calendar-agenda-time"><b>{event.label}</b><small><Clock3 size={12} />{new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(event.at))}</small></span></Link>
+        const focus = event.kind === 'assignment' ? `focus=assignment-published&assignment=${event.targetId}` : `focus=assessment-published&quiz=${event.targetId}`
+        return <Link className={`calendar-agenda-item is-${event.kind}`} to={`/classes/${event.classId}?tab=classwork&${focus}`} key={event.id}><span className="calendar-agenda-icon"><Icon size={17} /></span><span className="calendar-agenda-copy"><strong>{event.title}</strong><small>{event.className}{event.draft ? ' · Draft' : ''}</small></span><span className="calendar-agenda-time"><b>{event.label}</b><small><Clock3 size={12} />{new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(event.at))}</small></span></Link>
       })}</div> : <div className="calendar-empty"><span className="calendar-empty-icon"><CalendarDays size={20} /></span><p>No assignments or assessments scheduled for this day.</p></div>}
     </section>
     {!classes.length && !loading && !error && <div className="calendar-no-classes">Your classes will appear here once you join a class or create one.</div>}

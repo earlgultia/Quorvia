@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
 type ClassRow = { id: string; name: string; section: string | null }
-type UpcomingItem = { id: string; classId: string; className: string; title: string; type: 'assignment' | 'quiz' | 'exam'; action: string; at: string }
+type UpcomingItem = { id: string; targetId: string; classId: string; className: string; title: string; type: 'assignment' | 'quiz' | 'exam'; action: string; at: string }
 
 const dateLabel = (value: string) => {
   const date = new Date(value)
@@ -35,10 +35,10 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       const classNames = new Map(classes.map(item => [item.id, `${item.name}${item.section ? ` · ${item.section}` : ''}`]))
       const classIds = classes.map(item => item.id)
       const [assignments, assessments] = await Promise.all([
-        client.from('assignments').select('id,class_id,title,due_at')
+        client.from('assignments').select('id,class_id,title,assigned_at,due_at')
           .in('class_id', classIds).gte('due_at', now.toISOString()).lte('due_at', horizon.toISOString())
           .is('archived_at', null).order('due_at').limit(20),
-        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at')
+        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at,attempts_allowed')
           .in('class_id', classIds).lte('opens_at', horizon.toISOString()).gte('closes_at', now.toISOString())
           .is('archived_at', null).order('closes_at').limit(20),
       ])
@@ -46,15 +46,42 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       if (assessments.error) throw assessments.error
       if (!active) return
 
-      const next: UpcomingItem[] = (assignments.data ?? []).map(item => ({
-        id: `assignment-${item.id}`, classId: item.class_id, className: classNames.get(item.class_id) ?? 'Class', title: item.title,
-        type: 'assignment', action: 'Due', at: item.due_at,
-      }))
+      const assignmentIds = (assignments.data ?? []).map(item => item.id)
+      const quizIds = (assessments.data ?? []).map(item => item.id)
+      const [studentSubmissions, studentAttempts] = await Promise.all([
+        assignmentIds.length
+          ? client.from('assignment_submissions').select('assignment_id').eq('student_id', userId).in('assignment_id', assignmentIds)
+          : Promise.resolve({ data: [], error: null }),
+        quizIds.length
+          ? client.from('quiz_attempts').select('quiz_id,status,ends_at').eq('student_id', userId).in('quiz_id', quizIds)
+          : Promise.resolve({ data: [], error: null }),
+      ])
+      if (studentSubmissions.error) throw studentSubmissions.error
+      if (studentAttempts.error) throw studentAttempts.error
+      const submittedAssignmentIds = new Set((studentSubmissions.data ?? []).map(row => row.assignment_id))
+      const attemptsByQuiz = new Map<string, { status: string; ends_at: string }[]>()
+      for (const attempt of studentAttempts.data ?? []) {
+        const quizAttempts = attemptsByQuiz.get(attempt.quiz_id) ?? []
+        quizAttempts.push(attempt)
+        attemptsByQuiz.set(attempt.quiz_id, quizAttempts)
+      }
+
+      const next: UpcomingItem[] = (assignments.data ?? []).filter(item => !submittedAssignmentIds.has(item.id)).map(item => {
+        const opensAt = new Date(item.assigned_at)
+        const opensLater = opensAt.getTime() > now.getTime()
+        return {
+          id: `assignment-${item.id}`, targetId: item.id, classId: item.class_id, className: classNames.get(item.class_id) ?? 'Class', title: item.title,
+          type: 'assignment', action: opensLater ? 'Opens' : 'Due', at: opensLater ? opensAt.toISOString() : item.due_at,
+        }
+      })
       for (const assessment of assessments.data ?? []) {
+        const attempts = attemptsByQuiz.get(assessment.id) ?? []
+        const hasLiveAttempt = attempts.some(attempt => attempt.status === 'in_progress' && new Date(attempt.ends_at).getTime() > now.getTime())
+        if (!hasLiveAttempt && attempts.length >= assessment.attempts_allowed) continue
         const type = assessment.activity_type as 'quiz' | 'exam'
         const opening = new Date(assessment.opens_at)
         const closing = new Date(assessment.closes_at)
-        next.push({ id: `${type}-${assessment.id}`, classId: assessment.class_id, className: classNames.get(assessment.class_id) ?? 'Class', title: assessment.title, type, action: opening > now ? 'Opens' : 'Closes', at: (opening > now ? opening : closing).toISOString() })
+        next.push({ id: `${type}-${assessment.id}`, targetId: assessment.id, classId: assessment.class_id, className: classNames.get(assessment.class_id) ?? 'Class', title: assessment.title, type, action: hasLiveAttempt ? 'In progress' : opening > now ? 'Opens' : 'Closes', at: (opening > now ? opening : closing).toISOString() })
       }
       setItems(next.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 5))
       setLoading(false)
@@ -69,10 +96,11 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
     return () => { active = false }
   }, [userId])
 
-  return <section className="student-upcoming-panel"><header className="student-upcoming-heading"><div><span className="section-kicker">NEXT 30 DAYS</span><h2>Coming up</h2><p>Deadlines and assessment windows from your classes.</p></div><span className="student-upcoming-mark"><CalendarClock size={19} /></span></header>
+  return <section className="student-upcoming-panel"><header className="student-upcoming-heading"><div><span className="section-kicker">NEXT 30 DAYS</span><h2>Coming up</h2><p>Release dates, deadlines, and assessment windows from your classes.</p></div><span className="student-upcoming-mark"><CalendarClock size={19} /></span></header>
     {error ? <div className="student-upcoming-empty" role="alert">Could not load your upcoming work.</div> : loading ? <div className="student-upcoming-empty"><span className="loading-mark" /><span>Checking your class schedule…</span></div> : items.length ? <div className="student-upcoming-list">{items.map(item => {
       const Icon = item.type === 'assignment' ? FileText : item.type === 'exam' ? ClipboardCheck : BookOpenCheck
-      return <Link to={`/classes/${item.classId}`} className={`student-upcoming-item is-${item.type}`} key={item.id}><span className="student-upcoming-icon"><Icon size={16} /></span><span className="student-upcoming-copy"><strong>{item.title}</strong><small>{item.className}</small></span><span className="student-upcoming-date"><b>{item.action}</b><small>{dateLabel(item.at)}</small></span></Link>
+      const focus = item.type === 'assignment' ? `focus=assignment-published&assignment=${item.targetId}` : `focus=assessment-published&quiz=${item.targetId}`
+      return <Link to={`/classes/${item.classId}?tab=classwork&${focus}`} className={`student-upcoming-item is-${item.type}`} key={item.id}><span className="student-upcoming-icon"><Icon size={16} /></span><span className="student-upcoming-copy"><strong>{item.title}</strong><small>{item.className}</small></span><span className="student-upcoming-date"><b>{item.action}</b><small>{dateLabel(item.at)}</small></span></Link>
     })}</div> : <div className="student-upcoming-empty"><span>No published deadlines or assessments in the next 30 days.</span></div>}
     <Link to="/calendar" className="student-upcoming-calendar">Open calendar <ArrowRight size={14} /></Link>
   </section>

@@ -40,7 +40,9 @@ export function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
+  const profileMenuRef = useRef<HTMLDivElement | null>(null)
   const navigate = useNavigate()
   const navigateRef = useRef(navigate)
   const location = useLocation()
@@ -158,6 +160,22 @@ export function App() {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [logoutOpen])
 
+  useEffect(() => {
+    if (!profileMenuOpen) return
+    const closeOnPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !profileMenuRef.current?.contains(event.target)) setProfileMenuOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setProfileMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', closeOnPointerDown)
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      window.removeEventListener('pointerdown', closeOnPointerDown)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [profileMenuOpen])
+
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
   if (!session) return <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading Quorvia…</span></div>}><Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to={`/login${location.search}`} replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes></Suspense>
@@ -165,7 +183,6 @@ export function App() {
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 
   const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'
-  const roleLabel = profile.role.replace('_', ' ')
   const loginQuery = new URLSearchParams(location.search)
   const attendancePayload = loginQuery.get('a')
   const attendanceClass = loginQuery.get('c')
@@ -195,13 +212,10 @@ export function App() {
           <NavLink to="/calendar" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
           <NavLink to="/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
         </>}
-        <NavLink to="/profile" onClick={() => setMenuOpen(false)}><UserRound size={18} />Profile</NavLink>
-        <NavLink to="/settings" onClick={() => setMenuOpen(false)}><Settings2 size={18} />Settings</NavLink>
       </nav>
-      <div className="sidebar-bottom"><div className="profile-mini"><Avatar profile={profile} name={name} className="avatar" /><div className="profile-mini-copy"><strong>{name}</strong><span>{roleLabel}</span></div><button className="icon-button" onClick={() => setLogoutOpen(true)} aria-label="Sign out"><LogOut size={17} /></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><Avatar profile={profile} name={name} className="avatar avatar-small" /></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
       <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading workspace…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />

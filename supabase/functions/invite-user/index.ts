@@ -39,8 +39,12 @@ Deno.serve(async (request) => {
   if (profileError) return reply({ error: 'Could not verify administrator access.' }, 500)
   if (callerProfile?.role !== 'super_admin' || !callerProfile.is_active) return reply({ error: 'Active super-admin access is required.' }, 403)
 
-  let input: Record<string, unknown>
-  try { input = await request.json() } catch { return reply({ error: 'Request body must be valid JSON.' }, 400) }
+  let body: unknown
+  try { body = await request.json() } catch { return reply({ error: 'Request body must be valid JSON.' }, 400) }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return reply({ error: 'Request body must be a JSON object containing the teacher details.' }, 400)
+  }
+  const input = body as Record<string, unknown>
   const firstName = typeof input.first_name === 'string' ? input.first_name.trim() : ''
   const lastName = typeof input.last_name === 'string' ? input.last_name.trim() : ''
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : ''

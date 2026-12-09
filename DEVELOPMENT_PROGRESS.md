@@ -1,5 +1,26 @@
 ﻿# Development progress
 
+## Current teacher pilot flow
+
+The active workflow is teacher-owned: a teacher creates subjects and classes, shares a class code, reviews student requests, then publishes classwork and assessments, tracks attendance, and computes grades when ready. The system owner handles teacher invitations and account administration; school-wide academic-year and semester setup is not required for this workflow.
+
+- [x] Teachers can upload and preview compressed profile pictures up to 25 MB; iOS browsers can upload JPEG when WebP encoding is unavailable (SQL steps 56–57).
+- [x] Profile-picture updates are limited to once every 15 days; account deletion removes stored avatar files after the updated `delete-account` function is deployed.
+- [x] Teacher classwork and quiz/exam authoring use responsive modal flows for mobile and desktop.
+- [x] Teacher reports include date-filtered attendance and class-scoped published grade snapshots with CSV export (SQL step 58).
+- [ ] Apply SQL step 58 in Supabase before using the published-grade report.
+- [x] Student text and link assignment responses save privately as drafts and are cleared after successful submission (SQL step 59).
+- [ ] Apply SQL step 59 in Supabase to enable private assignment drafts.
+- [x] Students can keep uploaded assignment files in their private drafts; file access is limited to the student until submission (SQL step 60).
+- [ ] Apply SQL step 60 after step 59 and redeploy `delete-account` to enable private file drafts and cleanup.
+- [x] Student calendar hides submitted assignments and assessments with no attempts remaining; each remaining item opens its matching classwork entry (no SQL change).
+- [x] Assignment release times are checked both before student submission and by a database trigger; students may prepare drafts before release (SQL step 61).
+- [ ] Apply SQL step 61 in Supabase to enforce scheduled assignment release times.
+- [x] Student Calendar and Coming up show assignment release dates as Opens and deadlines as Due; calendar events open the exact assignment (no SQL change).
+- [x] Assignment submissions now stop early with a clear unavailable or late-policy message; the student list labels rejected-late work as closed (SQL step 61 remains the server-side enforcement).
+- [x] “Text, link, or file” assignments validate that at least one response is present before uploading a file or submitting (no SQL change).
+- [ ] Pilot verification with real Supabase accounts and Android/iOS devices is pending; see `TEACHER_PILOT_READINESS.md` for the current checklist.
+
 ## Phase 1 — Foundation
 
 - [x] React, TypeScript, Vite, Tailwind CSS, and shared shadcn-style UI primitives.
@@ -119,6 +140,9 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 
 
 - [x] Teachers can review each submitted multiple-choice, true/false, multiple-select, and numeric response with correctness, points, and the correct answer; written answers remain teacher-graded.
+- [x] Assignment grading roster filters students by work needing grading, returned work, and missing submissions (no SQL change).
+- [x] Student assignment list shows submitted, returned, saved-draft, scheduled, overdue, and open statuses (no SQL change).
+- [x] Student dashboard upcoming work hides submitted assignments and assessments with no attempts remaining; each item deep-links to its matching classwork entry (no SQL change).
 - [x] Teachers can release or hide completed quiz/exam answer reviews; students can see correct answers only for their own attempts after release (SQL step 45).
 - [x] Students receive an in-app assessment alert when quiz/exam answer reviews are released (SQL step 46).
 - [x] Assignment and assessment notifications open classwork; answer-review alerts scroll to the quiz/exam area (no SQL change).
