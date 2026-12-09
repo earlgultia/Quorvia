@@ -53,6 +53,7 @@
 - [ ] Student attaches a supported file, confirms it is saved as a private draft, navigates away and back, then submits; teacher must not see the draft file before submission.
 - [ ] Teacher starts attendance; enrolled students receive an alert that opens the Attendance tab, can check in by QR and rotating code, and the teacher can see the record.
 - [ ] Teacher publishes a quiz; student grants camera/microphone permission, starts, saves answers, and submits; teacher can view the attempt and grade written answers.
+- [ ] Teacher edits an authored question-bank entry and confirms a question tied to a published assessment or attempt remains locked.
 - [ ] Teacher releases answer review after grading; student receives the alert and can review their own answers.
 - [ ] Teacher computes and publishes class grades; the student can see the published grade in the class and Reports page.
 - [ ] Teacher opens Reports, switches between attendance and published grades, and exports the class's published grade snapshots to CSV.

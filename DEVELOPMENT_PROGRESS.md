@@ -77,7 +77,7 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Phase 4: teachers can opt short-answer questions into case-insensitive exact-match grading; all other written responses remain teacher-graded (SQL step 33).
 - [x] Phase 4: teachers can create multiple-select questions; student selections autosave and restore, with private answer keys and server-side exact-set scoring (SQL step 34).
 - [x] Phase 4: teachers can create numeric-response questions with an optional tolerance; accepted values stay private and scoring is server-side (SQL step 35).
-- [ ] Phase 4 remaining: additional question types and authoring refinements.
+- [ ] Phase 4 remaining: additional question types; continue refining assessment authoring.
 - [x] Phase 5 started: server-side exam answer autosave, response restoration on resume, and deterministic question order randomization.
 - [x] Phase 5: database guards lock published quiz/exam settings and question lists while preserving student attempt history (SQL step 17).
 - [x] Phase 5: timed-out attempts retain autosaved scores and written answers for grading, and finalize automatically when a class is opened (SQL step 18).
@@ -178,3 +178,5 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Open teacher assignment and quiz grading panels refresh when a student submission notification arrives (uses existing SQL steps 42–43).
 - [x] Open teacher Gradebooks refresh draft calculations when assignment submissions or quiz attempts change (SQL step 55).
 - [x] Teacher dashboard refreshes join-request and pending-grading summaries from enrollment and grading Realtime events without replacing the dashboard with its loading skeleton (SQL steps 47 and 55).
+
+- [x] Teachers can edit question-bank entries they authored; published assessments and attempt history remain protected by the existing database lock.
