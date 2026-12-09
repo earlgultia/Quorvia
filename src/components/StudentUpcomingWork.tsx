@@ -24,10 +24,15 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
     const client = supabase
     if (!client) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     let active = true
-    const now = new Date()
-    const horizon = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+    let transitionTimer: number | undefined
+    let refreshing = false
+    let refreshQueued = false
 
     const load = async () => {
+      window.clearTimeout(transitionTimer)
+      const now = new Date()
+      const horizon = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+      setError('')
       const { data: classRows, error: classError } = await client.from('classes').select('id,name,section').order('name')
       if (classError) throw classError
       const classes = (classRows ?? []) as ClassRow[]
@@ -85,15 +90,36 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       }
       setItems(next.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 5))
       setLoading(false)
+      const transitionTimes = [
+        ...(assignments.data ?? []).flatMap(item => [new Date(item.assigned_at).getTime(), new Date(item.due_at).getTime()]),
+        ...(assessments.data ?? []).flatMap(item => [new Date(item.opens_at).getTime(), new Date(item.closes_at).getTime()]),
+      ].filter(timestamp => timestamp > now.getTime())
+      const nextTransition = Math.min(...transitionTimes)
+      if (Number.isFinite(nextTransition)) {
+        window.clearTimeout(transitionTimer)
+        transitionTimer = window.setTimeout(refresh, Math.min(2_147_000_000, Math.max(250, nextTransition - now.getTime() + 500)))
+      }
     }
 
-    void load().catch(loadError => {
-      if (!active) return
-      setError(loadError instanceof Error ? loadError.message : 'Could not load upcoming classwork.')
-      setItems([])
-      setLoading(false)
-    })
-    return () => { active = false }
+    const refresh = () => {
+      if (refreshing) { refreshQueued = true; return }
+      refreshing = true
+      void load().catch(loadError => {
+        if (!active) return
+        setError(loadError instanceof Error ? loadError.message : 'Could not load upcoming classwork.')
+        setItems([])
+        setLoading(false)
+      }).finally(() => {
+        refreshing = false
+        if (refreshQueued && active) { refreshQueued = false; refresh() }
+      })
+    }
+    const channel = client.channel(`student-upcoming-work-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, refresh)
+      .subscribe()
+    window.addEventListener('focus', refresh)
+    refresh()
+    return () => { active = false; window.clearTimeout(transitionTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [userId])
 
   return <section className="student-upcoming-panel"><header className="student-upcoming-heading"><div><span className="section-kicker">NEXT 30 DAYS</span><h2>Coming up</h2><p>Release dates, deadlines, and assessment windows from your classes.</p></div><span className="student-upcoming-mark"><CalendarClock size={19} /></span></header>

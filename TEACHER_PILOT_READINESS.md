@@ -3,7 +3,7 @@
 ## Current state
 
 - The web app production build passes locally.
-- Dashboard routes and classroom tabs load on demand; the initial shared entry is about 549 KB minified (159 KB gzipped), and the classroom route chunk is about 18 KB minified.
+- Dashboard routes and classroom tabs load on demand. Shared React, Supabase, Router, and icon dependencies now build as separate cacheable chunks; the app entry is about 50 KB minified and the classroom route chunk is about 15 KB. A cold load still downloads the required shared runtime chunks.
 - Core teacher and student workflows are implemented.
 - A live Supabase pilot is **not yet verified**. SQL deployment state, invitation email delivery, and camera/microphone behavior must be checked in the target project and on the test devices.
 
