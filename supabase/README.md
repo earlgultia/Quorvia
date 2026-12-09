@@ -63,6 +63,7 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 59. `59_private_assignment_drafts.sql` — stores a student's in-progress text/link response privately until assignment submission; run after step 11.
 60. `60_private_assignment_file_drafts.sql` — lets students keep an uploaded file in their private assignment draft; run after steps 11 and 59.
 61. `61_assignment_release_window.sql` — blocks assignment submissions and resubmissions until the scheduled availability time; drafts can still be prepared earlier.
+62. `62_teacher_assignment_drafts.sql` — allows teachers to save unpublished assignment drafts, prevents students submitting them, and avoids early alerts for scheduled work.
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 

@@ -16,6 +16,7 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Student calendar hides submitted assignments and assessments with no attempts remaining; each remaining item opens its matching classwork entry (no SQL change).
 - [x] Assignment release times are checked both before student submission and by a database trigger; students may prepare drafts before release (SQL step 61).
 - [ ] Apply SQL step 61 in Supabase to enforce scheduled assignment release times.
+- [ ] Apply SQL step 62 in Supabase after steps 11, 26, and 61 to enable teacher assignment drafts and server-side unpublished-submission protection.
 - [x] Student Calendar and Coming up show assignment release dates as Opens and deadlines as Due; calendar events open the exact assignment (no SQL change).
 - [x] Assignment submissions now stop early with a clear unavailable or late-policy message; the student list labels rejected-late work as closed (SQL step 61 remains the server-side enforcement).
 - [x] “Text, link, or file” assignments validate that at least one response is present before uploading a file or submitting (no SQL change).
@@ -180,3 +181,9 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher dashboard refreshes join-request and pending-grading summaries from enrollment and grading Realtime events without replacing the dashboard with its loading skeleton (SQL steps 47 and 55).
 
 - [x] Teachers can edit question-bank entries they authored; published assessments and attempt history remain protected by the existing database lock.
+
+- [x] Teachers can duplicate an assignment to reuse its instructions and grading settings; the copy receives fresh opening and due dates and must be reviewed before publishing.
+
+- [x] Teachers can save assignments privately as drafts, edit and discard drafts, then publish them to enrolled students; database guards reject submissions against unpublished drafts (SQL step 62).
+
+- [x] Teacher classwork separates saved assignment drafts from published and archived lists; switching views keeps the correct assignment selected and adjusts cleanly on mobile.

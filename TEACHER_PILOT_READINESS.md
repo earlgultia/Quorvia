@@ -46,6 +46,9 @@
 - [ ] Teacher shares a class material, posts a class update, and publishes an assignment; student receives the material alert, can read and submit work, then receives a returned-grade alert and opens the returned submission.
 - [ ] Confirm each returned assignment also appears in the student dashboard’s Recently returned list and opens the matching submission.
 - [ ] Teacher uses the assignment roster filters to review work needing grading, returned work, and missing submissions; verify the counts and CSV roster match the class.
+- [ ] Teacher duplicates an assignment, checks the copied details and fresh dates, then publishes it for the intended class.
+- [ ] Teacher saves an assignment draft, confirms it is visible only in the teacher view, publishes it, and confirms a student can then open and submit it.
+- [ ] Teacher switches among Drafts, Published assignments, and Archived assignments on a phone and desktop; each view shows only its matching work.
 - [ ] Student enters a text or link response, navigates away, reopens the assignment, and confirms the private draft restores; submit it and confirm the draft is cleared. Uploaded files should remain unselected until submission.
 - [ ] Student assignment list correctly labels open, scheduled, overdue, draft saved, submitted, and returned work.
 - [ ] Schedule an assignment for later; confirm students can prepare a draft but cannot submit or resubmit before its availability time, including through a direct API request.
