@@ -11,6 +11,8 @@ const configuredOrigin = (Deno.env.get('APP_ORIGIN') ?? '').trim()
 const appOrigin = (() => { try { return configuredOrigin ? new URL(configuredOrigin).origin : '' } catch { return '' } })()
 const corsHeaders = { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' }
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+const safeErrorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+  .replace(/(authorization|api[_ -]?secret|token)\s*[:=]\s*[^,\s]+/gi, '$1=[redacted]')
 
 function missingConfiguration(): string[] {
   return [
@@ -80,7 +82,19 @@ const handleRequest = async (request: Request): Promise<Response> => {
     if (existing) return reply({ error: 'A live class is already running. Reopen the room or end the current session first.' }, 409)
     session = { id: crypto.randomUUID(), room_name: `qv-${crypto.randomUUID()}` }
     try { await roomApi.createRoom({ name: session.room_name, emptyTimeout: 300, maxParticipants: 100 }) }
-    catch { return reply({ error: 'Could not create the video room. Check the LiveKit URL and API credentials.' }, 502) }
+    catch (cause) {
+      const detail = safeErrorMessage(cause)
+      const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
+      console.error('LiveKit createRoom failed', { status: status ?? 'unknown', message: detail })
+      const hint = status === '401' || status === '403'
+        ? 'LiveKit rejected authentication. Confirm the API key and secret are a matching pair from this same LiveKit project.'
+        : status === '404'
+          ? 'LiveKit could not find this project URL. Copy the WebSocket Project URL from that same LiveKit project.'
+          : status === '429'
+            ? 'LiveKit rate-limited room creation. Wait briefly and try again.'
+            : 'Check the LiveKit server URL and the function logs in Supabase Dashboard → Edge Functions → class-live-call → Logs.'
+      return reply({ error: `Could not create the video room${status ? ` (LiveKit HTTP ${status})` : ''}. ${hint}` }, 502)
+    }
     const { error: insertError } = await admin.from('class_live_sessions').insert({ id: session.id, class_id: classId, teacher_id: userId, room_name: session.room_name })
     if (insertError) { try { await roomApi.deleteRoom(session.room_name) } catch { /* best-effort room cleanup */ }; return reply({ error: insertError.code === '23505' ? 'Another live session was started at the same time. Refresh and join it.' : 'Could not save the live class session. Apply SQL step 78 and try again.' }, insertError.code === '23505' ? 409 : 500) }
   } else {
@@ -90,7 +104,12 @@ const handleRequest = async (request: Request): Promise<Response> => {
     if (!data) return reply({ error: 'The teacher has ended this live class.' }, 410)
     session = data
     if (mode === 'end') {
-      try { await roomApi.deleteRoom(session.room_name) } catch { return reply({ error: 'Could not disconnect participants. Check the LiveKit API credentials and try ending the class again.' }, 502) }
+      try { await roomApi.deleteRoom(session.room_name) } catch (cause) {
+        const detail = safeErrorMessage(cause)
+        const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
+        console.error('LiveKit deleteRoom failed', { status: status ?? 'unknown', message: detail })
+        return reply({ error: `Could not disconnect participants${status ? ` (LiveKit HTTP ${status})` : ''}. Check the LiveKit API key/secret pair and the function logs in Supabase Dashboard → Edge Functions → class-live-call → Logs.` }, 502)
+      }
       const { error: endError } = await admin.from('class_live_sessions').update({ ended_at: new Date().toISOString() }).eq('id', session.id).is('ended_at', null)
       if (endError) return reply({ error: 'The room was disconnected, but the session status could not be updated. Refresh the page.' }, 500)
       return reply({ ended: true })
