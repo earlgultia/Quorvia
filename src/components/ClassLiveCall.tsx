@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LiveKitRoom, RoomAudioRenderer, VideoConference, useRoomContext } from '@livekit/components-react'
 import { RoomEvent } from 'livekit-client'
-import { Hand, LoaderCircle, Maximize2, Minimize2, PartyPopper, Video, VideoOff } from 'lucide-react'
+import { Hand, LoaderCircle, LogOut, Maximize2, Minimize2, PartyPopper, Video, VideoOff } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import '@livekit/components-styles'
 import '../styles-live-class.css'
@@ -58,7 +58,7 @@ function ClassroomActions({ canEnd, onEnd, ending, expanded, onToggleExpanded }:
   return <div className="live-class-actions" aria-label="Live class interactions">
     <div className="live-class-quick-actions"><button type="button" aria-pressed={handRaised} aria-label={handRaised ? 'Lower hand' : 'Raise hand'} onClick={() => { const next = !handRaised; setHandRaised(next); void send({ kind: 'hand', raised: next }) }}><Hand size={16} /> {handRaised ? 'Lower hand' : 'Raise hand'}</button>{['👏', '👍', '❤️', '🎉'].map(emoji => <button className="live-class-emoji" key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => void send({ kind: 'reaction', emoji })}>{emoji}</button>)}{raisedHands.length > 0 && <span className="live-class-raised-count" aria-live="polite"><Hand size={14} /> {raisedHands.length} hand{raisedHands.length === 1 ? '' : 's'} raised</span>}</div>
     {reaction && <div className="live-class-reaction-pop" aria-live="polite"><PartyPopper size={19} /> {reaction}</div>}
-    <div className="live-class-utility-actions"><button className="live-class-fullscreen-button" type="button" aria-label={expanded ? 'Exit full screen' : 'Enter full screen'} title={expanded ? 'Exit full screen' : 'Enter full screen'} aria-pressed={expanded} onClick={onToggleExpanded}>{expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span>{expanded ? 'Exit full screen' : 'Full screen'}</span></button>{canEnd && <button className="live-class-end-button" type="button" disabled={ending} onClick={onEnd}>{ending ? <LoaderCircle className="spin" size={15} /> : <VideoOff size={15} />}{ending ? 'Ending class…' : 'End for everyone'}</button>}</div>
+    <div className="live-class-utility-actions"><button className="live-class-fullscreen-button" type="button" aria-label={expanded ? 'Exit full screen' : 'Enter full screen'} title={expanded ? 'Exit full screen' : 'Full screen'} aria-pressed={expanded} onClick={onToggleExpanded}>{expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}<span>{expanded ? 'Exit full screen' : 'Full screen'}</span></button><button className="live-class-leave-button" type="button" aria-label="Leave live class" onClick={() => void room.disconnect()}><LogOut size={15} /><span>Leave</span></button>{canEnd && <button className="live-class-end-button" type="button" disabled={ending} onClick={onEnd}>{ending ? <LoaderCircle className="spin" size={15} /> : <VideoOff size={15} />}<span className="live-class-end-long">{ending ? 'Ending class…' : 'End for everyone'}</span><span className="live-class-end-short">{ending ? 'Ending…' : 'End class'}</span></button>}</div>
     {interactionError && <span className="live-class-interaction-error" role="status">{interactionError}</span>}
   </div>
 }
@@ -90,6 +90,15 @@ export function ClassLiveCall({ classId, role, className }: Props) {
         await shell.requestFullscreen()
         nativeFullscreenRef.current = document.fullscreenElement === shell
       } catch { nativeFullscreenRef.current = false }
+    }
+  }
+
+  const exitCallFullscreen = async () => {
+    setExpanded(false)
+    const shouldExitNativeFullscreen = nativeFullscreenRef.current && document.fullscreenElement === roomShellRef.current
+    nativeFullscreenRef.current = false
+    if (shouldExitNativeFullscreen) {
+      try { await document.exitFullscreen() } catch { /* CSS fallback below still restores the page. */ }
     }
   }
 
@@ -155,7 +164,8 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode: 'end', classId, sessionId: session.id } })
     setEnding(false)
     if (invokeError || data?.error) { setError(data?.error || await describeFunctionFailure(invokeError)); return }
-    setExpanded(false); setConnection(null); setSession(null); setNotice('The live class ended. Everyone was disconnected.')
+    await exitCallFullscreen()
+    setConnection(null); setSession(null); setNotice('The live class ended. Everyone was disconnected.')
   }
 
   useEffect(() => {
@@ -170,7 +180,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
   return <section className="class-live-panel">
     <header className="class-live-heading"><span className="class-live-icon"><Video size={19} /></span><div><span className="section-kicker">LIVE CLASSROOM</span><h2>{className}</h2><p>{session ? `Live since ${new Date(session.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Meet with your enrolled students in a private video room.'}</p></div>{session && <span className="class-live-badge"><i /> LIVE</span>}</header>
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
-    {!loadComplete ? <div className="live-class-empty"><LoaderCircle className="spin" size={20} /> Checking room status…</div> : connection ? <div ref={roomShellRef} className={`live-class-room-shell${expanded ? ' is-expanded' : ''}`}><LiveKitRoom token={connection.token} serverUrl={connection.serverUrl} connect audio video onDisconnected={() => { setExpanded(false); setConnection(null); void refresh() }} data-lk-theme="default" className="live-class-room"><ClassroomActions canEnd={isTeacher} onEnd={() => void endForEveryone()} ending={ending} expanded={expanded} onToggleExpanded={() => void toggleExpanded()} /><VideoConference /><RoomAudioRenderer /></LiveKitRoom></div> : session ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Your class is live</strong><p>{isTeacher ? 'Rejoin the room or end the call for everyone.' : 'Your teacher is waiting. Join the room when you are ready.'}</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('join', session)}>{busy ? <><LoaderCircle className="spin" size={15} /> Connecting…</> : <><Video size={15} /> {isTeacher ? 'Join live room' : 'Join class'}</>}</button>{isTeacher && <button className="live-class-end-button" type="button" disabled={ending} onClick={() => void endForEveryone()}><VideoOff size={15} /> End for everyone</button>}</div> : isTeacher ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Start an online class</strong><p>Enrolled students receive a notification and can join this class room.</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('start')}>{busy ? <><LoaderCircle className="spin" size={15} /> Starting…</> : <><Video size={15} /> Start live class</>}</button></div> : <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>No live class right now</strong><p>You'll get a notification here when your teacher starts a call.</p></div></div>}
+    {!loadComplete ? <div className="live-class-empty"><LoaderCircle className="spin" size={20} /> Checking room status…</div> : connection ? <div ref={roomShellRef} className={`live-class-room-shell${expanded ? ' is-expanded' : ''}`}><LiveKitRoom token={connection.token} serverUrl={connection.serverUrl} connect audio video onDisconnected={() => { void exitCallFullscreen(); setConnection(null); void refresh() }} data-lk-theme="default" className="live-class-room"><ClassroomActions canEnd={isTeacher} onEnd={() => void endForEveryone()} ending={ending} expanded={expanded} onToggleExpanded={() => void toggleExpanded()} /><VideoConference /><RoomAudioRenderer /></LiveKitRoom></div> : session ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Your class is live</strong><p>{isTeacher ? 'Rejoin the room or end the call for everyone.' : 'Your teacher is waiting. Join the room when you are ready.'}</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('join', session)}>{busy ? <><LoaderCircle className="spin" size={15} /> Connecting…</> : <><Video size={15} /> {isTeacher ? 'Join live room' : 'Join class'}</>}</button>{isTeacher && <button className="live-class-end-button" type="button" disabled={ending} onClick={() => void endForEveryone()}><VideoOff size={15} /> End for everyone</button>}</div> : isTeacher ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Start an online class</strong><p>Enrolled students receive a notification and can join this class room.</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('start')}>{busy ? <><LoaderCircle className="spin" size={15} /> Starting…</> : <><Video size={15} /> Start live class</>}</button></div> : <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>No live class right now</strong><p>You'll get a notification here when your teacher starts a call.</p></div></div>}
     <p className="live-class-privacy-note">Camera and microphone start only after you choose to join and grant browser permission. In-call chat, reactions, hand raises, and screen sharing are available in the room.</p>
   </section>
 }
