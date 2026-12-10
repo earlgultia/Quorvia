@@ -8,6 +8,8 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Profile-picture updates are limited to once every 15 days; account deletion removes stored avatar files after the updated `delete-account` function is deployed.
 - [x] Teacher classwork and quiz/exam authoring use responsive modal flows for mobile and desktop.
 - [x] Teacher reports include date-filtered attendance and class-scoped published grade snapshots with CSV export (SQL step 58).
+- [x] Teacher attendance reports refresh immediately when a session is finalized, with quiet polling and focus refresh retained as fallbacks (SQL step 72).
+- [x] Open teacher reports quietly recheck attendance and published-grade data every 30 seconds and when the tab regains focus; current rows remain visible during refresh (no SQL change).
 - [ ] Apply SQL step 58 in Supabase before using the published-grade report.
 - [x] Student text and link assignment responses save privately as drafts and are cleared after successful submission (SQL step 59).
 - [ ] Apply SQL step 59 in Supabase to enable private assignment drafts.
@@ -23,6 +25,8 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [ ] Apply SQL step 66 after steps 19 and 26 to deliver attendance results to students when their teacher ends a session; realtime also requires step 43.
 - [x] Scheduled quiz/exam alerts are withheld until their open time and caught up when a student notification feed loads (SQL step 67).
 - [ ] Apply SQL step 67 after steps 26, 64, and 65 to enable scheduled quiz/exam alert timing; realtime delivery also needs step 43.
+- [x] Open teacher and student calendars refresh when classwork or enrollment changes arrive (SQL step 68; focus refresh is a fallback).
+- [ ] Apply SQL step 68 after steps 43 and 47 to publish assignment/quiz schedule changes for Realtime calendar refresh.
 - [x] Student Calendar and Coming up show assignment release dates as Opens and deadlines as Due; calendar events open the exact assignment (no SQL change).
 - [x] Assignment submissions now stop early with a clear unavailable or late-policy message; the student list labels rejected-late work as closed (SQL step 61 remains the server-side enforcement).
 - [x] “Text, link, or file” assignments validate that at least one response is present before uploading a file or submitting (no SQL change).
@@ -32,6 +36,7 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Landing, login, and student signup pages use pointer tilt, layered card motion, and ambient 3D rings, with reduced-motion and touch-friendly behavior.
 - [x] Student dashboard lists recent returned assignment scores and opens the exact returned submission; return notifications refresh the list in realtime (uses existing SQL step 43 and return notifications from step 51).
 - [ ] Pilot verification with real Supabase accounts and Android/iOS devices is pending; see `TEACHER_PILOT_READINESS.md` for the current checklist.
+- [x] Added a read-only Supabase preflight query for later pilot SQL objects and Realtime publication entries (SQL helper step 77); it reports missing setup without changing the project.
 
 ## Phase 1 — Foundation
 
@@ -94,9 +99,15 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [ ] Phase 5 remaining: apply SQL step 41, add TURN for restrictive networks, and verify camera/microphone flows with student and teacher accounts on Android/iOS/web.
 - [x] Phase 6 started: timed attendance sessions with rotating check-in codes, QR check-in links, enrollment checks, rate limits, and teacher attendance views (SQL step 19).
 - [x] Phase 6: completed-session present/absent reports, date filtering, summary totals, and CSV export (SQL step 20).
+- [x] Teacher attendance roster refreshes immediately as students check in, with slower polling retained as a fallback (SQL step 70).
+- [ ] Apply SQL step 70 after step 19 to enable secured attendance roster Realtime.
+- [x] Open student and teacher Attendance tabs refresh immediately when a session starts or closes; student access exposes only minimal session metadata (SQL step 72).
+- [ ] Apply SQL step 72 after steps 19, 37, and 70 to enable attendance session Realtime.
 - [x] Phase 6: teacher and super-admin attendance summaries by configured grading period, with session totals, present/absent totals, and attendance rate (SQL step 27).
 - [x] Phase 6: students can filter and export private class attendance history, including absences only after joining the class (SQL step 30).
 - [x] Phase 6: student dashboard summarizes attendance across currently enrolled classes, with present/absent totals, rate, and latest session (SQL step 31).
+- [x] Student dashboard grade and attendance snapshots refresh when grade-release or attendance-result notifications arrive (SQL steps 26, 43, and 66).
+- [x] Open student class attendance history refreshes when the teacher finalizes a session (SQL steps 43 and 66).
 - [ ] Phase 6 remaining: broader reporting refinements.
 - [x] Phase 7 started: class-wide weighted assignment/assessment gradebook, school grade-band calculations, and private teacher-published grade snapshots (SQL step 21).
 - [x] Phase 7: assign work to academic grading periods and calculate, publish, and view period-specific grades; retain an all-period gradebook view (SQL step 22).
@@ -114,6 +125,8 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Phase 8: students can print the currently filtered academic records or save them as PDF, alongside CSV export.
 - [ ] Phase 8 remaining: broader student portal refinements.
 - [x] Phase 9 started: teachers have a cross-class attendance report with date filters, status summaries, and CSV export (uses SQL step 20).
+- [x] Teacher attendance reports can filter records by present/absent status or student name/ID; CSV export follows the active filters (no SQL change).
+- [x] Teacher published-grade reports can filter passing results and search by student name/ID; grade CSV export follows the active filters (no SQL change).
 - [x] Phase 9: active super admins can review attendance records across school classes (SQL step 25).
 - [x] Phase 9: students receive in-app alerts for class posts, assignments, quizzes/exams, and published grades (SQL step 26).
 - [x] Phase 9 hardening: notification read access is limited to the owning account, scheduled assignments do not alert early, and notification load failures have a retry state.
@@ -152,6 +165,14 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 
 
 - [x] Teachers can review each submitted multiple-choice, true/false, multiple-select, and numeric response with correctness, points, and the correct answer; written answers remain teacher-graded.
+- [x] Teachers can duplicate a saved question bank entry to make a fresh editable variant without changing questions used by existing assessments (no SQL change).
+- [x] Teachers can copy a question bank entry into another class they own; the copy is independent and starts under General so class-specific topics are never mismatched (no SQL change).
+- [x] Teacher subject deletion uses an in-app mobile-friendly confirmation and explains that linked classes and records remain (no SQL change).
+- [x] Discarding an unpublished quiz or exam draft requires a clear in-app confirmation before permanent removal (no SQL change).
+- [x] Closing/reopening assessments and releasing/hiding student answer reviews use in-app confirmations that explain their effect (no SQL change).
+- [x] Discarding an unpublished assignment draft uses a named in-app confirmation before permanent deletion (no SQL change).
+- [x] Closing or reopening a published assignment uses an in-app confirmation that explains submission and due-date effects (no SQL change).
+- [x] Students confirm before deleting a saved assignment response draft and its private uploaded file (no SQL change).
 - [x] Assignment grading roster filters students by work needing grading, returned work, and missing submissions (no SQL change).
 - [x] Student assignment list shows submitted, returned, saved-draft, scheduled, overdue, and open statuses (no SQL change).
 - [x] Student dashboard upcoming work hides submitted assignments and assessments with no attempts remaining; each item deep-links to its matching classwork entry (no SQL change).
@@ -166,6 +187,16 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher first-use dashboard guides new teachers through adding a subject, creating a class, and sharing the enrollment code; mobile actions stack cleanly (no SQL change).
 - [x] Teacher subject library offers a responsive next-step link to class creation after the first subject is saved, and loading labels render cleanly.
 - [x] Teachers can approve or decline pending student enrollment requests from the class People tab; requests show Student ID and adapt to narrow screens.
+- [x] Assigned teachers can remove an enrolled student from their class; the action preserves the account/work, is audited, and notifies the student (SQL step 73).
+- [ ] Apply SQL step 73 after steps 6, 26, and 37 to enable teacher roster removals.
+- [x] Student My Classes retains a private status entry after leaving or being removed and explains how to request access again (SQL step 74).
+- [ ] Apply SQL step 74 after steps 6, 48, and 73 to enable removed-enrollment status history.
+- [x] Open student class grade views and Academic Records refresh published grades from Realtime, with a quiet foreground refresh fallback (SQL step 75).
+- [ ] Apply SQL step 75 after steps 21, 22, and 36 to enable private student grade Realtime access.
+- [x] Teacher class gradebooks and Reports refresh published-grade snapshots from Realtime (SQL step 76).
+- [ ] Apply SQL step 76 after steps 21, 22, and 36 to enable teacher grade Realtime access for owned classes.
+- [x] Teacher dashboard quietly refreshes its summary when returning to the foreground to recover changes missed while suspended (no SQL change).
+- [x] Teacher dashboard surfaces the next flow action for an active empty class (share/join requests) and for a class with students but no classwork (publish a first activity); it hides the prompt when a review queue needs attention.
 - [x] Student classes page refreshes on reviewed enrollment changes and routes enrollment decision notifications back to classes; SQL step 47 sends approval/decline alerts and enables enrollment realtime.
 - [x] Students can review pending and declined class enrollment requests from My Classes; SQL step 48 returns only the signed-in student's request statuses.
 - [x] Teacher class People tab refreshes its roster and join-request queue from Realtime when class enrollments change (requires SQL step 47).
@@ -199,6 +230,17 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Open classwork refreshes published assignments and returned grades for students, and new submissions for teachers, from class-scoped Realtime notifications without a loading skeleton (SQL steps 42 and 43). Classwork also refreshes quietly on tab focus/visibility to recover missed events.
 - [x] Student notification feeds catch up alerts for scheduled assignments after their release time; no alert is generated early (SQL step 65).
 - [x] When a teacher ends attendance, enrolled students receive private present/absent alerts that open the class Attendance tab (SQL step 66).
+- [x] Attendance-result alerts exclude students who enrolled after the session began (SQL step 69).
+- [ ] Apply SQL step 69 after steps 19, 26, and 66 to enforce the enrollment-time cutoff in Supabase.
+- [x] Attendance check-in rejects students who enrolled after the session began, matching their history and result notifications (SQL step 71).
+- [ ] Apply SQL step 71 after steps 19 and 37 to enforce the enrollment-time check-in cutoff in Supabase.
 - [x] Scheduled quizzes and exams do not send early alerts; students who open notifications after release receive a catch-up alert (SQL step 67).
+- [x] Open calendars refresh without a loading skeleton when class assignments, quizzes, or enrollments change (SQL step 68).
+- [x] Student calendars also remove submitted assignments and exhausted assessments in realtime (SQL step 55).
 - [x] Released student assessment reviews show authored question explanations alongside their answers and scores; the server RPC exposes them only after teacher release (SQL step 63).
 - [x] Students can discard a private assignment response draft and remove its private uploaded file without affecting submitted work (no SQL change).
+- [x] Added class-scoped live video rooms: assigned teachers start/end, active enrolled students receive in-app alerts and join, and calls include room chat, reactions, hand raising, camera/mic, and screen sharing (SQL step 78 plus LiveKit Cloud configuration required).
+- [ ] Apply SQL step 78 and configure/deploy the `class-live-call` Edge Function with LiveKit Cloud secrets before enabling live calls in production.
+- [x] Three persistent assessment flags now lock the attempt without submitting it, preserve saved answers, notify the assigned teacher, and allow a one-use continuation code (SQL step 79).
+- [x] Students have a **Take Exam** page to request a missed closed exam and redeem a teacher-issued one-use code; teachers review requests from the class quiz/exam list (SQL step 79).
+- [ ] Apply SQL step 79 after steps 6, 12, 13, 18, 26, 34, 37, 41, and 43, then deploy the updated web app before pilot use.

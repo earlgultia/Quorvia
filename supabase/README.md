@@ -69,6 +69,18 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 65. `65_scheduled_assignment_notifications.sql` — catches up student alerts after a scheduled assignment opens, without sending alerts before its release time (run after steps 11 and 26).
 66. `66_attendance_result_notifications.sql` — sends each enrolled student a private present/absent alert when the teacher ends attendance (run after steps 19 and 26; realtime also needs step 43).
 67. `67_scheduled_assessment_notifications.sql` — prevents early quiz/exam alerts and catches up the alert after the opening time when a student notification feed loads (run after steps 26, 64, and 65).
+68. `68_realtime_class_schedule.sql` — publishes assignments and quizzes to Realtime so open calendars refresh as class schedules change (run after steps 43 and 47).
+69. `69_attendance_enrollment_cutoff.sql` — limits finalized attendance alerts to students enrolled when that session began (run after steps 19, 26, and 66).
+70. `70_realtime_attendance_roster.sql` — lets an assigned teacher see check-ins for their own classes and refreshes the open roster immediately (run after step 19).
+71. `71_attendance_enrollment_checkin_cutoff.sql` — requires students to have been enrolled when the session began before checking in (run after steps 19 and 37).
+72. `72_realtime_attendance_sessions.sql` — refreshes the open Attendance tab immediately when a session starts or closes (run after steps 19, 37, and 70).
+73. `73_teacher_remove_class_student.sql` — lets the assigned teacher remove a student from their class, records the action, and alerts the student (run after steps 6, 26, and 37).
+74. `74_student_removed_class_status.sql` — shows students whether they left a class or were removed by their teacher, with rejoin guidance (run after steps 6, 48, and 73).
+75. `75_realtime_student_published_grades.sql` — lets an enrolled student receive Realtime grade-publication updates for only their own grade rows (run after steps 21, 22, and 36).
+76. `76_realtime_teacher_published_grades.sql` — lets assigned teachers receive Realtime grade-publication updates for their own classes (run after steps 21, 22, and 36).
+77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, and grade SQL objects, including replacement-function logic and Realtime publication entries. Run it in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations or prove account/device behavior.
+78. `78_live_class_rooms.sql` — creates teacher-started, class-scoped live video room state and notifies enrolled students when a teacher starts a live class.
+79. `79_exam_access_and_proctor_lock.sql` — records proctor flags per attempt, locks rather than auto-submits at three flags, lets the assigned teacher issue a single-use continuation code, and adds student missed-exam requests with teacher-issued single-use exam codes.
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 
@@ -77,6 +89,8 @@ For student answer review, apply SQL step 45. In each published quiz or exam, th
 Apply SQL step 46 after step 45 and notification step 26 to send students an in-app assessment notification when answer review is released.
 
 Apply SQL step 47 after steps 26, 37, and 43 so students receive enrollment decision alerts and their open class list updates as soon as a request is reviewed.
+
+Apply SQL step 79 after steps 6, 12, 13, 18, 26, 34, 37, 41, and 43. At three recorded proctor flags, the in-progress exam is locked and saved answers are preserved; it is not automatically submitted. The assigned teacher reviews the flags and can issue a one-use code, which expires after 30 minutes. Students can request a missed, closed exam from **Take Exam**; the assigned teacher reviews the request and can issue a separate one-use code. Proctor flags are automated signals and may be inaccurate, so teachers should review their context. The feature requires HTTPS and the browser camera/microphone permission for its existing live-proctoring flow.
 
 Apply SQL step 48 after steps 37 and 47 to display pending and declined class requests in the student's My Classes page. It returns only the signed-in student's requests.
 
@@ -105,6 +119,27 @@ Apply step 59 after step 11 to let students privately save and resume text or li
 Apply step 60 after steps 11 and 59 to keep selected assignment files in the same private bucket until submission. The student can read their own draft file; teachers cannot read it until submission. Redeploy `delete-account` after step 60 so account cleanup also removes saved draft files.
 
 Apply SQL step 67 after steps 26, 64, and 65 so scheduled quizzes and exams notify students only after they open. The notification feed runs the catch-up RPC; realtime delivery also requires step 43.
+
+Apply SQL step 68 after steps 43 and 47 to refresh calendars immediately when class assignments, quizzes, or enrollment changes arrive. Row-level security limits Realtime rows to the user's classes.
+
+Apply SQL step 69 after steps 19, 26, and 66 so students who enroll after an attendance session starts are not sent an absent result for that earlier session.
+
+Apply SQL step 70 after step 19 so a teacher's open attendance roster refreshes as students check in. The read grant is protected by RLS and exposes check-in rows only to the active teacher assigned to that class. The policy can resolve a session's class through a limited grant to the session ID and class ID only; the secret and other session details remain RPC-only. If you already applied an earlier copy of step 70, rerun the updated file to add this supporting policy.
+
+Apply SQL step 71 after steps 19 and 37 so only students already enrolled when attendance started can check in; this matches the attendance history and result-notification rules.
+
+Apply SQL step 72 after steps 19, 37, and 70 so open Attendance tabs receive session start and close events. Realtime exposes only session and class IDs; session secrets remain available only through the checked attendance RPC.
+
+Apply SQL step 73 after steps 6, 26, and 37 so a teacher can remove an enrolled student from their own class. This removes only class enrollment, preserves the student account and prior work, writes an audit event, and notifies the student.
+
+Apply SQL step 74 after steps 6, 48, and 73 so the student's My Classes page can distinguish teacher removal from a student leaving and show how to request access again.
+
+Apply SQL step 78 after steps 2, 3, 4, 26, and 47 to add teacher-started class video rooms, student join notifications, and realtime room status. Calls use LiveKit Cloud for group video, audio, chat, reactions, raised hands, and screen sharing. Create a LiveKit Cloud project, then configure and deploy the server function from the repository root:
+
+    npx supabase secrets set LIVEKIT_URL=wss://YOUR_PROJECT.livekit.cloud LIVEKIT_API_KEY=YOUR_API_KEY LIVEKIT_API_SECRET=YOUR_API_SECRET
+    npx supabase functions deploy class-live-call
+
+The function also uses the existing `APP_ORIGIN` and Supabase function runtime secrets. Keep the LiveKit API secret in Supabase secrets; never add it to `.env` or browser code. In each subject, the teacher can open its associated class's Live class room. Students receive a notification when the teacher starts and can join from that class. Only active enrolled students and the assigned teacher are issued room tokens. Ending the session deletes the LiveKit room and disconnects everyone.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

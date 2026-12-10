@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardCheck, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
 import './styles.css'
+import './styles-exam.css'
 
 const AuthScreen = lazy(() => import('./components/AuthScreen').then(module => ({ default: module.AuthScreen })))
 const LandingPage = lazy(() => import('./components/LandingPage').then(module => ({ default: module.LandingPage })))
@@ -25,6 +26,7 @@ const TeacherDashboard = lazy(() => import('./components/TeacherDashboard').then
 const TeacherSubjectsPage = lazy(() => import('./components/TeacherSubjectsPage').then(module => ({ default: module.TeacherSubjectsPage })))
 const ClassroomPage = lazy(() => import('./components/ClassroomPage').then(module => ({ default: module.ClassroomPage })))
 const HelpGuidesPage = lazy(() => import('./components/HelpGuidesPage').then(module => ({ default: module.HelpGuidesPage })))
+const TakeExamPage = lazy(() => import('./components/TakeExamPage').then(module => ({ default: module.TakeExamPage })))
 
 type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean; avatar_url: string | null; avatar_updated_at: string | null }
 
@@ -210,6 +212,7 @@ export function App() {
         </> : <>
           {profile.role === 'teacher' && <NavLink to="/subjects" onClick={() => setMenuOpen(false)}><BookOpen size={18} />Subjects</NavLink>}
           <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
+          {profile.role === 'student' && <NavLink to="/take-exam" onClick={() => setMenuOpen(false)}><ClipboardCheck size={18} />Take Exam</NavLink>}
           <NavLink to="/calendar" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
           <NavLink to="/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
         </>}
@@ -224,6 +227,7 @@ export function App() {
         <Route path="/help" element={<HelpGuidesPage role={profile.role} />} />
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
         <Route path="/classes" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <ClassesPage profile={profile} />} />
+        <Route path="/take-exam" element={profile.role === 'student' ? <TakeExamPage userId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/subjects" element={profile.role === 'teacher' ? <TeacherSubjectsPage userId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/calendar" element={profile.role === 'super_admin' ? <Navigate to="/" replace /> : <CalendarPage userId={profile.id} role={profile.role} />} />
         <Route path="/reports" element={profile.role === 'student' ? <AcademicRecordsPage userId={profile.id} /> : profile.role === 'teacher' ? <TeacherReportsPage userId={profile.id} /> : <Navigate to="/" replace />} />

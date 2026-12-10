@@ -91,7 +91,8 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
     }
     const channel = client.channel(`student-returned-grades-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => {
-        if ((payload.new as { event_key?: string }).event_key?.startsWith('assignment-return:')) refresh()
+        const eventKey = (payload.new as { event_key?: string }).event_key ?? ''
+        if (eventKey.startsWith('assignment-return:') || eventKey.startsWith('grade:')) refresh()
       })
       .subscribe()
     window.addEventListener('focus', refresh)

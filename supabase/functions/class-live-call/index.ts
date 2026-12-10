@@ -1,0 +1,83 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { AccessToken, RoomServiceClient } from 'https://esm.sh/livekit-server-sdk@2.20.1'
+
+const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+const livekitUrl = (Deno.env.get('LIVEKIT_URL') ?? '').trim()
+const livekitKey = Deno.env.get('LIVEKIT_API_KEY') ?? ''
+const livekitSecret = Deno.env.get('LIVEKIT_API_SECRET') ?? ''
+const configuredOrigin = (Deno.env.get('APP_ORIGIN') ?? '').trim()
+const appOrigin = (() => { try { return configuredOrigin ? new URL(configuredOrigin).origin : '' } catch { return '' } })()
+const corsHeaders = { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' }
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+
+Deno.serve(async request => {
+  if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
+  if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
+  if (!supabaseUrl || !anonKey || !serviceRoleKey || !livekitUrl || !livekitKey || !livekitSecret || !appOrigin) return reply({ error: 'Live class server setup is incomplete. Ask the project owner to configure the LiveKit secrets.' }, 503)
+  if (request.headers.get('origin') !== appOrigin) return reply({ error: 'Origin not allowed.' }, 403)
+
+  const bearer = request.headers.get('Authorization') ?? ''
+  const jwt = bearer.startsWith('Bearer ') ? bearer.slice(7) : ''
+  if (!jwt) return reply({ error: 'Sign in before joining a live class.' }, 401)
+  const caller = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
+  const { data: authData, error: authError } = await caller.auth.getUser(jwt)
+  if (authError || !authData.user) return reply({ error: 'Your session could not be verified. Sign in again.' }, 401)
+  const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+
+  let input: Record<string, unknown>
+  try { const body: unknown = await request.json(); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error(); input = body as Record<string, unknown> }
+  catch { return reply({ error: 'The live class request is invalid.' }, 400) }
+  const mode = input.mode
+  const classId = typeof input.classId === 'string' ? input.classId : ''
+  const sessionId = typeof input.sessionId === 'string' ? input.sessionId : ''
+  if (!['start', 'join', 'end'].includes(String(mode)) || !classId) return reply({ error: 'Choose a valid class action.' }, 400)
+
+  const userId = authData.user.id
+  const [{ data: profile, error: profileError }, { data: classroom, error: classError }] = await Promise.all([
+    admin.from('profiles').select('role,is_active').eq('id', userId).maybeSingle(),
+    admin.from('classes').select('id,teacher_id,is_active,archived_at').eq('id', classId).maybeSingle(),
+  ])
+  if (profileError || classError) return reply({ error: 'Could not verify your class access.' }, 500)
+  if (!profile?.is_active || !classroom?.is_active || classroom.archived_at) return reply({ error: 'This account or class is not active.' }, 403)
+  const isTeacher = profile.role === 'teacher' && classroom.teacher_id === userId
+  if (mode === 'start' || mode === 'end') {
+    if (!isTeacher) return reply({ error: 'Only the teacher assigned to this class can manage its live room.' }, 403)
+  } else if (!isTeacher && profile.role !== 'student') return reply({ error: 'Only an enrolled student or the assigned teacher can join this room.' }, 403)
+
+  if (mode === 'join') {
+    const { data: enrollment, error } = await admin.from('class_enrollments').select('id').eq('class_id', classId).eq('student_id', userId).eq('status', 'enrolled').maybeSingle()
+    if (error) return reply({ error: 'Could not verify class enrollment.' }, 500)
+    if (!isTeacher && !enrollment) return reply({ error: 'You must be enrolled in this class to join its live room.' }, 403)
+  }
+
+  const roomApi = new RoomServiceClient(livekitUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), livekitKey, livekitSecret)
+  let session: { id: string; room_name: string }
+  if (mode === 'start') {
+    const { data: existing, error: findError } = await admin.from('class_live_sessions').select('id,room_name').eq('class_id', classId).is('ended_at', null).maybeSingle()
+    if (findError) return reply({ error: 'Could not check the current class session. Apply SQL step 78.' }, 500)
+    if (existing) return reply({ error: 'A live class is already running. Reopen the room or end the current session first.' }, 409)
+    session = { id: crypto.randomUUID(), room_name: `qv-${crypto.randomUUID()}` }
+    try { await roomApi.createRoom({ name: session.room_name, emptyTimeout: 300, maxParticipants: 100 }) }
+    catch { return reply({ error: 'Could not create the video room. Check the LiveKit URL and API credentials.' }, 502) }
+    const { error: insertError } = await admin.from('class_live_sessions').insert({ id: session.id, class_id: classId, teacher_id: userId, room_name: session.room_name })
+    if (insertError) { try { await roomApi.deleteRoom(session.room_name) } catch { /* best-effort room cleanup */ }; return reply({ error: insertError.code === '23505' ? 'Another live session was started at the same time. Refresh and join it.' : 'Could not save the live class session. Apply SQL step 78 and try again.' }, insertError.code === '23505' ? 409 : 500) }
+  } else {
+    if (!sessionId) return reply({ error: 'This live class session is no longer available.' }, 400)
+    const { data, error } = await admin.from('class_live_sessions').select('id,room_name').eq('id', sessionId).eq('class_id', classId).is('ended_at', null).maybeSingle()
+    if (error) return reply({ error: 'Could not check the live class session. Apply SQL step 78.' }, 500)
+    if (!data) return reply({ error: 'The teacher has ended this live class.' }, 410)
+    session = data
+    if (mode === 'end') {
+      try { await roomApi.deleteRoom(session.room_name) } catch { return reply({ error: 'Could not disconnect participants. Check the LiveKit API credentials and try ending the class again.' }, 502) }
+      const { error: endError } = await admin.from('class_live_sessions').update({ ended_at: new Date().toISOString() }).eq('id', session.id).is('ended_at', null)
+      if (endError) return reply({ error: 'The room was disconnected, but the session status could not be updated. Refresh the page.' }, 500)
+      return reply({ ended: true })
+    }
+  }
+
+  const access = new AccessToken(livekitKey, livekitSecret, { identity: userId, name: isTeacher ? 'Teacher' : 'Student', ttl: '10m' })
+  access.addGrant({ roomJoin: true, room: session.room_name, canPublish: true, canSubscribe: true, canPublishData: true, roomAdmin: isTeacher })
+  return reply({ token: await access.toJwt(), serverUrl: livekitUrl, sessionId: session.id })
+})

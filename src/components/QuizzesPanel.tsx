@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
-import { ArrowDown, ArrowUp, CheckCircle2, CircleHelp, Clock3, Download, Eye, Plus, RotateCcw, Send, ShieldCheck, SquarePen, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, CheckCircle2, CircleHelp, Clock3, Copy, Download, Eye, KeyRound, Plus, RotateCcw, Send, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 import { QuizProctoring } from './QuizProctoring'
 
 type Topic = { id: string; name: string }
+type TeacherClass = { id: string; name: string; section: string | null }
 type Question = { id: string; class_id: string; topic_id: string | null; author_id: string; question_type: 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric'; prompt: string; options: string[] | null; answer_index: number | null; answer_indices: number[] | null; explanation: string; expected_response: string; numeric_tolerance: number; auto_grade_exact: boolean; points: number }
 type Quiz = { id: string; class_id: string; activity_type: 'quiz' | 'exam'; topic_id: string | null; grading_period_id: string | null; author_id: string; title: string; instructions: string; opens_at: string; closes_at: string; time_limit_minutes: number; attempts_allowed: number; shuffle_questions: boolean; published_at: string | null; archived_at: string | null; results_released_at: string | null }
-type Attempt = { id: string; quiz_id: string; student_id: string; attempt_number: number; status: 'in_progress' | 'needs_grading' | 'submitted' | 'expired'; started_at: string; ends_at: string; submitted_at: string | null; score: number | null; max_score: number; time_expired: boolean }
+type Attempt = { id: string; quiz_id: string; student_id: string; attempt_number: number; status: 'in_progress' | 'needs_grading' | 'submitted' | 'expired'; started_at: string; ends_at: string; submitted_at: string | null; score: number | null; max_score: number; time_expired: boolean; proctor_flag_count?: number; proctor_locked_at?: string | null; proctor_remaining_seconds?: number | null }
+type MissedExamRequest = { id: string; quiz_id: string; class_id: string; student_id: string; reason: string; status: 'pending' | 'code_issued' | 'declined' | 'completed'; created_at: string }
+type ProctorFlag = { id: string; attempt_id: string; flag_code: string; message: string; created_at: string }
 type StudentProfile = { id: string; first_name: string; middle_name: string | null; last_name: string; student_number: string | null }
 type SafeQuestion = { question_id: string; question_type: 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric'; prompt: string; options: string[] | null; points: number; position: number; selected_index: number | null; selected_indices: number[] | null; response_text: string | null }
 type SubmitResult = { status: 'submitted' | 'needs_grading' | 'expired'; score: number; max_score: number; answered?: number; pending_manual?: number; time_expired?: boolean }
@@ -20,7 +23,8 @@ type StudentAttemptReview = { released: boolean; released_at: string | null; que
 type AssessmentPreview = { title: string; activity: 'quiz' | 'exam'; instructions: string; timeLimit: string; attempts: string; shuffled: boolean; questions: Question[] }
 const questionFields = 'id,class_id,topic_id,author_id,question_type,prompt,options,answer_index,answer_indices,explanation,expected_response,numeric_tolerance,auto_grade_exact,points'
 const quizFields = 'id,class_id,activity_type,topic_id,grading_period_id,author_id,title,instructions,opens_at,closes_at,time_limit_minutes,attempts_allowed,shuffle_questions,published_at,archived_at,results_released_at'
-const attemptFields = 'id,quiz_id,student_id,attempt_number,status,started_at,ends_at,submitted_at,score,max_score,time_expired'
+const attemptFields = 'id,quiz_id,student_id,attempt_number,status,started_at,ends_at,submitted_at,score,max_score,time_expired,proctor_flag_count,proctor_locked_at,proctor_remaining_seconds'
+const legacyAttemptFields = 'id,quiz_id,student_id,attempt_number,status,started_at,ends_at,submitted_at,score,max_score,time_expired'
 const localDateTime = (value: Date) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
 export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: string; userId: string; topics: Topic[]; canManage: boolean }) {
@@ -28,14 +32,18 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const notificationFocus = new URLSearchParams(location.search).get('focus')
   const notificationAttempt = new URLSearchParams(location.search).get('attempt')
   const notificationQuiz = new URLSearchParams(location.search).get('quiz')
+  const notificationResumeAttempt = new URLSearchParams(location.search).get('resumeAttempt')
   const notificationTarget = notificationFocus === 'assessment-published' ? notificationQuiz : notificationAttempt
-  const notificationKey = notificationFocus === 'quiz-submission' || notificationFocus === 'quiz-review' || notificationFocus === 'assessment-published'
+  const notificationKey = notificationFocus === 'quiz-submission' || notificationFocus === 'quiz-review' || notificationFocus === 'assessment-published' || notificationFocus === 'exam-request'
     ? `${notificationFocus}:${notificationTarget ?? ''}` : null
   const lastNotificationKey = useRef(notificationKey)
   const [questions, setQuestions] = useState<Question[]>([])
   const [quizzes, setQuizzes] = useState<Quiz[]>([])
   const [showArchived, setShowArchived] = useState(false)
   const [attempts, setAttempts] = useState<Attempt[]>([])
+  const [missedExamRequests, setMissedExamRequests] = useState<MissedExamRequest[]>([])
+  const [proctorFlags, setProctorFlags] = useState<ProctorFlag[]>([])
+  const [issuedAccessCodes, setIssuedAccessCodes] = useState<Record<string, string>>({})
   const [students, setStudents] = useState<StudentProfile[]>([])
   const [enrolledStudentIds, setEnrolledStudentIds] = useState<string[]>([])
   const [teacherResponses, setTeacherResponses] = useState<TeacherResponse[]>([])
@@ -47,6 +55,9 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const [screenPaused, setScreenPaused] = useState(false)
   const [focusLossCount, setFocusLossCount] = useState(0)
   const [proctorStream, setProctorStream] = useState<MediaStream | null>(null)
+  const [proctorLocked, setProctorLocked] = useState(false)
+  const [resumeCode, setResumeCode] = useState('')
+  const [resumeCodeBusy, setResumeCodeBusy] = useState(false)
   const [watchAttemptId, setWatchAttemptId] = useState('')
   const [safeQuestions, setSafeQuestions] = useState<SafeQuestion[]>([])
   const [answers, setAnswers] = useState<Record<string, number>>({})
@@ -55,7 +66,12 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const [questionType, setQuestionType] = useState<'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric'>('multiple_choice')
   const [questionModalOpen, setQuestionModalOpen] = useState(false)
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
+  const [copyQuestion, setCopyQuestion] = useState<Question | null>(null)
+  const [copyTargets, setCopyTargets] = useState<TeacherClass[]>([])
+  const [copyTargetId, setCopyTargetId] = useState('')
   const [quizModalOpen, setQuizModalOpen] = useState(false)
+  const [draftToDiscard, setDraftToDiscard] = useState<Quiz | null>(null)
+  const [quizConfirmation, setQuizConfirmation] = useState<{ kind: 'archive' | 'release'; quiz: Quiz } | null>(null)
   const [assessmentPreview, setAssessmentPreview] = useState<AssessmentPreview | null>(null)
   const [choiceText, setChoiceText] = useState('')
   const [correctChoiceIndices, setCorrectChoiceIndices] = useState<number[]>([])
@@ -108,14 +124,26 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     if (quizRows.length) {
       const { error: expiryError } = await client.rpc('finalize_expired_quiz_attempts', { target_class: classId })
       if (expiryError) setError(expiryError.message)
-      let attemptQuery = client.from('quiz_attempts').select(attemptFields).in('quiz_id', quizRows.map(quiz => quiz.id)).order('attempt_number', { ascending: false })
-      if (!canManage) attemptQuery = attemptQuery.eq('student_id', userId)
-      const { data, error: attemptError } = await attemptQuery
+      const createAttemptQuery = (fields: string) => {
+        let query = client.from('quiz_attempts').select(fields).in('quiz_id', quizRows.map(quiz => quiz.id)).order('attempt_number', { ascending: false })
+        if (!canManage) query = query.eq('student_id', userId)
+        return query
+      }
+      let { data, error: attemptError } = await createAttemptQuery(attemptFields)
+      if (attemptError?.code === '42703') ({ data, error: attemptError } = await createAttemptQuery(legacyAttemptFields))
       if (attemptError) setError(attemptError.message)
-      const attemptRows = (data ?? []) as Attempt[]
+      const attemptRows = (data ?? []) as unknown as Attempt[]
       setQuizzes(canManage ? quizRows : quizRows.filter(quiz => !quiz.archived_at || attemptRows.some(attempt => attempt.quiz_id === quiz.id)))
       setAttempts(attemptRows)
       if (canManage) {
+        const [{ data: requestRows, error: requestError }, { data: flagRows, error: flagError }] = await Promise.all([
+          client.from('missed_exam_requests').select('id,quiz_id,class_id,student_id,reason,status,created_at').in('quiz_id', quizRows.map(quiz => quiz.id)).order('created_at', { ascending: false }),
+          attemptRows.length ? client.from('quiz_proctor_flags').select('id,attempt_id,flag_code,message,created_at').in('attempt_id', attemptRows.map(attempt => attempt.id)).order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+        ])
+        if (requestError) setError(`Apply Supabase SQL step 79 to review missed exams. ${requestError.message}`)
+        if (flagError) setError(`Apply Supabase SQL step 79 to review proctor flags. ${flagError.message}`)
+        setMissedExamRequests((requestRows ?? []) as MissedExamRequest[])
+        setProctorFlags((flagRows ?? []) as ProctorFlag[])
         const attemptIds = attemptRows.filter(attempt => attempt.status !== 'in_progress').map(attempt => attempt.id)
         if (attemptIds.length) {
           const { data: answerRows, error: answerError } = await client.from('quiz_attempt_answers').select('id,attempt_id,question_id,response_text,selected_index,selected_indices,is_correct,points_awarded,manual_points_awarded,teacher_feedback').in('attempt_id', attemptIds)
@@ -135,6 +163,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         } else setTeacherResponses([])
         setStudentResponses({})
       } else {
+        setMissedExamRequests([]); setProctorFlags([])
         setTeacherResponses([])
         const completed = attemptRows.filter(attempt => attempt.status !== 'in_progress')
         const feedbackRows = await Promise.all(completed.map(async attempt => {
@@ -164,7 +193,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         setStudents((profileData ?? []) as StudentProfile[])
       } else { setStudents([]); setEnrolledStudentIds([]) }
     } else {
-      setQuizzes(quizRows); setAttempts([]); setStudents([])
+      setQuizzes(quizRows); setAttempts([]); setStudents([]); setMissedExamRequests([]); setProctorFlags([])
       if (canManage) {
         const { data: enrollmentRows, error: enrollmentError } = await client.from('class_enrollments').select('student_id').eq('class_id', classId).eq('status', 'enrolled')
         if (enrollmentError) setError(enrollmentError.message)
@@ -178,13 +207,18 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     if (!canManage || !supabase) return
     const client = supabase
     let refreshTimer: number | undefined
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => { void load() }, 180)
+    }
     const channel = client.channel(`quiz-grading-updates-${classId}-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => {
         const eventKey = (payload.new as { event_key?: string }).event_key ?? ''
         if (!eventKey.startsWith('assessment-submission:')) return
-        window.clearTimeout(refreshTimer)
-        refreshTimer = window.setTimeout(() => { void load() }, 180)
+        scheduleRefresh()
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'missed_exam_requests' }, scheduleRefresh)
       .subscribe()
     return () => { window.clearTimeout(refreshTimer); void client.removeChannel(channel) }
   }, [canManage, classId, load, userId])
@@ -195,12 +229,19 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   }, [load, notificationKey])
   useEffect(() => {
     const focus = notificationFocus
-    if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission' && focus !== 'assessment-published')) return
+    if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission' && focus !== 'assessment-published' && focus !== 'exam-request')) return
     const attemptId = focus === 'quiz-submission' ? new URLSearchParams(location.search).get('attempt') : null
-    const targetId = attemptId ? `quiz-attempt-${attemptId}` : 'quizzes-panel'
+    const targetQuiz = focus === 'assessment-published' ? new URLSearchParams(location.search).get('quiz') : null
+    const targetId = attemptId ? `quiz-attempt-${attemptId}` : targetQuiz ? `quiz-${targetQuiz}` : 'quizzes-panel'
     const frame = window.requestAnimationFrame(() => (document.getElementById(targetId) ?? document.getElementById('quizzes-panel'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     return () => window.cancelAnimationFrame(frame)
   }, [loading, location.search, notificationFocus])
+  useEffect(() => {
+    if (loading || !notificationResumeAttempt) return
+    const target = new URLSearchParams(location.search).get('quiz')
+    const frame = window.requestAnimationFrame(() => (document.getElementById(target ? `quiz-${target}` : 'quizzes-panel') ?? document.getElementById('quizzes-panel'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [loading, location.search, notificationResumeAttempt])
   useEffect(() => {
     if (!supabase || canManage) return
     let alive = true
@@ -333,12 +374,12 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   }
 
   const discardDraft = async (quiz: Quiz) => {
-    if (!supabase || quiz.published_at || !window.confirm(`Discard the draft “${quiz.title}”? This cannot be undone.`)) return
+    if (!supabase || quiz.published_at) return
     setBusy(true); setError(''); setNotice('')
     const { error: deleteError } = await supabase.from('quizzes').delete().eq('id', quiz.id).is('published_at', null)
     setBusy(false)
     if (deleteError) setError(deleteError.message)
-    else { if (editingDraftId === quiz.id) { setEditingDraftId(null); quizFormRef.current?.reset(); setSelectedQuestions([]) }; setNotice('Draft discarded.'); await load() }
+    else { setDraftToDiscard(null); if (editingDraftId === quiz.id) { setEditingDraftId(null); quizFormRef.current?.reset(); setSelectedQuestions([]) }; setNotice('Draft discarded.'); await load() }
   }
 
   const cancelDraftEdit = () => { setEditingDraftId(null); quizFormRef.current?.reset(); setSelectedQuestions([]); setQuizModalOpen(false); setNotice('Draft editing canceled.') }
@@ -404,8 +445,9 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
       const { data, error: startError } = await supabase.rpc('start_quiz_attempt', { target_quiz: quiz.id })
       if (startError) { mediaStream.getTracks().forEach(track => track.stop()); setBusy(false); setError(startError.message); return }
       const startData = data as { attempt_id: string; ends_at: string; attempt_number: number; max_score: number }
-      attempt = { id: startData.attempt_id, quiz_id: quiz.id, student_id: userId, attempt_number: startData.attempt_number, status: 'in_progress', started_at: new Date().toISOString(), ends_at: startData.ends_at, submitted_at: null, score: null, max_score: Number(startData.max_score), time_expired: false }
+      attempt = { id: startData.attempt_id, quiz_id: quiz.id, student_id: userId, attempt_number: startData.attempt_number, status: 'in_progress', started_at: new Date().toISOString(), ends_at: startData.ends_at, submitted_at: null, score: null, max_score: Number(startData.max_score), time_expired: false, proctor_flag_count: 0, proctor_locked_at: null, proctor_remaining_seconds: null }
     }
+    if (attempt.proctor_locked_at) { mediaStream.getTracks().forEach(track => track.stop()); setBusy(false); setProctorLocked(true); setError('This attempt is locked. Enter the one-time code from your teacher to continue.'); return }
     if (Date.now() >= new Date(attempt.ends_at).getTime()) {
       mediaStream.getTracks().forEach(track => track.stop())
       setBusy(false)
@@ -419,14 +461,14 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     for (const timer of saveTimers.current.values()) window.clearTimeout(timer)
     saveTimers.current.clear(); dirtyAnswers.current.clear(); setSaveStates({})
     const restored = (questionData ?? []) as SafeQuestion[]
-    setProctorStream(mediaStream); setActiveQuiz(quiz.id); setActiveAttempt(attempt); setSafeQuestions(restored)
+    setProctorStream(mediaStream); setActiveQuiz(quiz.id); setActiveAttempt(attempt); setProctorLocked(false); setSafeQuestions(restored)
     setAnswers(Object.fromEntries(restored.filter(question => question.selected_index !== null).map(question => [question.question_id, question.selected_index as number])))
     setMultiAnswers(Object.fromEntries(restored.filter(question => question.selected_indices?.length).map(question => [question.question_id, question.selected_indices as number[]])))
     setTextAnswers(Object.fromEntries(restored.filter(question => question.response_text).map(question => [question.question_id, question.response_text as string])))
   }
 
   const queueAnswerSave = (questionId: string, selectedIndex: number | null, responseText: string | null, selectedIndices?: number[]) => {
-    if (!supabase || !activeAttempt) return
+    if (!supabase || !activeAttempt || proctorLocked) return
     const client = supabase
     const version = ++saveVersion.current
     dirtyAnswers.current.set(questionId, { version, selected_index: selectedIndex ?? undefined, selected_indices: selectedIndices, response_text: responseText ?? undefined })
@@ -464,7 +506,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   }, [activeAttempt?.id, canManage])
 
   const submitAttempt = async () => {
-    if (!supabase || !activeAttempt) return
+    if (!supabase || !activeAttempt || proctorLocked) return
     setSubmitReviewOpen(false)
     const client = supabase
     setBusy(true); setError('')
@@ -493,6 +535,64 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setResult(data as SubmitResult); setProctorStream(null); setActiveAttempt(null); setActiveQuiz(''); setSafeQuestions([]); setSaveStates({}); setScreenPaused(false); await load()
   }
 
+  const onProctorFlag = useCallback((attemptId: string, count: number, locked: boolean) => {
+    const lockedAt = locked ? new Date().toISOString() : null
+    setAttempts(current => current.map(attempt => attempt.id === attemptId ? {
+      ...attempt, proctor_flag_count: count, proctor_locked_at: locked ? lockedAt : attempt.proctor_locked_at,
+      proctor_remaining_seconds: locked ? Math.max(0, Math.ceil((new Date(attempt.ends_at).getTime() - Date.now()) / 1000)) : attempt.proctor_remaining_seconds,
+      ends_at: locked ? '9999-12-31T23:59:59.000Z' : attempt.ends_at,
+    } : attempt))
+    setActiveAttempt(current => current?.id === attemptId ? {
+      ...current, proctor_flag_count: count, proctor_locked_at: locked ? lockedAt : current.proctor_locked_at,
+      proctor_remaining_seconds: locked ? Math.max(0, Math.ceil((new Date(current.ends_at).getTime() - Date.now()) / 1000)) : current.proctor_remaining_seconds,
+      ends_at: locked ? '9999-12-31T23:59:59.000Z' : current.ends_at,
+    } : current)
+    if (locked) { setProctorLocked(true); setResumeCode('') }
+  }, [])
+
+  const continueLockedAttempt = async (quiz: Quiz, attempt: Attempt) => {
+    if (!supabase || resumeCode.length !== 10) return
+    setResumeCodeBusy(true); setError(''); setNotice('')
+    const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: resumeCode })
+    setResumeCodeBusy(false)
+    if (redeemError) { setError(redeemError.message); return }
+    const redeemed = data as { attempt_id?: string; ends_at?: string }
+    if (redeemed.attempt_id !== attempt.id || !redeemed.ends_at) { setError('This code is for a different exam attempt. Use the code for the locked assessment.'); return }
+    const resumed: Attempt = { ...attempt, proctor_locked_at: null, proctor_remaining_seconds: null, ends_at: redeemed.ends_at }
+    setResumeCode(''); setProctorLocked(false)
+    setAttempts(current => current.map(item => item.id === attempt.id ? resumed : item))
+    if (activeAttempt?.id === attempt.id) {
+      setActiveAttempt(resumed)
+      setNotice('Your teacher approved your continuation. Your saved answers are still here.')
+    } else await beginAttempt(quiz, resumed)
+  }
+
+  const issueAccessCode = async (kind: 'request' | 'attempt', id: string) => {
+    if (!supabase) return
+    setBusy(true); setError(''); setNotice('')
+    const { data, error: issueError } = await supabase.rpc('issue_quiz_access_code', {
+      target_request: kind === 'request' ? id : null,
+      target_attempt: kind === 'attempt' ? id : null,
+    })
+    setBusy(false)
+    if (issueError) { setError(issueError.message); return }
+    const issued = data as { code?: string; expires_at?: string }
+    if (!issued.code) { setError('The one-time code could not be generated. Please try again.'); return }
+    const codeKey = `${kind}:${id}`
+    setIssuedAccessCodes(current => ({ ...current, [codeKey]: issued.code as string }))
+    setNotice(`Code generated. Give it only to the student shown; it expires in 30 minutes and can be used once.`)
+    await load()
+  }
+
+  const declineExamRequest = async (requestId: string) => {
+    if (!supabase) return
+    setBusy(true); setError(''); setNotice('')
+    const { error: declineError } = await supabase.rpc('review_missed_exam_request', { target_request: requestId, approve: false })
+    setBusy(false)
+    if (declineError) setError(declineError.message)
+    else { setNotice('Exam request declined. The student was notified.'); await load() }
+  }
+
   const expiryHandled = useRef('')
   useEffect(() => {
     if (!activeAttempt || remainingSeconds > 0 || busy || expiryHandled.current === activeAttempt.id) return
@@ -506,6 +606,71 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     const { error: deleteError } = await supabase.from('question_bank').delete().eq('id', question.id)
     setBusy(false)
     if (deleteError) setError(deleteError.message); else { setNotice('Question removed from the bank.'); await load() }
+  }
+
+  const duplicateQuestion = async (question: Question) => {
+    if (!supabase || !canManage) return
+    setBusy(true); setError(''); setNotice('')
+    const { error: duplicateError } = await supabase.from('question_bank').insert({
+      class_id: classId,
+      topic_id: question.topic_id,
+      author_id: userId,
+      question_type: question.question_type,
+      prompt: question.prompt,
+      options: question.options,
+      answer_index: question.answer_index,
+      answer_indices: question.answer_indices,
+      explanation: question.explanation,
+      expected_response: question.expected_response,
+      numeric_tolerance: question.numeric_tolerance,
+      auto_grade_exact: question.auto_grade_exact,
+      points: question.points,
+    })
+    setBusy(false)
+    if (duplicateError) setError(duplicateError.message)
+    else { setNotice('Question duplicated. Edit the new copy before using it in an assessment.'); await load() }
+  }
+
+  const openCopyToClass = async (question: Question) => {
+    if (!supabase || !canManage) return
+    setBusy(true); setError(''); setNotice('')
+    const { data, error: classesError } = await supabase.from('classes').select('id,name,section')
+      .eq('teacher_id', userId).neq('id', classId).order('name')
+    setBusy(false)
+    if (classesError) setError(classesError.message)
+    else if (!data?.length) setNotice('Create another class before copying questions across classes.')
+    else {
+      setCopyQuestion(question)
+      setCopyTargets(data as TeacherClass[])
+      setCopyTargetId(data[0].id)
+    }
+  }
+
+  const copyQuestionToClass = async () => {
+    if (!supabase || !canManage || !copyQuestion || !copyTargetId) return
+    setBusy(true); setError(''); setNotice('')
+    const { error: copyError } = await supabase.from('question_bank').insert({
+      class_id: copyTargetId,
+      topic_id: null,
+      author_id: userId,
+      question_type: copyQuestion.question_type,
+      prompt: copyQuestion.prompt,
+      options: copyQuestion.options,
+      answer_index: copyQuestion.answer_index,
+      answer_indices: copyQuestion.answer_indices,
+      explanation: copyQuestion.explanation,
+      expected_response: copyQuestion.expected_response,
+      numeric_tolerance: copyQuestion.numeric_tolerance,
+      auto_grade_exact: copyQuestion.auto_grade_exact,
+      points: copyQuestion.points,
+    })
+    setBusy(false)
+    if (copyError) setError(copyError.message)
+    else {
+      const target = copyTargets.find(item => item.id === copyTargetId)
+      setCopyQuestion(null); setCopyTargets([]); setCopyTargetId('')
+      setNotice(`Question copied to ${target?.name ?? 'the selected class'} as a general topic. Open that class to edit it or assign a topic.`)
+    }
   }
 
   const publishDraft = async (quiz: Quiz) => {
@@ -522,13 +687,10 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const setQuizArchived = async (quiz: Quiz) => {
     if (!supabase || !canManage) return
     const closing = !quiz.archived_at
-    const prompt = closing
-      ? `Close “${quiz.title}” to new attempts? Existing attempts and results will remain available.`
-      : `Reopen “${quiz.title}” so students can start new attempts again?`
-    if (!window.confirm(prompt)) return
     setBusy(true); setError(''); setNotice('')
     const { error: archiveError } = await supabase.from('quizzes').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', quiz.id).not('published_at', 'is', null)
     setBusy(false)
+    setQuizConfirmation(null)
     if (archiveError) setError(archiveError.message)
     else { setNotice(closing ? 'Assessment closed. Existing attempts and results are retained.' : 'Assessment reopened for new attempts.'); await load() }
   }
@@ -536,12 +698,10 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const setQuizResultsReleased = async (quiz: Quiz) => {
     if (!supabase || !canManage) return
     const releasing = !quiz.results_released_at
-    if (!window.confirm(releasing
-      ? `Release answer reviews for “${quiz.title}”? Students with completed attempts will be able to see correct answers and accepted responses.`
-      : `Hide the answer reviews for “${quiz.title}” from students?`)) return
     setBusy(true); setError(''); setNotice('')
     const { error: releaseError } = await supabase.rpc('set_quiz_results_released', { target_quiz: quiz.id, release_results: releasing })
     setBusy(false)
+    setQuizConfirmation(null)
     if (releaseError) setError(`Could not change answer-review release. Apply Supabase SQL step 45 if it has not been applied. ${releaseError.message}`)
     else { setNotice(releasing ? 'Answer reviews are available to students with completed attempts.' : 'Answer reviews are hidden from students.'); await load() }
   }
@@ -649,19 +809,23 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
     {canManage && <>
       {questionModalOpen && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) { setQuestionModalOpen(false); setEditingQuestionId(null) } }}><section className="classwork-modal" role="dialog" aria-modal="true" aria-labelledby="question-modal-title"><div className="classwork-modal-heading"><div><span className="section-kicker">QUESTION BANK</span><h2 id="question-modal-title">{editingQuestionId ? 'Edit question' : 'Add a question'}</h2></div><button type="button" className="icon-button" aria-label="Close question form" disabled={busy} onClick={() => { setQuestionModalOpen(false); setEditingQuestionId(null) }}>×</button></div><form ref={questionFormRef} className="panel material-form" onSubmit={addQuestion}><div className="admin-heading"><div className="panel-mark"><CircleHelp size={17} /></div><div><span className="section-kicker">QUESTION BANK</span><h2>{editingQuestionId ? 'Edit a saved question' : 'Add a question'}</h2></div></div><div className="material-form-grid"><label>Question type<select name="question_type" value={questionType} onChange={event => setQuestionType(event.target.value as 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric')}><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></label><label>Topic<select name="topic_id" defaultValue=""><option value="">General</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Points<input name="points" type="number" min="0.01" step="0.01" defaultValue="1" required /></label><label className="quiz-question-wide">Question<textarea name="prompt" rows={2} maxLength={8000} required placeholder="Write the question" /></label>{questionType === 'multiple_choice' || questionType === 'multiple_select' ? <><label className="quiz-question-wide">Choices, one per line<textarea name="options" value={choiceText} onChange={event => setChoiceText(event.target.value)} rows={4} maxLength={3000} required placeholder={'First choice\nSecond choice\nThird choice'} /></label>{questionType === 'multiple_select' ? <div className="quiz-correct-choice-list"><strong>Select every correct choice</strong>{choiceText.split('\n').map(value => value.trim()).filter(Boolean).map((value, index) => <label key={`${index}-${value}`}><input type="checkbox" name="correct_choice" value={index} checked={correctChoiceIndices.includes(index)} onChange={event => setCorrectChoiceIndices(previous => event.target.checked ? [...previous, index] : previous.filter(item => item !== index))} /><span>{value}</span></label>)}</div> : <label>Correct choice<select name="answer_index" defaultValue="0"><option value="0">Choice 1</option><option value="1">Choice 2</option><option value="2">Choice 3</option><option value="3">Choice 4</option><option value="4">Choice 5</option><option value="5">Choice 6</option></select></label>}<label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : questionType === 'true_false' ? <><label>Correct answer<select name="true_false_answer" defaultValue="0"><option value="0">True</option><option value="1">False</option></select></label><label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : questionType === "numeric" ? <><label>Accepted numeric value<input type="number" name="expected_response" step="any" required placeholder="e.g. 3.14" /></label><label>Allowed tolerance<input type="number" name="numeric_tolerance" min="0" step="any" defaultValue="0" required /></label><label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : <><label className="assignment-checkbox quiz-auto-grade-toggle"><input name="auto_grade_exact" type="checkbox" /> Auto-grade exact matches (ignores letter case)</label><label className="quiz-question-wide">{questionType === 'short_answer' && 'Expected response or private grading notes'}<textarea name="expected_response" rows={3} maxLength={4000} placeholder="If exact-match grading is on, enter the accepted answer here." /></label></>}</div><div className="material-form-actions"><div className="quiz-question-actions">{editingQuestionId && <Button type="button" variant="outline" disabled={busy} onClick={() => { setQuestionModalOpen(false); setEditingQuestionId(null) }}>Cancel edit</Button>}<Button disabled={busy}>{editingQuestionId ? 'Save changes' : 'Save question'}</Button></div><span>Questions in published assessments or attempts are locked.</span></div></form></section></div>, document.body)}
-      {questions.length > 0 && <div className="question-bank-list"><h3>Question bank <span>{manageableQuestions.length} of {questions.length}</span></h3><div className="question-bank-filters"><input aria-label="Search question bank" value={bankSearch} onChange={event => setBankSearch(event.target.value)} placeholder="Search questions or topics" /><select aria-label="Filter question type" value={bankTypeFilter} onChange={event => setBankTypeFilter(event.target.value as typeof bankTypeFilter)}><option value="all">All types</option><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></div>{manageableQuestions.length ? manageableQuestions.map(question => <article className="question-bank-row" key={question.id}><div><strong>{question.prompt}</strong><span>{topicName(question.topic_id)} · {questionTypeLabel(question)} · {question.points} points</span></div><button className="icon-button" disabled={busy} aria-label="Edit question" title="Edit question" onClick={() => editQuestion(question)}><SquarePen size={14} /></button><button className="icon-button" disabled={busy} aria-label="Delete question" onClick={() => void deleteQuestion(question)}>×</button></article>) : <p className="question-bank-filter-empty">No saved questions match your search.</p>}</div>}
+      {questions.length > 0 && <div className="question-bank-list"><h3>Question bank <span>{manageableQuestions.length} of {questions.length}</span></h3><div className="question-bank-filters"><input aria-label="Search question bank" value={bankSearch} onChange={event => setBankSearch(event.target.value)} placeholder="Search questions or topics" /><select aria-label="Filter question type" value={bankTypeFilter} onChange={event => setBankTypeFilter(event.target.value as typeof bankTypeFilter)}><option value="all">All types</option><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></div>{manageableQuestions.length ? manageableQuestions.map(question => <article className="question-bank-row" key={question.id}><div><strong>{question.prompt}</strong><span>{topicName(question.topic_id)} · {questionTypeLabel(question)} · {question.points} points</span></div><button className="icon-button" disabled={busy} aria-label="Edit question" title="Edit question" onClick={() => editQuestion(question)}><SquarePen size={14} /></button><button className="icon-button" disabled={busy} aria-label="Duplicate question" title="Duplicate question" onClick={() => void duplicateQuestion(question)}><Copy size={14} /></button><button className="icon-button" disabled={busy} aria-label="Copy question to another class" title="Copy to another class" onClick={() => void openCopyToClass(question)}><ArrowRight size={14} /></button><button className="icon-button" disabled={busy} aria-label="Delete question" onClick={() => void deleteQuestion(question)}>×</button></article>) : <p className="question-bank-filter-empty">No saved questions match your search.</p>}</div>}
       {createPortal(<div className={`classwork-modal-backdrop ${quizModalOpen ? '' : 'is-closed'}`} onMouseDown={event => { if (event.target === event.currentTarget && !busy) setQuizModalOpen(false) }}><section className="classwork-modal classwork-modal-wide" role="dialog" aria-modal="true" aria-labelledby="quiz-modal-title"><div className="classwork-modal-heading"><div><span className="section-kicker">TEACHER TOOLS</span><h2 id="quiz-modal-title">{editingDraftId ? 'Edit assessment draft' : 'Create quiz or exam'}</h2></div><div className="quiz-modal-heading-actions"><Button type="button" size="sm" variant="outline" disabled={selectedQuestions.length === 0} onClick={previewAssessment}><Eye size={14} /> Preview for students</Button><button type="button" className="icon-button" aria-label="Close assessment form" disabled={busy} onClick={() => setQuizModalOpen(false)}>×</button></div></div><form ref={quizFormRef} className="panel material-form quiz-create-form" onSubmit={createQuiz}><div className="admin-heading"><div className="panel-mark"><Clock3 size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editingDraftId ? 'Edit assessment draft' : 'Publish a timed quiz or exam'}</h2></div></div><div className="material-form-grid"><label>Activity type<select name="activity_type" defaultValue="quiz"><option value="quiz">Quiz</option><option value="exam">Examination</option></select></label><label>Title<input name="title" maxLength={180} required placeholder="Unit 1 check-in" /></label><label>Topic<select name="topic_id" defaultValue=""><option value="">General</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Opens at<input name="opens_at" type="datetime-local" defaultValue={localDateTime(new Date())} required /></label><label>Closes at<input name="closes_at" type="datetime-local" defaultValue={localDateTime(new Date(Date.now() + 7 * 86400000))} required /></label><label>Time limit (minutes)<input name="time_limit_minutes" type="number" min="1" max="180" defaultValue="30" required /></label><label>Attempts allowed<input name="attempts_allowed" type="number" min="1" max="10" defaultValue="1" required /></label><label className="assignment-checkbox"><input name="shuffle_questions" type="checkbox" /> Shuffle question order for each attempt</label></div><label className="material-description-label">Instructions<textarea name="instructions" rows={2} maxLength={10000} placeholder="Optional directions" /></label><div className="quiz-question-picker"><strong>Select questions · {selectedQuestions.length} selected · {selectedPoints} pts</strong>{questions.length === 0 ? <p>Add questions to the bank first.</p> : manageableQuestions.length === 0 ? <p>No questions match the current search and type filters.</p> : manageableQuestions.map(question => <label key={question.id}><input type="checkbox" checked={selectedQuestions.includes(question.id)} onChange={() => toggleQuestion(question.id)} /><span>{question.prompt}</span><small>{question.points} pts</small></label>)}</div>{assessmentPreview && <section className="quiz-student-preview" aria-label="Student preview"><header><div><span className="section-kicker">STUDENT VIEW · PREVIEW ONLY</span><h3>{assessmentPreview.title}</h3><p>{assessmentPreview.instructions || "No instructions added."}</p></div><Button type="button" size="sm" variant="outline" onClick={() => setAssessmentPreview(null)}>Close preview</Button></header><div className="quiz-preview-meta"><span>{assessmentPreview.activity === "exam" ? "Examination" : "Quiz"}</span><span>{assessmentPreview.timeLimit} minutes</span><span>{assessmentPreview.attempts} {Number(assessmentPreview.attempts) === 1 ? "attempt" : "attempts"}</span><span>{assessmentPreview.questions.length} questions · {assessmentPreview.questions.reduce((sum, question) => sum + Number(question.points), 0)} points</span>{assessmentPreview.shuffled && <span>Question order is shuffled</span>}</div><div className="quiz-preview-questions">{assessmentPreview.questions.map((question, index) => <article key={question.id}><div><span>QUESTION {index + 1} · {questionTypeLabel(question)}</span><small>{question.points} pts</small></div><h4>{question.prompt}</h4>{question.question_type === "short_answer" ? <textarea rows={3} disabled placeholder="Student written response" /> : question.question_type === "numeric" ? <input disabled placeholder="Student numeric response" /> : <ul>{(question.options ?? []).map((option, optionIndex) => <li key={`${question.id}-${optionIndex}`}><span className="quiz-preview-choice-mark" />{option}</li>)}</ul>}</article>)}</div></section>}{selectedQuestions.length > 0 && <div className="quiz-selected-order"><div className="quiz-selected-order-heading"><strong>Question order</strong><span>Used when shuffling is off</span></div>{selectedQuestions.map((id, index) => { const question = questions.find(row => row.id === id); if (!question) return null; return <div className="quiz-selected-order-row" key={id}><span className="quiz-selected-order-number">{index + 1}</span><span className="quiz-selected-order-prompt">{question.prompt}</span><small>{question.points} pts</small><div className="quiz-selected-order-actions"><button type="button" className="icon-button" aria-label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => moveSelectedQuestion(id, -1)}><ArrowUp size={14} /></button><button type="button" className="icon-button" aria-label={`Move question ${index + 1} down`} disabled={index === selectedQuestions.length - 1} onClick={() => moveSelectedQuestion(id, 1)}><ArrowDown size={14} /></button><button type="button" className="icon-button" aria-label={`Remove question ${index + 1}`} onClick={() => toggleQuestion(id)}><X size={14} /></button></div></div> })}</div>}<div className="material-form-actions quiz-publish-actions"><div>{editingDraftId && <Button type="button" variant="outline" disabled={busy} onClick={cancelDraftEdit}>Cancel edit</Button>}<Button type="submit" name="intent" value="draft" variant="secondary" disabled={busy || questions.length === 0}>{editingDraftId ? 'Update draft' : 'Save draft'}</Button><Button type="submit" name="intent" value="publish" disabled={busy || questions.length === 0}><Send size={14} /> {busy ? 'Saving…' : editingDraftId ? 'Save & publish' : 'Publish activity'}</Button></div><span>Drafts stay hidden from students. Publishing locks the settings and questions.</span></div></form></section></div>, document.body)}
     </>}
     {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading quizzes…</p></div> : quizzes.filter(quiz => canManage || quiz.published_at).length === 0 ? <div className="empty-state"><div className="empty-icon"><CircleHelp size={20} /></div><h2>No quizzes yet</h2><p>{canManage ? 'Add questions above, then publish a quiz.' : 'Your teacher has not published a quiz yet.'}</p></div> : <div className="quiz-list">{quizzes.filter(quiz => canManage || quiz.published_at).map(quiz => {
       const quizAttempts = attemptsForQuiz(quiz.id)
+      const quizRequests = missedExamRequests.filter(request => request.quiz_id === quiz.id)
       const inProgress = quizAttempts.find(attempt => attempt.status === 'in_progress')
       const submitted = quizAttempts.filter(attempt => attempt.status !== 'in_progress')
       const canStart = !quiz.archived_at && new Date(quiz.opens_at).getTime() <= clock && new Date(quiz.closes_at).getTime() > clock && submitted.length < quiz.attempts_allowed && !inProgress
-      return <article className="quiz-card" key={quiz.id}><div className="quiz-card-heading"><div><span className="section-kicker">{quiz.activity_type === 'exam' ? 'EXAMINATION' : 'QUIZ'} · {topicName(quiz.topic_id)}</span><h3>{quiz.title}</h3></div>{!quiz.published_at && <span className="quiz-draft-badge">Draft</span>}{quiz.archived_at && <span className="quiz-draft-badge">Archived</span>}<span className="quiz-time-limit"><Clock3 size={13} /> {quiz.time_limit_minutes} min</span></div>{quiz.instructions && <p>{quiz.instructions}</p>}<div className="quiz-card-meta"><span>Opens {new Date(quiz.opens_at).toLocaleString()}</span><span>Closes {new Date(quiz.closes_at).toLocaleString()}</span></div>{canManage ? <div className="quiz-teacher-results"><div className="quiz-teacher-toolbar"><strong>{quizAttempts.length} {quizAttempts.length === 1 ? 'attempt' : 'attempts'}</strong><span className="quiz-roster-counts">{new Set(quizAttempts.map(attempt => attempt.student_id)).size} started · {quizAttempts.filter(attempt => attempt.status === "needs_grading").length} to grade · {enrolledStudentIds.filter(id => !quizAttempts.some(attempt => attempt.student_id === id)).length} not started</span><Button type="button" size="sm" variant="outline" disabled={busy || (!quiz.results_released_at && (!quizAttempts.some(attempt => attempt.status !== "in_progress") || quizAttempts.some(attempt => attempt.status === "needs_grading")))} onClick={() => void setQuizResultsReleased(quiz)}>{quiz.results_released_at ? "Hide answer review" : "Release answer review"}</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => exportQuizRoster(quiz)}><Download size={13} /> Export roster CSV</Button>{!quiz.published_at ? <div className="quiz-draft-actions"><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void editDraft(quiz)}>Edit draft</Button><Button type="button" size="sm" className="quiz-discard-draft-button" disabled={busy} onClick={() => void discardDraft(quiz)}>Discard</Button><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void publishDraft(quiz)}>Publish</Button></div> : <div className="quiz-draft-actions"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void setQuizArchived(quiz)}>{quiz.archived_at ? 'Reopen assessment' : 'Close to new attempts'}</Button></div>}</div>{enrolledStudentIds.filter(id => !quizAttempts.some(attempt => attempt.student_id === id)).map(id => <div className="quiz-teacher-attempt quiz-attempt-not-started" key={`${quiz.id}-${id}`}><div className="quiz-teacher-result-row"><span>{studentName(id)}{students.find(student => student.id === id)?.student_number ? ` · ID ${students.find(student => student.id === id)?.student_number}` : ""}</span><small>Not started</small></div></div>)}{quizAttempts.length > 0 && quizAttempts.map(attempt => <div id={`quiz-attempt-${attempt.id}`} className="quiz-teacher-attempt" key={attempt.id}><div className="quiz-teacher-result-row"><span>{studentName(attempt.student_id)}{students.find(student => student.id === attempt.student_id)?.student_number ? ` · ID ${students.find(student => student.id === attempt.student_id)?.student_number}` : ''} · attempt {attempt.attempt_number}</span>{attempt.time_expired && attempt.status !== 'expired' && <em className="quiz-time-expired">Timed out</em>}<small>{attempt.status === 'in_progress' ? 'In progress' : attempt.status === 'expired' ? 'Expired' : attempt.status === 'needs_grading' ? `Pending written grading · ${attempt.score}/${attempt.max_score}` : `${attempt.score}/${attempt.max_score}`}</small></div>{attempt.status === "in_progress" && <div className="quiz-live-watch-actions">{watchAttemptId === attempt.id ? <><Button type="button" size="sm" variant="outline" onClick={() => setWatchAttemptId("closed")}>Close live view</Button><QuizProctoring mode="teacher" attemptId={attempt.id} userId={userId} peerId={attempt.student_id} /></> : <Button type="button" size="sm" onClick={() => setWatchAttemptId(attempt.id)}>Watch live camera and mic</Button>}</div>}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.question_type === "short_answer").map(response => <article className="quiz-written-response" key={response.id}><strong>{response.prompt} · {response.max_points} pts</strong>{response.expected_response && <small className="quiz-marking-note">Teacher notes: {response.expected_response}</small>}<p>{response.response_text}</p><form className="quiz-grade-written" onSubmit={event => void gradeResponse(event, response)}><label>Score<input name="score" type="number" min="0" max={response.max_points} step="0.01" defaultValue={response.manual_points_awarded ?? ''} required /></label><label>Feedback<textarea name="feedback" rows={2} maxLength={10000} defaultValue={response.teacher_feedback ?? ''} placeholder="Optional feedback" /></label><Button size="sm" disabled={busy}>{response.manual_points_awarded === null ? 'Grade response' : 'Update grade'}</Button></form></article>)}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.response_text === null).map(renderObjectiveReview)}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.question_type === "numeric").map(renderNumericReview)}</div>)}</div> : <><p className="quiz-proctor-disclosure">Starting this assessment requests camera and microphone access. Your live feed is shared with the teacher when they open live view. It is not recorded. Automated face and eye-direction flags can be inaccurate and are for teacher review, not proof of cheating.</p><div className="quiz-attempt-history">{submitted.map(attempt => <div className="quiz-student-attempt" key={attempt.id}><span>Attempt {attempt.attempt_number}: {attempt.time_expired && attempt.status !== 'expired' ? 'Timed out - ' : ''}{attempt.status === 'expired' ? 'Time expired' : attempt.status === 'needs_grading' ? `Awaiting written grading · ${attempt.score}/${attempt.max_score} so far` : `${attempt.score}/${attempt.max_score}`}</span>{(studentResponses[attempt.id] ?? []).map(response => <div className="quiz-student-feedback" key={response.question_id}><strong>{response.prompt}</strong><p>{response.response_text}</p>{response.awarded_points === null ? <small>Waiting for teacher feedback</small> : <><small>{response.awarded_points} / {response.points} points</small>{response.feedback && <p>{response.feedback}</p>}</>}</div>)}{renderReleasedReview(attempt.id)}</div>)}</div>{inProgress && <div className="quiz-attempt-history"><span>Attempt {inProgress.attempt_number} is in progress · ends {new Date(inProgress.ends_at).toLocaleTimeString()}</span></div>}{activeQuiz === quiz.id && activeAttempt ? <div className="quiz-taking"><div className={`quiz-countdown ${remainingSeconds < 60 ? 'urgent' : ''}`}><Clock3 size={14} /> {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')} remaining</div><QuizProctoring mode="student" attemptId={activeAttempt.id} userId={userId} peerId={activeQuizData?.author_id || userId} stream={proctorStream ?? undefined} /><div className="quiz-integrity-notice"><ShieldCheck size={14} /><span>A traceable watermark is displayed. Switching tabs covers the questions, but the timer keeps running. Browsers cannot block screenshots or photos from another device.</span></div><div className="quiz-save-status">{Object.values(saveStates).includes('error') ? 'Some answers need saving; submit will retry.' : Object.values(saveStates).includes('saving') ? 'Saving answers…' : 'Answers save automatically'}</div>{activeQuizData?.instructions && <p className="quiz-instructions">{activeQuizData.instructions}</p>}<nav className="quiz-question-nav" aria-label="Jump to a question">{safeQuestions.map((question, index) => { const answered = hasAnswer(question); return <button type="button" key={question.question_id} className={answered ? 'answered' : ''} aria-label={`Question ${index + 1}, ${answered ? 'answered' : 'unanswered'}`} onClick={() => document.getElementById(`quiz-question-${question.question_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>{index + 1}</button> })}</nav>{safeQuestions.map((question, index) => <fieldset id={`quiz-question-${question.question_id}`} className="quiz-question" key={question.question_id} disabled={busy} tabIndex={-1}><legend>{index + 1}. {question.prompt} <small>{question.points} pts</small> <small className={`quiz-question-save ${questionSaveState(question)}`}>{saveStates[question.question_id] === 'saving' ? 'Saving…' : saveStates[question.question_id] === 'error' ? 'Not saved' : (questionSaveState(question) === 'saved') ? 'Saved' : ''}</small></legend>{question.question_type === 'numeric' ? <label className="quiz-written-input">Your numeric answer<input type="number" step="any" value={textAnswers[question.question_id] ?? ''} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Enter a number" /></label> : question.question_type === 'multiple_select' ? (question.options ?? []).map((option, optionIndex) => { const selected = (multiAnswers[question.question_id] ?? []).includes(optionIndex); return <label key={optionIndex}><input type="checkbox" checked={selected} onChange={event => { const next = event.target.checked ? [...(multiAnswers[question.question_id] ?? []), optionIndex].sort((a, b) => a - b) : (multiAnswers[question.question_id] ?? []).filter(index => index !== optionIndex); setMultiAnswers(previous => ({ ...previous, [question.question_id]: next })); queueAnswerSave(question.question_id, null, null, next) }} /><span>{option}</span></label> }) : question.question_type !== 'short_answer' ? (question.options ?? []).map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={question.question_id} checked={answers[question.question_id] === optionIndex} onChange={() => { setAnswers(previous => ({ ...previous, [question.question_id]: optionIndex })); queueAnswerSave(question.question_id, optionIndex, null) }} /><span>{option}</span></label>) : <label className="quiz-written-input">Your response<textarea value={textAnswers[question.question_id] ?? ''} maxLength={20000} rows={5} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Write your response" /></label>}</fieldset>)}<div className="quiz-answer-progress"><span>{answeredQuestionCount} of {safeQuestions.length} questions answered</span><div><i style={{ width: `${safeQuestions.length ? answeredQuestionCount / safeQuestions.length * 100 : 0}%` }} /></div></div><Button disabled={busy} onClick={() => remainingSeconds === 0 ? void submitAttempt() : setSubmitReviewOpen(true)}><CheckCircle2 size={14} /> {busy ? 'Submitting…' : remainingSeconds === 0 ? 'Submit expired attempt' : 'Submit activity'}</Button></div> : <div className="quiz-card-actions">{inProgress ? <Button size="sm" disabled={busy} onClick={() => void beginAttempt(quiz, inProgress)}><RotateCcw size={13} /> Resume attempt</Button> : <Button size="sm" disabled={busy || !canStart} onClick={() => void beginAttempt(quiz)}>{canStart ? 'Start' : new Date(quiz.opens_at).getTime() > clock ? 'Not open yet' : submitted.length >= quiz.attempts_allowed ? 'No attempts remaining' : 'Closed'}</Button>}</div>}</>}</article>
+      return <article id={`quiz-${quiz.id}`} className="quiz-card" key={quiz.id}><div className="quiz-card-heading"><div><span className="section-kicker">{quiz.activity_type === 'exam' ? 'EXAMINATION' : 'QUIZ'} · {topicName(quiz.topic_id)}</span><h3>{quiz.title}</h3></div>{!quiz.published_at && <span className="quiz-draft-badge">Draft</span>}{quiz.archived_at && <span className="quiz-draft-badge">Archived</span>}<span className="quiz-time-limit"><Clock3 size={13} /> {quiz.time_limit_minutes} min</span></div>{quiz.instructions && <p>{quiz.instructions}</p>}<div className="quiz-card-meta"><span>Opens {new Date(quiz.opens_at).toLocaleString()}</span><span>Closes {new Date(quiz.closes_at).toLocaleString()}</span></div>{canManage ? <div className="quiz-teacher-results"><div className="quiz-teacher-toolbar"><strong>{quizAttempts.length} {quizAttempts.length === 1 ? 'attempt' : 'attempts'}</strong><span className="quiz-roster-counts">{new Set(quizAttempts.map(attempt => attempt.student_id)).size} started · {quizAttempts.filter(attempt => attempt.status === "needs_grading").length} to grade · {enrolledStudentIds.filter(id => !quizAttempts.some(attempt => attempt.student_id === id)).length} not started</span><Button type="button" size="sm" variant="outline" disabled={busy || (!quiz.results_released_at && (!quizAttempts.some(attempt => attempt.status !== "in_progress") || quizAttempts.some(attempt => attempt.status === "needs_grading")))} onClick={() => setQuizConfirmation({ kind: 'release', quiz })}>{quiz.results_released_at ? "Hide answer review" : "Release answer review"}</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => exportQuizRoster(quiz)}><Download size={13} /> Export roster CSV</Button>{!quiz.published_at ? <div className="quiz-draft-actions"><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void editDraft(quiz)}>Edit draft</Button><Button type="button" size="sm" className="quiz-discard-draft-button" disabled={busy} onClick={() => setDraftToDiscard(quiz)}>Discard</Button><Button type="button" size="sm" className="quiz-publish-draft-button" disabled={busy} onClick={() => void publishDraft(quiz)}>Publish</Button></div> : <div className="quiz-draft-actions"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setQuizConfirmation({ kind: 'archive', quiz })}>{quiz.archived_at ? 'Reopen assessment' : 'Close to new attempts'}</Button></div>}</div>{quizRequests.length > 0 && <section className="quiz-missed-requests"><div><span className="section-kicker">MISSED EXAM REQUESTS</span><h4>Teacher review</h4></div>{quizRequests.map(request => { const key = `request:${request.id}`; const codeValue = issuedAccessCodes[key]; return <article className="quiz-missed-request" key={request.id}><div><strong>{studentName(request.student_id)}</strong><p>{request.reason}</p><small>{request.status === 'code_issued' ? 'Approved · awaiting student code redemption' : request.status}</small></div><div className="quiz-missed-request-actions">{(request.status === 'pending' || request.status === 'code_issued') && <Button type="button" size="sm" disabled={busy} onClick={() => void issueAccessCode('request', request.id)}><KeyRound size={14} /> {request.status === 'code_issued' ? 'Replace code' : 'Approve & issue code'}</Button>}{request.status === 'pending' && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void declineExamRequest(request.id)}>Decline</Button>}{codeValue && <div className="quiz-one-time-code"><span>Give this code to {studentName(request.student_id)}</span><code>{codeValue}</code><button type="button" onClick={() => void navigator.clipboard?.writeText(codeValue)}>Copy code</button></div>}</div></article>})}</section>}{enrolledStudentIds.filter(id => !quizAttempts.some(attempt => attempt.student_id === id)).map(id => <div className="quiz-teacher-attempt quiz-attempt-not-started" key={`${quiz.id}-${id}`}><div className="quiz-teacher-result-row"><span>{studentName(id)}{students.find(student => student.id === id)?.student_number ? ` · ID ${students.find(student => student.id === id)?.student_number}` : ""}</span><small>Not started</small></div></div>)}{quizAttempts.length > 0 && quizAttempts.map(attempt => <div id={`quiz-attempt-${attempt.id}`} className="quiz-teacher-attempt" key={attempt.id}><div className="quiz-teacher-result-row"><span>{studentName(attempt.student_id)}{students.find(student => student.id === attempt.student_id)?.student_number ? ` · ID ${students.find(student => student.id === attempt.student_id)?.student_number}` : ''} · attempt {attempt.attempt_number}</span>{attempt.time_expired && attempt.status !== 'expired' && <em className="quiz-time-expired">Timed out</em>}<small>{attempt.proctor_locked_at ? 'Locked · teacher code required' : attempt.status === 'in_progress' ? 'In progress' : attempt.status === 'expired' ? 'Expired' : attempt.status === 'needs_grading' ? `Pending written grading · ${attempt.score}/${attempt.max_score}` : `${attempt.score}/${attempt.max_score}`}</small></div>{((attempt.proctor_flag_count ?? proctorFlags.filter(flag => flag.attempt_id === attempt.id).length) > 0 || attempt.proctor_locked_at) && <div className="quiz-proctor-review"><strong>{attempt.proctor_flag_count ?? proctorFlags.filter(flag => flag.attempt_id === attempt.id).length} proctor flag{(attempt.proctor_flag_count ?? proctorFlags.filter(flag => flag.attempt_id === attempt.id).length) === 1 ? "" : "s"}</strong>{proctorFlags.filter(flag => flag.attempt_id === attempt.id).slice(0,3).map(flag => <p key={flag.id}><span>{flag.flag_code.replaceAll("_"," ")}</span> · {flag.message} <time>{new Date(flag.created_at).toLocaleTimeString()}</time></p>)}{attempt.proctor_locked_at && <div className="quiz-lock-recovery"><span>Student is locked out. Saved answers are preserved; issuing a code does not submit the exam.</span>{issuedAccessCodes[`attempt:${attempt.id}`] ? <div className="quiz-one-time-code"><code>{issuedAccessCodes[`attempt:${attempt.id}`]}</code><button type="button" onClick={() => void navigator.clipboard?.writeText(issuedAccessCodes[`attempt:${attempt.id}`])}>Copy code</button></div> : <Button type="button" size="sm" disabled={busy} onClick={() => void issueAccessCode("attempt",attempt.id)}><KeyRound size={14} /> Issue continuation code</Button>}</div>}</div>}{attempt.status === "in_progress" && <div className="quiz-live-watch-actions">{watchAttemptId === attempt.id ? <><Button type="button" size="sm" variant="outline" onClick={() => setWatchAttemptId("closed")}>Close live view</Button><QuizProctoring mode="teacher" attemptId={attempt.id} userId={userId} peerId={attempt.student_id} /></> : <Button type="button" size="sm" onClick={() => setWatchAttemptId(attempt.id)}>Watch live camera and mic</Button>}</div>}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.question_type === "short_answer").map(response => <article className="quiz-written-response" key={response.id}><strong>{response.prompt} · {response.max_points} pts</strong>{response.expected_response && <small className="quiz-marking-note">Teacher notes: {response.expected_response}</small>}<p>{response.response_text}</p><form className="quiz-grade-written" onSubmit={event => void gradeResponse(event, response)}><label>Score<input name="score" type="number" min="0" max={response.max_points} step="0.01" defaultValue={response.manual_points_awarded ?? ''} required /></label><label>Feedback<textarea name="feedback" rows={2} maxLength={10000} defaultValue={response.teacher_feedback ?? ''} placeholder="Optional feedback" /></label><Button size="sm" disabled={busy}>{response.manual_points_awarded === null ? 'Grade response' : 'Update grade'}</Button></form></article>)}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.response_text === null).map(renderObjectiveReview)}{teacherResponses.filter(response => response.attempt_id === attempt.id && response.question_type === "numeric").map(renderNumericReview)}</div>)}</div> : <><p className="quiz-proctor-disclosure">Starting this assessment requests camera and microphone access. Your live feed is shared with the teacher when they open live view. It is not recorded. Automated face and eye-direction flags can be inaccurate and are for teacher review, not proof of cheating.</p><div className="quiz-attempt-history">{submitted.map(attempt => <div className="quiz-student-attempt" key={attempt.id}><span>Attempt {attempt.attempt_number}: {attempt.time_expired && attempt.status !== 'expired' ? 'Timed out - ' : ''}{attempt.status === 'expired' ? 'Time expired' : attempt.status === 'needs_grading' ? `Awaiting written grading · ${attempt.score}/${attempt.max_score} so far` : `${attempt.score}/${attempt.max_score}`}</span>{(studentResponses[attempt.id] ?? []).map(response => <div className="quiz-student-feedback" key={response.question_id}><strong>{response.prompt}</strong><p>{response.response_text}</p>{response.awarded_points === null ? <small>Waiting for teacher feedback</small> : <><small>{response.awarded_points} / {response.points} points</small>{response.feedback && <p>{response.feedback}</p>}</>}</div>)}{renderReleasedReview(attempt.id)}</div>)}</div>{inProgress && <div className="quiz-attempt-history"><span>Attempt {inProgress.attempt_number} is in progress · ends {new Date(inProgress.ends_at).toLocaleTimeString()}</span></div>}{activeQuiz === quiz.id && activeAttempt ? <div className="quiz-taking"><div className={`quiz-countdown ${remainingSeconds < 60 ? 'urgent' : ''}`}><Clock3 size={14} /> {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')} remaining</div><QuizProctoring mode="student" attemptId={activeAttempt.id} userId={userId} peerId={activeQuizData?.author_id || userId} stream={proctorStream ?? undefined} onFlag={(count, locked) => onProctorFlag(activeAttempt.id, count, locked)} />{(activeAttempt.proctor_flag_count ?? 0) > 0 && <div className="quiz-proctor-progress" role="status"><ShieldCheck size={14} /> Proctor flags: {activeAttempt.proctor_flag_count} of 3. Automated checks can be inaccurate; your teacher reviews the context.</div>}<div className="quiz-integrity-notice"><ShieldCheck size={14} /><span>A traceable watermark is displayed. Switching tabs covers the questions, but the timer keeps running. Browsers cannot block screenshots or photos from another device.</span></div><div className="quiz-save-status">{Object.values(saveStates).includes('error') ? 'Some answers need saving; submit will retry.' : Object.values(saveStates).includes('saving') ? 'Saving answers…' : 'Answers save automatically'}</div>{activeQuizData?.instructions && <p className="quiz-instructions">{activeQuizData.instructions}</p>}<nav className="quiz-question-nav" aria-label="Jump to a question">{safeQuestions.map((question, index) => { const answered = hasAnswer(question); return <button type="button" key={question.question_id} className={answered ? 'answered' : ''} aria-label={`Question ${index + 1}, ${answered ? 'answered' : 'unanswered'}`} onClick={() => document.getElementById(`quiz-question-${question.question_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>{index + 1}</button> })}</nav>{safeQuestions.map((question, index) => <fieldset id={`quiz-question-${question.question_id}`} className="quiz-question" key={question.question_id} disabled={busy || proctorLocked} tabIndex={-1}><legend>{index + 1}. {question.prompt} <small>{question.points} pts</small> <small className={`quiz-question-save ${questionSaveState(question)}`}>{saveStates[question.question_id] === 'saving' ? 'Saving…' : saveStates[question.question_id] === 'error' ? 'Not saved' : (questionSaveState(question) === 'saved') ? 'Saved' : ''}</small></legend>{question.question_type === 'numeric' ? <label className="quiz-written-input">Your numeric answer<input type="number" step="any" value={textAnswers[question.question_id] ?? ''} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Enter a number" /></label> : question.question_type === 'multiple_select' ? (question.options ?? []).map((option, optionIndex) => { const selected = (multiAnswers[question.question_id] ?? []).includes(optionIndex); return <label key={optionIndex}><input type="checkbox" checked={selected} onChange={event => { const next = event.target.checked ? [...(multiAnswers[question.question_id] ?? []), optionIndex].sort((a, b) => a - b) : (multiAnswers[question.question_id] ?? []).filter(index => index !== optionIndex); setMultiAnswers(previous => ({ ...previous, [question.question_id]: next })); queueAnswerSave(question.question_id, null, null, next) }} /><span>{option}</span></label> }) : question.question_type !== 'short_answer' ? (question.options ?? []).map((option, optionIndex) => <label key={optionIndex}><input type="radio" name={question.question_id} checked={answers[question.question_id] === optionIndex} onChange={() => { setAnswers(previous => ({ ...previous, [question.question_id]: optionIndex })); queueAnswerSave(question.question_id, optionIndex, null) }} /><span>{option}</span></label>) : <label className="quiz-written-input">Your response<textarea value={textAnswers[question.question_id] ?? ''} maxLength={20000} rows={5} onChange={event => { setTextAnswers(previous => ({ ...previous, [question.question_id]: event.target.value })); queueAnswerSave(question.question_id, null, event.target.value) }} placeholder="Write your response" /></label>}</fieldset>)}<div className="quiz-answer-progress"><span>{answeredQuestionCount} of {safeQuestions.length} questions answered</span><div><i style={{ width: `${safeQuestions.length ? answeredQuestionCount / safeQuestions.length * 100 : 0}%` }} /></div></div><Button disabled={busy || proctorLocked} onClick={() => remainingSeconds === 0 ? void submitAttempt() : setSubmitReviewOpen(true)}><CheckCircle2 size={14} /> {busy ? 'Submitting…' : remainingSeconds === 0 ? 'Submit expired attempt' : 'Submit activity'}</Button></div> : <div className="quiz-card-actions">{inProgress?.proctor_locked_at ? <form className="quiz-inline-unlock" onSubmit={event => { event.preventDefault(); void continueLockedAttempt(quiz,inProgress) }}><span>Locked after {inProgress.proctor_flag_count ?? 3} flags · your saved answers are safe.</span><input aria-label="Teacher continuation code" inputMode="text" autoCapitalize="characters" autoComplete="one-time-code" maxLength={10} value={resumeCode} onChange={event => setResumeCode(event.target.value.toUpperCase().replace(/[^A-F0-9]/g, "").slice(0,10))} placeholder="10-character teacher code" /><Button size="sm" disabled={resumeCodeBusy || resumeCode.length !== 10}>{resumeCodeBusy ? "Checking…" : "Continue exam"}</Button></form> : inProgress ? <Button size="sm" disabled={busy} onClick={() => void beginAttempt(quiz, inProgress)}><RotateCcw size={13} /> Resume attempt</Button> : <Button size="sm" disabled={busy || !canStart} onClick={() => void beginAttempt(quiz)}>{canStart ? 'Start' : new Date(quiz.opens_at).getTime() > clock ? 'Not open yet' : submitted.length >= quiz.attempts_allowed ? 'No attempts remaining' : 'Closed'}</Button>}</div>}</>}</article>
     })}</div>}
     {result && <div className="quiz-result" role="status"><CheckCircle2 size={18} /><div><strong>{result.time_expired ? 'Time expired' : result.status === 'needs_grading' ? 'Submitted · written answers need grading' : result.status === 'expired' ? 'Time expired' : 'Quiz submitted'}</strong><span>Score: {result.score} / {result.max_score}{typeof result.answered === 'number' ? ` · ${result.answered} answered` : ''}{typeof result.pending_manual === 'number' && result.pending_manual > 0 ? ` · ${result.pending_manual} response${result.pending_manual === 1 ? '' : 's'} awaiting grading` : ''}</span></div><button className="icon-button" onClick={() => setResult(null)} aria-label="Dismiss result">×</button></div>}
     {submitReviewOpen && <div className="quiz-submit-review-backdrop"><section className="quiz-submit-review" role="alertdialog" aria-modal="true" aria-labelledby="quiz-submit-review-title"><span className="quiz-submit-review-icon"><CheckCircle2 size={20} /></span><h3 id="quiz-submit-review-title">Submit this assessment?</h3><p>You answered <strong>{answeredQuestionCount} of {safeQuestions.length}</strong> questions. {safeQuestions.length - answeredQuestionCount > 0 ? `${safeQuestions.length - answeredQuestionCount} unanswered question${safeQuestions.length - answeredQuestionCount === 1 ? '' : 's'} will receive no points.` : 'All questions have a response.'} You cannot reopen an attempt after submitting.</p><div><Button type="button" variant="outline" disabled={busy} onClick={() => setSubmitReviewOpen(false)}>Keep working</Button><Button type="button" disabled={busy} onClick={() => void submitAttempt()}>{busy ? 'Submitting…' : 'Submit now'}</Button></div></section></div>}
-    {activeAttempt && !canManage && createPortal(<div className="quiz-watermark-overlay" aria-hidden="true">{Array.from({ length: 18 }, (_, index) => <span key={index}>{studentIdentity} · {activeQuizData?.title ?? 'Assessment'} · {activeAttempt.id.slice(0, 8)} · {new Date(clock).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>)}</div>, document.body)}
+    {proctorLocked && activeAttempt && createPortal(<div className="quiz-lockout-overlay" role="alertdialog" aria-modal="true" aria-labelledby="quiz-lockout-title"><section><span className="quiz-pause-icon"><KeyRound size={20} /></span><span className="section-kicker">TEACHER REVIEW REQUIRED</span><h2 id="quiz-lockout-title">Exam temporarily locked</h2><p>Three proctoring flags were recorded. Your exam was not submitted and your saved answers are preserved. Ask your teacher for the one-time continuation code.</p><form onSubmit={event => { event.preventDefault(); void continueLockedAttempt(activeQuizData!,activeAttempt) }}><label htmlFor="quiz-resume-code">Teacher continuation code</label><div><input id="quiz-resume-code" autoComplete="one-time-code" autoCapitalize="characters" maxLength={10} value={resumeCode} onChange={event => setResumeCode(event.target.value.toUpperCase().replace(/[^A-F0-9]/g, "").slice(0,10))} placeholder="10-character code" /><Button disabled={resumeCodeBusy || resumeCode.length !== 10}>{resumeCodeBusy ? "Verifying…" : "Continue exam"}</Button></div></form><small>Only the code issued for this attempt will unlock it. Each code expires after 30 minutes and works once.</small></section></div>, document.body)}{activeAttempt && !canManage && createPortal(<div className="quiz-watermark-overlay" aria-hidden="true">{Array.from({ length: 18 }, (_, index) => <span key={index}>{studentIdentity} · {activeQuizData?.title ?? 'Assessment'} · {activeAttempt.id.slice(0, 8)} · {new Date(clock).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>)}</div>, document.body)}
     {screenPaused && activeAttempt && createPortal(<div className="quiz-pause-overlay" role="alertdialog" aria-modal="true" aria-labelledby="quiz-pause-title"><section><span className="quiz-pause-icon"><Clock3 size={20} /></span><h2 id="quiz-pause-title">Assessment paused</h2><p>You left the assessment screen {focusLossCount > 1 ? `${focusLossCount} times` : 'once'}. The questions are covered until you return. Your timer continues while you are away. Your saved answers will be here when you return.</p><Button type="button" onClick={() => setScreenPaused(false)}>Return to assessment</Button></section></div>, document.body)}
+    {copyQuestion && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setCopyQuestion(null) }}><section className="classwork-modal question-copy-modal" role="dialog" aria-modal="true" aria-labelledby="question-copy-title"><div className="classwork-modal-heading"><div><span className="section-kicker">QUESTION BANK</span><h2 id="question-copy-title">Copy to another class</h2></div><button type="button" className="icon-button" aria-label="Close copy question dialog" disabled={busy} onClick={() => setCopyQuestion(null)}>×</button></div><p>This creates an independent copy, including its answer key. Existing quizzes and exams are not changed.</p><label>Destination class<select value={copyTargetId} onChange={event => setCopyTargetId(event.target.value)} disabled={busy}><option value="">Choose a class</option>{copyTargets.map(target => <option key={target.id} value={target.id}>{target.name}{target.section ? ` · ${target.section}` : ''}</option>)}</select></label><p className="question-copy-note">The copy starts under General. You can assign a topic and edit it in the destination class.</p><div className="classwork-remove-student-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setCopyQuestion(null)}>Cancel</Button><Button type="button" disabled={busy || !copyTargetId} onClick={() => void copyQuestionToClass()}><ArrowRight size={14} /> {busy ? 'Copying…' : 'Copy question'}</Button></div></section></div>, document.body)}
+    {draftToDiscard && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDraftToDiscard(null) }}><section className="classwork-modal classwork-remove-student-dialog" role="alertdialog" aria-modal="true" aria-labelledby="discard-draft-title"><div className="classwork-modal-heading"><div><span className="section-kicker">ASSESSMENT DRAFT</span><h2 id="discard-draft-title">Discard this draft?</h2></div><button type="button" className="icon-button" aria-label="Close discard draft confirmation" disabled={busy} onClick={() => setDraftToDiscard(null)}>×</button></div><p><strong>{draftToDiscard.title}</strong> and its draft settings will be permanently deleted. Students cannot see drafts, and this action cannot be undone.</p><div className="classwork-remove-student-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setDraftToDiscard(null)}>Keep draft</Button><Button type="button" disabled={busy} onClick={() => void discardDraft(draftToDiscard)}><Trash2 size={14} /> {busy ? 'Discarding…' : 'Discard draft'}</Button></div></section></div>, document.body)}
+    {quizConfirmation && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setQuizConfirmation(null) }}><section className="classwork-modal classwork-remove-student-dialog" role="alertdialog" aria-modal="true" aria-labelledby="quiz-action-confirm-title"><div className="classwork-modal-heading"><div><span className="section-kicker">ASSESSMENT CONTROLS</span><h2 id="quiz-action-confirm-title">{quizConfirmation.kind === 'archive' ? quizConfirmation.quiz.archived_at ? 'Reopen this assessment?' : 'Close this assessment?' : quizConfirmation.quiz.results_released_at ? 'Hide answer reviews?' : 'Release answer reviews?'}</h2></div><button type="button" className="icon-button" aria-label="Close assessment confirmation" disabled={busy} onClick={() => setQuizConfirmation(null)}>×</button></div><p><strong>{quizConfirmation.quiz.title}</strong>{quizConfirmation.kind === 'archive' ? quizConfirmation.quiz.archived_at ? ' will accept new attempts again, subject to its schedule and attempt limit.' : ' will stop accepting new attempts. Existing attempts and results will remain available.' : quizConfirmation.quiz.results_released_at ? ' answer reviews will be hidden from students until you release them again.' : ' answer reviews will become visible to students with completed attempts, including correct answers and accepted responses.'}</p><div className="classwork-remove-student-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setQuizConfirmation(null)}>Cancel</Button><Button type="button" disabled={busy} onClick={() => quizConfirmation.kind === 'archive' ? void setQuizArchived(quizConfirmation.quiz) : void setQuizResultsReleased(quizConfirmation.quiz)}>{busy ? 'Saving…' : quizConfirmation.kind === 'archive' ? quizConfirmation.quiz.archived_at ? 'Reopen assessment' : 'Close assessment' : quizConfirmation.quiz.results_released_at ? 'Hide reviews' : 'Release reviews'}</Button></div></section></div>, document.body)}
   </section>
 }

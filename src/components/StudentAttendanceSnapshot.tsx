@@ -18,15 +18,36 @@ export function StudentAttendanceSnapshot({ userId }: { userId: string }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); setError('School workspace is not connected.'); return }
+    const client = supabase
+    if (!client) { setLoading(false); setError('School workspace is not connected.'); return }
     let active = true
-    supabase.rpc('get_student_attendance_summary').then(({ data, error: requestError }) => {
+    let refreshing = false
+    let queuedRefresh = false
+    const load = async () => {
+      const { data, error: requestError } = await client.rpc('get_student_attendance_summary')
       if (!active) return
       if (requestError) setError(requestError.message)
-      else setSummary((data?.[0] ?? null) as AttendanceSummary | null)
+      else { setSummary((data?.[0] ?? null) as AttendanceSummary | null); setError('') }
       setLoading(false)
-    })
-    return () => { active = false }
+    }
+    const refresh = () => {
+      if (refreshing) { queuedRefresh = true; return }
+      refreshing = true
+      void load().catch(requestError => {
+        if (active) { setError(requestError instanceof Error ? requestError.message : 'Could not load attendance updates.'); setLoading(false) }
+      }).finally(() => {
+        refreshing = false
+        if (queuedRefresh && active) { queuedRefresh = false; refresh() }
+      })
+    }
+    const channel = client.channel(`student-attendance-snapshot-${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => {
+        if ((payload.new as { event_key?: string }).event_key?.startsWith('attendance-result:')) refresh()
+      })
+      .subscribe(status => { if (status === 'SUBSCRIBED') refresh() })
+    window.addEventListener('focus', refresh)
+    refresh()
+    return () => { active = false; window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [userId])
 
   const sessions = Number(summary?.completed_sessions ?? 0)

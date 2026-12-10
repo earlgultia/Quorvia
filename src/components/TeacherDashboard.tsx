@@ -7,6 +7,7 @@ type ClassItem = { id: string; name: string; section: string | null; grade_level
 type UpcomingAssessment = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string }
 type PendingClassRequests = { class_id: string; class_name: string; count: number }
 type PendingReviewClass = { class_id: string; class_name: string; assignment_count: number; assessment_count: number }
+type WorkflowPrompt = { title: string; description: string; href: string; action: string }
 
 export function TeacherDashboard({ userId, name }: { userId: string; name: string }) {
   const [classes, setClasses] = useState<ClassItem[]>([])
@@ -15,6 +16,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [pendingClasses, setPendingClasses] = useState<PendingClassRequests[]>([])
   const [reviewClasses, setReviewClasses] = useState<PendingReviewClass[]>([])
+  const [workflowPrompt, setWorkflowPrompt] = useState<WorkflowPrompt | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const greeting = useMemo(() => {
@@ -37,7 +39,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       if (!active) return
       if (classError) {
         setError(classError.message)
-        setClasses([]); setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setLoading(false)
+        setClasses([]); setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setWorkflowPrompt(null); setLoading(false)
         return
       }
       const classRows = (data ?? []) as ClassItem[]
@@ -45,7 +47,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       const classIds = classRows.map(item => item.id)
       classIdsForRealtime = new Set(classIds)
       if (!classIds.length) {
-        setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setLoading(false)
+        setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setWorkflowPrompt(null); setLoading(false)
         return
       }
       const now = new Date().toISOString()
@@ -59,7 +61,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       ])
       if (!active) return
       const failure = enrolled.error || pending.error || assessments.error || assignmentRows.error || quizRows.error
-      if (failure) setError(failure.message)
+      if (failure) { setError(failure.message); setWorkflowPrompt(null) }
       const requestCounts = new Map<string, number>()
       for (const row of pending.data ?? []) requestCounts.set(row.class_id, (requestCounts.get(row.class_id) ?? 0) + 1)
       const classNames = new Map(classRows.map(item => [item.id, item.name]))
@@ -70,6 +72,22 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       setPendingClasses(groupedRequests)
       const assignmentIds = (assignmentRows.data ?? []).map(row => row.id)
       const quizIds = (quizRows.data ?? []).map(row => row.id)
+      const firstActiveClass = classRows.find(item => item.is_active)
+      if (failure) setWorkflowPrompt(null)
+      else if ((pending.data?.length ?? 0) > 0) setWorkflowPrompt(null)
+      else if ((enrolled.count ?? 0) === 0 && firstActiveClass) setWorkflowPrompt({
+        title: 'Next: invite students to your class',
+        description: 'Share the class code so students can request to join. Review requests from the People tab.',
+        href: `/classes/${firstActiveClass.id}?tab=people`,
+        action: 'Open class roster',
+      })
+      else if (assignmentIds.length + quizIds.length === 0 && firstActiveClass) setWorkflowPrompt({
+        title: 'Next: publish your first class activity',
+        description: 'Create an assignment, quiz, or exam in Classwork. You can compute and publish grades whenever you are ready.',
+        href: `/classes/${firstActiveClass.id}?tab=classwork`,
+        action: 'Open classwork',
+      })
+      else setWorkflowPrompt(null)
       const [assignmentSubmissions, quizAttempts] = await Promise.all([
         assignmentIds.length ? client.from('assignment_submissions').select('assignment_id').in('assignment_id', assignmentIds).eq('status', 'submitted') : Promise.resolve({ data: [], error: null }),
         quizIds.length ? client.from('quiz_attempts').select('quiz_id').in('quiz_id', quizIds).eq('status', 'needs_grading') : Promise.resolve({ data: [], error: null }),
@@ -96,6 +114,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       window.clearTimeout(refreshTimer)
       refreshTimer = window.setTimeout(() => { void load() }, 220)
     }
+    const refreshWhenVisible = () => { if (document.visibilityState === 'visible') scheduleRefresh() }
     const channel = client.channel(`teacher-dashboard-work-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments' }, payload => {
         const classId = (payload.new as { class_id?: string }).class_id
@@ -104,8 +123,18 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, scheduleRefresh)
       .subscribe()
+    window.addEventListener('focus', scheduleRefresh)
+    window.addEventListener('pageshow', scheduleRefresh)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
     void load(true)
-    return () => { active = false; window.clearTimeout(refreshTimer); void client.removeChannel(channel) }
+    return () => {
+      active = false
+      window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', scheduleRefresh)
+      window.removeEventListener('pageshow', scheduleRefresh)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      void client.removeChannel(channel)
+    }
   }, [userId])
 
   const classNames = new Map(classes.map(item => [item.id, item.name]))
@@ -128,6 +157,8 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
     </section>
 
     {error && <div className="inline-error" role="alert">Could not load all teacher dashboard data: {error}</div>}
+
+    {!loading && workflowPrompt && <section className="teacher-workflow-prompt" aria-label="Next setup step"><span className="teacher-workflow-prompt-icon"><ArrowRight size={17} /></span><div><span className="section-kicker">YOUR NEXT STEP</span><h2>{workflowPrompt.title}</h2><p>{workflowPrompt.description}</p></div><Link to={workflowPrompt.href}>{workflowPrompt.action}<ArrowRight size={14} /></Link></section>}
 
     <section className="teacher-dashboard-stats" aria-label="Teaching overview">
       <article className="teacher-dashboard-stat"><span className="teacher-stat-icon maroon"><BookOpen size={17} /></span><div><small>ACTIVE CLASSES</small><strong>{loading ? '—' : activeClasses.length}</strong><span>{classes.length === 1 ? 'class assigned' : 'classes assigned'}</span></div><Link to="/classes" aria-label="View classes"><ArrowUpRight size={16} /></Link></article>

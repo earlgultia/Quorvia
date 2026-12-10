@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, CheckCircle2, Download, GraduationCap, Printer, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
@@ -30,18 +30,37 @@ export function AcademicRecordsPage({ userId }: { userId: string }) {
   const [classFilter, setClassFilter] = useState('all')
   const [search, setSearch] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
-    let active = true
-    setLoading(true)
-    supabase.rpc('get_student_academic_records').then(({ data, error: loadError }) => {
-      if (!active) return
-      if (loadError) setError(loadError.message)
-      else { setRecords(((data ?? []) as AcademicRecord[]).filter(record => !record.grading_period_id)); setError('') }
-      setLoading(false)
-    })
-    return () => { active = false }
-  }, [userId])
+    const { data, error: loadError } = await supabase.rpc('get_student_academic_records')
+    if (loadError) setError(loadError.message)
+    else { setRecords(((data ?? []) as AcademicRecord[]).filter(record => !record.grading_period_id)); setError('') }
+    setLoading(false)
+  }, [])
+
+  useEffect(() => {
+    void load()
+    if (!supabase) return
+    let refreshTimer: number | undefined
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => void load(), 250)
+    }
+    const channel = supabase.channel(`student-academic-records-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_published_grades', filter: `student_id=eq.${userId}` }, refresh)
+      .subscribe()
+    window.addEventListener('focus', refresh)
+    window.addEventListener('pageshow', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+      void supabase?.removeChannel(channel)
+    }
+  }, [load, userId])
 
   const classOptions = useMemo(() => Array.from(new Map(records.map(record => [record.class_id, record.class_name])).entries()), [records])
   const filtered = useMemo(() => records.filter(record => {

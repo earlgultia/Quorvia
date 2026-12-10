@@ -11,7 +11,7 @@ All primary keys use PostgreSQL UUIDs. Authenticated access is controlled by row
 | `school_grading_policies` | School-wide passing percentage and policy update time. | Signed-in users read; active super admins update through a guarded function. |
 | `school_grade_bands` | Configurable percentage thresholds, labels, and descriptions. | Signed-in users read; active super admins replace the scale through a guarded function. |
 | `class_gradebook_settings` | Per-class assignment/assessment weights and last grade publication metadata. | No direct client table access; authorized teacher/admin RPCs manage it. |
-| `class_published_grades` | Student grade snapshots and school grade band at publication time. | No direct client table access; students read only their own published snapshot through a guarded RPC. |
+| `class_published_grades` | Student grade snapshots and school grade band at publication time. | Students can read only their own rows while actively enrolled (step 75); assigned teachers can read rows for their own classes (step 76). The guarded RPCs remain the grade display sources. |
 | `assignments.grading_period_id`, `quizzes.grading_period_id` | Legacy optional links to grading periods. | Current authoring does not ask teachers to select a period; teachers decide when to compute and publish class grades. |
 | `subjects` | Teacher-owned subject list. | Teachers manage their own subjects; students see classes they are enrolled in. |
 | `classes` | Teacher-owned class, enrollment code, and active/archive state. | Assigned teachers manage their classes; enrolled students access their classes. Legacy academic links remain optional. |
@@ -84,6 +84,7 @@ Step 10 creates `class_materials`, a private `class-materials` Storage bucket, m
 - Steps 32–35 add private quiz drafts, true/false, multiple-select, numeric, and exact-match written response support with server-side validation/scoring.
 - Steps 36–40 add single-active-login enforcement, teacher-owned subject/class management, student class-leave history, and account deletion support.
 - Steps 41–58 add live proctoring signaling, teacher submission alerts, published answer reviews, enrollment decision notifications/retries, assignment return alerts, attendance/material alerts, Realtime refresh, avatar storage/cooldown, and teacher-published grade reports.
-- Steps 59–67 add private student assignment drafts and file drafts, scheduled assignment enforcement, teacher assignment drafts, released question explanations, assignment-change alerts, scheduled assignment and assessment alert catch-up, and student attendance-result alerts.
+- Steps 59–74 add private student assignment drafts and file drafts, scheduled assignment enforcement, teacher assignment drafts, released question explanations, assignment-change alerts, scheduled assignment and assessment alert catch-up, attendance enrollment-time controls, Realtime class calendars and attendance views, audited teacher roster removal, and student-visible enrollment outcomes.
+- Steps 75–79 add private Realtime access to published grades, a read-only teacher pilot preflight, class-scoped LiveKit room state, persistent exam flags and lock recovery codes, and teacher-approved missed-exam access codes.
 
 Read the comments at the top of each numbered SQL file for its exact prerequisites. Steps 63–65 extend existing guarded functions and require their earlier base steps to be applied first.

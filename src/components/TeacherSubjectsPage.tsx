@@ -1,14 +1,17 @@
 ﻿import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, BookOpen, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, BookOpen, Pencil, Plus, Trash2, Video } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { Link } from 'react-router-dom'
 import { Button } from './ui/button'
 
 type Subject = { id: string; name: string; code: string | null; description: string | null }
+type SubjectClass = { id: string; name: string; subject_id: string | null }
 
 export function TeacherSubjectsPage({ userId }: { userId: string }) {
   const [subjects, setSubjects] = useState<Subject[]>([])
   const [usage, setUsage] = useState<Record<string, number>>({})
+  const [classes, setClasses] = useState<SubjectClass[]>([])
   const [editing, setEditing] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
@@ -17,17 +20,19 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<Subject | null>(null)
 
   const load = useCallback(async () => {
     if (!supabase) { setLoading(false); return }
     const [subjectResult, classResult] = await Promise.all([
       supabase.from('subjects').select('id,name,code,description').eq('teacher_id', userId).order('name'),
-      supabase.from('classes').select('subject_id').eq('teacher_id', userId),
+      supabase.from('classes').select('id,name,subject_id').eq('teacher_id', userId),
     ])
     const failure = subjectResult.error || classResult.error
     if (failure) setError(failure.message)
     else {
       setSubjects((subjectResult.data ?? []) as Subject[])
+      setClasses((classResult.data ?? []) as SubjectClass[])
       setUsage((classResult.data ?? []).reduce((counts, row) => {
         if (row.subject_id) counts[row.subject_id] = (counts[row.subject_id] ?? 0) + 1
         return counts
@@ -53,12 +58,12 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
   }
   const edit = (subject: Subject) => { setEditing(subject.id); setName(subject.name); setCode(subject.code ?? ''); setDescription(subject.description ?? '') }
   const remove = async (subject: Subject) => {
-    if (!supabase || !window.confirm(`Delete ${subject.name}? It will be removed from ${usage[subject.id] ?? 0} existing ${(usage[subject.id] ?? 0) === 1 ? 'class' : 'classes'}, but those classes and their records will remain.`)) return
+    if (!supabase) return
     setBusy(true); setError(''); setNotice('')
     const { error: deleteError } = await supabase.from('subjects').delete().eq('id', subject.id).eq('teacher_id', userId)
     setBusy(false)
     if (deleteError) setError(deleteError.message)
-    else { setNotice('Subject deleted.'); await load() }
+    else { setPendingDelete(null); setNotice('Subject deleted. Existing classes and their records remain.'); await load() }
   }
 
   return <div className="page-content teacher-subjects-page">
@@ -68,7 +73,8 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
       <form onSubmit={save} className="teacher-subject-fields"><label>Subject name<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="Mathematics" /></label><label>Code <span>(optional)</span><input maxLength={30} value={code} onChange={event => setCode(event.target.value)} placeholder="MATH 101" /></label><label className="teacher-subject-description">Description <span>(optional)</span><textarea maxLength={1000} rows={3} value={description} onChange={event => setDescription(event.target.value)} placeholder="What students will learn in this subject" /></label><div className="teacher-subject-form-actions">{editing && <Button type="button" variant="outline" disabled={busy} onClick={clearForm}>Cancel</Button>}<Button disabled={busy || !name.trim()}>{editing ? <Pencil size={15} /> : <Plus size={15} />}{busy ? 'Saving…' : editing ? 'Save changes' : 'Add subject'}</Button></div></form>
     </section>
     <section className="teacher-subject-list"><div className="teacher-subject-list-heading"><div><span className="section-kicker">MY SUBJECTS</span><h2>Subjects you teach</h2></div><div className="teacher-subject-list-tools">{subjects.length > 0 && <Link to="/classes" className="teacher-subject-next-step">Next: create a class <ArrowRight size={15} /></Link>}<span>{subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'}</span></div></div>
-      {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading subjects…</p></div> : subjects.length === 0 ? <div className="empty-state"><div className="empty-icon"><BookOpen size={22} /></div><h2>Your subject list is empty</h2><p>Add your first subject above. You can use it when you create a class.</p></div> : <div className="teacher-subject-grid">{subjects.map(subject => <article className="panel teacher-subject-card" key={subject.id}><div className="teacher-subject-icon"><BookOpen size={19} /></div><div className="teacher-subject-card-copy"><h3>{subject.name}</h3>{subject.code && <span>{subject.code}</span>}{subject.description && <p>{subject.description}</p>}<small>{usage[subject.id] ?? 0} {(usage[subject.id] ?? 0) === 1 ? 'class' : 'classes'}</small></div><div className="teacher-subject-card-actions"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => edit(subject)}><Pencil size={14} /> Edit</Button><Button type="button" size="sm" variant="ghost" disabled={busy} title="Delete subject" aria-label={`Delete ${subject.name}`} onClick={() => void remove(subject)}><Trash2 size={14} /></Button></div></article>)}</div>}
+    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading subjects…</p></div> : subjects.length === 0 ? <div className="empty-state"><div className="empty-icon"><BookOpen size={22} /></div><h2>Your subject list is empty</h2><p>Add your first subject above. You can use it when you create a class.</p></div> : <div className="teacher-subject-grid">{subjects.map(subject => <article className="panel teacher-subject-card" key={subject.id}><div className="teacher-subject-icon"><BookOpen size={19} /></div><div className="teacher-subject-card-copy"><h3>{subject.name}</h3>{subject.code && <span>{subject.code}</span>}{subject.description && <p>{subject.description}</p>}<small>{usage[subject.id] ?? 0} {(usage[subject.id] ?? 0) === 1 ? 'class' : 'classes'}</small>{classes.filter(item => item.subject_id === subject.id).map(item => <Link className="teacher-subject-live-link" to={`/classes/${item.id}?tab=live`} key={item.id}><Video size={15} /><span>{item.name}</span><b>Start live class</b></Link>)}</div><div className="teacher-subject-card-actions"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => edit(subject)}><Pencil size={14} /> Edit</Button><Button type="button" size="sm" variant="ghost" disabled={busy} title="Delete subject" aria-label={`Delete ${subject.name}`} onClick={() => setPendingDelete(subject)}><Trash2 size={14} /></Button></div></article>)}</div>}
     </section>
+    {pendingDelete && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setPendingDelete(null) }}><section className="classwork-modal classwork-remove-student-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-subject-title"><div className="classwork-modal-heading"><div><span className="section-kicker">SUBJECT LIBRARY</span><h2 id="delete-subject-title">Delete this subject?</h2></div><button type="button" className="icon-button" aria-label="Close delete subject confirmation" disabled={busy} onClick={() => setPendingDelete(null)}>×</button></div><p><strong>{pendingDelete.name}</strong> will be removed from {usage[pendingDelete.id] ?? 0} existing {(usage[pendingDelete.id] ?? 0) === 1 ? 'class' : 'classes'}. Those classes, student enrollments, and records will remain.</p><div className="classwork-remove-student-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setPendingDelete(null)}>Keep subject</Button><Button type="button" disabled={busy} onClick={() => void remove(pendingDelete)}><Trash2 size={14} /> {busy ? 'Deleting…' : 'Delete subject'}</Button></div></section></div>, document.body)}
   </div>
 }

@@ -126,7 +126,25 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
       navigate('/classes')
       return
     }
+    if (item.event_key.startsWith('exam-code:') || item.event_key.startsWith('exam-request-declined:')) {
+      navigate('/take-exam')
+      return
+    }
     if (item.class_id) {
+      if (item.event_key.startsWith('exam-request:')) {
+        navigate(`/classes/${item.class_id}?tab=classwork&focus=exam-request`)
+        return
+      }
+      if (item.event_key.startsWith('assessment-lock:')) {
+        const attemptId = item.event_key.slice('assessment-lock:'.length)
+        navigate(`/classes/${item.class_id}?tab=classwork&focus=quiz-submission&attempt=${encodeURIComponent(attemptId)}`)
+        return
+      }
+      if (item.event_key.startsWith('live-class:')) {
+        const sessionId = item.event_key.slice('live-class:'.length)
+        navigate(`/classes/${item.class_id}?tab=live&session=${encodeURIComponent(sessionId)}`)
+        return
+      }
       if (item.event_key.startsWith('material:')) {
         const materialId = item.event_key.split(':')[1]
         navigate(`/classes/${item.class_id}?tab=classwork&focus=material-published&material=${encodeURIComponent(materialId)}`)

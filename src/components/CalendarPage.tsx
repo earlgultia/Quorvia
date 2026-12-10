@@ -27,6 +27,8 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
     const end = new Date(month.getFullYear(), month.getMonth() + 1, 0, 23, 59, 59, 999)
     setLoading(true)
     setError('')
+    let refreshing = false
+    let refreshQueued = false
 
     const load = async () => {
       const { data: classRows, error: classError } = await client.from('classes').select('id,name,section').order('name')
@@ -34,7 +36,7 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
       const visibleClasses = (classRows ?? []) as ClassRow[]
       if (!active) return
       setClasses(visibleClasses)
-      if (!visibleClasses.length) { setEvents([]); setLoading(false); return }
+      if (!visibleClasses.length) { setEvents([]); setError(''); setLoading(false); return }
 
       const classIds = visibleClasses.map(item => item.id)
       const [assignmentResult, quizResult] = await Promise.all([
@@ -90,16 +92,35 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
         if (new Date(quiz.closes_at) >= start && new Date(quiz.closes_at) <= end) nextEvents.push({ id: `close-${quiz.id}`, targetId: quiz.id, classId: quiz.class_id, className, title: quiz.title, kind, label: hasLiveAttempt ? 'In progress' : 'Closes', at: quiz.closes_at, draft: role === 'teacher' && !quiz.published_at })
       }
       setEvents(nextEvents.sort((a, b) => a.at.localeCompare(b.at)))
+      setError('')
       setLoading(false)
     }
 
-    void load().catch(loadError => {
-      if (!active) return
-      setError(loadError instanceof Error ? loadError.message : 'Could not load the class calendar.')
-      setEvents([])
-      setLoading(false)
-    })
-    return () => { active = false }
+    const refresh = () => {
+      if (refreshing) { refreshQueued = true; return }
+      refreshing = true
+      void load().catch(loadError => {
+        if (!active) return
+        setError(loadError instanceof Error ? loadError.message : 'Could not load the class calendar.')
+        setLoading(false)
+      }).finally(() => {
+        refreshing = false
+        if (refreshQueued && active) { refreshQueued = false; refresh() }
+      })
+    }
+    const calendarChannel = client.channel(`calendar-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments' }, refresh)
+    if (role === 'student') {
+      calendarChannel
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions', filter: `student_id=eq.${userId}` }, refresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, refresh)
+    }
+    const channel = calendarChannel.subscribe(status => { if (status === 'SUBSCRIBED') refresh() })
+    window.addEventListener('focus', refresh)
+    refresh()
+    return () => { active = false; window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [month, role, userId])
 
   const calendarDays = useMemo(() => {

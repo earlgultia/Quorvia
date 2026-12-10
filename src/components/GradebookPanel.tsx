@@ -82,12 +82,52 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
       channel = client.channel(`gradebook-results-${classId}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, refreshIfRelevant('assignment_submissions'))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, refreshIfRelevant('quiz_attempts'))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'class_published_grades', filter: `class_id=eq.${classId}` }, payload => {
+          const row = payload.new as Record<string, unknown>
+          if (String(row.class_id ?? '') !== classId) return
+          window.clearTimeout(refreshTimer)
+          refreshTimer = window.setTimeout(() => { void load() }, 220)
+        })
         .subscribe()
     }
     void subscribe()
     return () => {
       alive = false
       window.clearTimeout(refreshTimer)
+      if (channel) void client.removeChannel(channel)
+    }
+  }, [canManage, classId, load])
+  useEffect(() => {
+    if (canManage || !supabase) return
+    const client = supabase
+    let alive = true
+    let refreshTimer: number | undefined
+    let channel: ReturnType<typeof client.channel> | null = null
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => void load(), 250)
+    }
+    const subscribe = async () => {
+      const { data: { user } } = await client.auth.getUser()
+      if (!alive || !user) return
+      channel = client.channel(`student-published-grade-${classId}-${user.id}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'class_published_grades', filter: `student_id=eq.${user.id}` }, payload => {
+          const row = payload.new as Record<string, unknown>
+          if (String(row.class_id ?? '') === classId) refresh()
+        })
+        .subscribe()
+    }
+    void subscribe()
+    window.addEventListener('focus', refresh)
+    window.addEventListener('pageshow', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      alive = false
+      window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+      document.removeEventListener('visibilitychange', refresh)
       if (channel) void client.removeChannel(channel)
     }
   }, [canManage, classId, load])

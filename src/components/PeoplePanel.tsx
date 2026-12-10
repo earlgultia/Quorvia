@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, Search, UserRound, X } from 'lucide-react'
+import { Check, Search, UserRound, UserRoundX, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 
@@ -21,6 +22,7 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [reviewing, setReviewing] = useState<string | null>(null)
+  const [pendingRemoval, setPendingRemoval] = useState<Person | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -37,13 +39,13 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
     let rows = (data ?? []) as Person[]
     if (canManage) {
       const { data: enrollmentRows, error: enrollmentError } = await supabase.from('class_enrollments')
-        .select('id,student_id,requested_at').eq('class_id', classId).eq('status', 'pending')
+        .select('id,student_id,requested_at,status').eq('class_id', classId).in('status', ['pending', 'enrolled'])
       if (enrollmentError) setError(enrollmentError.message)
       else {
-        const pendingByStudent = new Map((enrollmentRows ?? []).map(row => [row.student_id, row]))
+        const enrollmentByStudent = new Map((enrollmentRows ?? []).map(row => [row.student_id, row]))
         rows = rows.map(person => {
-          const request = pendingByStudent.get(person.profile_id)
-          return request ? { ...person, enrollment_id: request.id, requested_at: request.requested_at } : person
+          const enrollment = enrollmentByStudent.get(person.profile_id)
+          return enrollment ? { ...person, enrollment_id: enrollment.id, requested_at: enrollment.requested_at } : person
         })
       }
     }
@@ -53,12 +55,28 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
 
   useEffect(() => {
     void load()
-    if (!supabase || !canManage) return
+    let refreshTimer: number | undefined
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => void load(), 250)
+    }
+    window.addEventListener('focus', refreshWhenVisible)
+    window.addEventListener('pageshow', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
     const client = supabase
-    const channel = client.channel(`class-people-${classId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments', filter: `class_id=eq.${classId}` }, () => void load())
-      .subscribe()
-    return () => { void client.removeChannel(channel) }
+    const channel = client && canManage
+      ? client.channel(`class-people-${classId}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments', filter: `class_id=eq.${classId}` }, () => void load())
+        .subscribe()
+      : null
+    return () => {
+      window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      window.removeEventListener('pageshow', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      if (channel && client) void client.removeChannel(channel)
+    }
   }, [canManage, classId, load])
 
   const matching = useMemo(() => people.filter(person =>
@@ -69,7 +87,7 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   const studentCount = people.filter(person => person.role === 'student' && person.enrollment_status === 'enrolled').length
 
   const reviewRequest = async (person: Person, approve: boolean) => {
-    if (!supabase || !person.enrollment_id) return
+    if (!supabase || !person || !person.enrollment_id) return
     setReviewing(person.enrollment_id)
     setError('')
     setNotice('')
@@ -86,6 +104,21 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   }
 
   const personName = (person: Person) => [person.first_name, person.middle_name, person.last_name].filter(Boolean).join(' ') || 'Student'
+
+  const removeStudent = (person: Person) => setPendingRemoval(person)
+
+  const confirmRemoveStudent = async () => {
+    const person = pendingRemoval
+    if (!supabase || !person || !person.enrollment_id) return
+    const name = personName(person)
+    setReviewing(person.enrollment_id)
+    setError('')
+    setNotice('')
+    const { error: removeError } = await supabase.rpc('teacher_remove_class_student', { target_enrollment: person.enrollment_id })
+    setReviewing(null)
+    if (removeError) setError(removeError.message)
+    else { setNotice(`${name} was removed from this class.`); setPendingRemoval(null); await load() }
+  }
 
   return <section className="people-panel">
     <div className="classwork-header">
@@ -107,9 +140,11 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
 
     {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading class members...</p></div>
       : roster.length === 0 ? <div className="empty-state"><div className="empty-icon"><UserRound size={20} /></div><h2>{search ? 'No class members found' : 'No students enrolled yet'}</h2><p>{search ? 'Try a different name or Student ID.' : canManage ? 'Share the class enrollment code. Requests that need approval will appear above.' : 'Your teacher has not added students to this class yet.'}</p></div>
-        : <div className="people-list"><div className="people-list-heading"><span>STUDENT</span><span>STUDENT ID</span><span>STATUS</span><span>ENROLLED</span></div>{roster.map(person => <article className="people-row" key={person.profile_id}>
+        : <div className={`people-list ${canManage ? 'is-manageable' : ''}`}><div className="people-list-heading"><span>STUDENT</span><span>STUDENT ID</span><span>STATUS</span><span>ENROLLED</span>{canManage && <span>ACTION</span>}</div>{roster.map(person => <article className="people-row" key={person.profile_id}>
           <div className="people-name"><div className="request-avatar"><UserRound size={15} /></div><div><strong>{personName(person)}</strong><span>{person.role === 'teacher' ? 'Class teacher' : person.role === 'super_admin' ? 'Administrator' : 'Student'}</span></div></div>
           <span className="people-student-id">{person.student_number ?? 'Not provided'}</span><span className={`people-status ${person.enrollment_status}`}>{person.enrollment_status}</span><span className="people-date">{person.enrolled_at ? new Date(person.enrolled_at).toLocaleDateString() : '—'}</span>
+          {canManage && person.role === 'student' && person.enrollment_status === 'enrolled' && <Button className="people-remove-action" size="sm" variant="outline" disabled={reviewing !== null} onClick={() => void removeStudent(person)}><UserRoundX size={13} /> Remove</Button>}
         </article>)}</div>}
+    {pendingRemoval && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !reviewing) setPendingRemoval(null) }}><section className="classwork-modal classwork-remove-student-dialog" role="alertdialog" aria-modal="true" aria-labelledby="remove-student-title"><div className="classwork-modal-heading"><div><span className="section-kicker">CLASS ENROLLMENT</span><h2 id="remove-student-title">Remove this student?</h2></div><button type="button" className="icon-button" aria-label="Close remove student confirmation" disabled={reviewing !== null} onClick={() => setPendingRemoval(null)}>×</button></div><p><strong>{personName(pendingRemoval)}</strong> will lose access to this class. Their account and previous classwork records will remain.</p><div className="classwork-remove-student-actions"><Button type="button" variant="outline" disabled={reviewing !== null} onClick={() => setPendingRemoval(null)}>Keep student</Button><Button type="button" disabled={reviewing !== null} onClick={() => void confirmRemoveStudent()}><UserRoundX size={14} /> {reviewing ? 'Removing…' : 'Remove from class'}</Button></div></section></div>, document.body)}
   </section>
 }

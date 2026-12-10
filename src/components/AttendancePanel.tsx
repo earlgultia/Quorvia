@@ -42,9 +42,15 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     return () => window.clearInterval(timer)
   }, [])
   useEffect(() => {
-    const timer = window.setInterval(() => void load(), 10000)
-    return () => window.clearInterval(timer)
-  }, [load])
+    const timer = window.setInterval(() => void load(), 30000)
+    if (!supabase) return () => window.clearInterval(timer)
+    const client = supabase
+    const channel = client.channel(`attendance-roster-${classId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_sessions', filter: `class_id=eq.${classId}` }, () => void load())
+    if (canManage) channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'attendance_records' }, () => void load())
+    channel.subscribe()
+    return () => { window.clearInterval(timer); void client.removeChannel(channel) }
+  }, [canManage, classId, load])
 
   const createSession = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -176,12 +182,27 @@ function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; re
   const [throughDate, setThroughDate] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notificationRefresh, setNotificationRefresh] = useState(0)
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    const client = supabase
+    if (!client) return
+    const refresh = () => setNotificationRefresh(value => value + 1)
+    const channel = client.channel(`student-attendance-history-${classId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `class_id=eq.${classId}` }, payload => {
+        if ((payload.new as { event_key?: string }).event_key?.startsWith('attendance-result:')) refresh()
+      })
+      .subscribe()
+    window.addEventListener('focus', refresh)
+    return () => { window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
+  }, [classId])
+
+  useEffect(() => {
+    const client = supabase
+    if (!client) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     let active = true
     setLoading(true)
-    supabase.rpc('get_student_class_attendance_history', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
+    client.rpc('get_student_class_attendance_history', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
       .then(({ data, error: requestError }) => {
         if (!active) return
         if (requestError) { setError(requestError.message); setRows([]) }
@@ -189,7 +210,7 @@ function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; re
         setLoading(false)
       })
     return () => { active = false }
-  }, [classId, refreshKey, fromDate, throughDate])
+  }, [classId, refreshKey, notificationRefresh, fromDate, throughDate])
 
   const present = rows.filter(row => row.attendance_status === 'present').length
   const absent = rows.length - present

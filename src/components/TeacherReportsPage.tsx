@@ -11,6 +11,10 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
   const [classes, setClasses] = useState<ClassRow[]>([])
   const [classId, setClassId] = useState('')
   const [reportView, setReportView] = useState<'attendance' | 'grades'>('attendance')
+  const [attendanceStatus, setAttendanceStatus] = useState<'all' | 'present' | 'absent'>('all')
+  const [studentSearch, setStudentSearch] = useState('')
+  const [gradeStatus, setGradeStatus] = useState<'all' | 'passing' | 'not-passing'>('all')
+  const [gradeStudentSearch, setGradeStudentSearch] = useState('')
   const [fromDate, setFromDate] = useState(() => {
     const date = new Date(); date.setDate(date.getDate() - 30)
     return localDate(date)
@@ -44,31 +48,56 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     const client = supabase
     if (!client || !classId || reportView !== 'attendance') { setRows([]); return }
     let active = true
-    setLoadingRows(true)
-    setError('')
-    client.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
-      .then(({ data, error: loadError }) => {
-        if (!active) return
-        if (loadError) { setError(loadError.message); setRows([]) }
-        else setRows((data ?? []) as AttendanceRow[])
+    let pending = false
+    const load = async (showLoading: boolean) => {
+      if (pending) return
+      pending = true
+      if (showLoading) { setLoadingRows(true); setError('') }
+      const { data, error: loadError } = await client.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
+      if (active) {
+        if (loadError) setError(loadError.message)
+        else { setRows((data ?? []) as AttendanceRow[]); setError('') }
         setLoadingRows(false)
-      })
-    return () => { active = false }
+      }
+      pending = false
+    }
+    const refresh = () => { if (document.visibilityState === 'visible') void load(false) }
+    void load(true)
+    const channel = client.channel(`teacher-attendance-report-${classId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'attendance_sessions', filter: `class_id=eq.${classId}` }, refresh)
+      .subscribe()
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); void client.removeChannel(channel) }
   }, [classId, fromDate, throughDate, reportView])
 
   useEffect(() => {
     const client = supabase
     if (!client || !classId || reportView !== 'grades') { setGradeRows([]); return }
     let active = true
-    setLoadingGrades(true)
-    setError('')
-    client.rpc('get_teacher_published_grade_report', { target_class: classId }).then(({ data, error: loadError }) => {
-      if (!active) return
-      if (loadError) { setError(loadError.message); setGradeRows([]) }
-      else setGradeRows((data ?? []) as PublishedGradeRow[])
-      setLoadingGrades(false)
-    })
-    return () => { active = false }
+    let pending = false
+    const load = async (showLoading: boolean) => {
+      if (pending) return
+      pending = true
+      if (showLoading) { setLoadingGrades(true); setError('') }
+      const { data, error: loadError } = await client.rpc('get_teacher_published_grade_report', { target_class: classId })
+      if (active) {
+        if (loadError) setError(loadError.message)
+        else { setGradeRows((data ?? []) as PublishedGradeRow[]); setError('') }
+        setLoadingGrades(false)
+      }
+      pending = false
+    }
+    const refresh = () => { if (document.visibilityState === 'visible') void load(false) }
+    void load(true)
+    const channel = client.channel(`teacher-grade-report-${classId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_published_grades', filter: `class_id=eq.${classId}` }, refresh)
+      .subscribe()
+    const timer = window.setInterval(refresh, 30_000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); void client.removeChannel(channel) }
   }, [classId, reportView])
 
   const sessionCount = useMemo(() => new Set(rows.map(row => row.session_id)).size, [rows])
@@ -76,6 +105,24 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
   const absentCount = rows.length - presentCount
   const attendanceRate = rows.length ? Math.round(presentCount / rows.length * 100) : null
   const selectedClass = classes.find(item => item.id === classId)
+  const visibleAttendanceRows = useMemo(() => {
+    const query = studentSearch.trim().toLocaleLowerCase()
+    return rows.filter(row => {
+      const name = [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ').toLocaleLowerCase()
+      const matchesStatus = attendanceStatus === 'all' || row.attendance_status === attendanceStatus
+      const matchesStudent = !query || name.includes(query) || (row.student_number ?? '').toLocaleLowerCase().includes(query)
+      return matchesStatus && matchesStudent
+    })
+  }, [rows, attendanceStatus, studentSearch])
+  const visibleGradeRows = useMemo(() => {
+    const query = gradeStudentSearch.trim().toLocaleLowerCase()
+    return gradeRows.filter(row => {
+      const name = [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ').toLocaleLowerCase()
+      const matchesStatus = gradeStatus === 'all' || (gradeStatus === 'passing' ? row.is_passing === true : row.is_passing === false)
+      const matchesStudent = !query || name.includes(query) || (row.student_number ?? '').toLocaleLowerCase().includes(query)
+      return matchesStatus && matchesStudent
+    })
+  }, [gradeRows, gradeStatus, gradeStudentSearch])
   const exportCsv = () => {
     const cell = (value: unknown) => {
       let text = String(value ?? '')
@@ -83,7 +130,7 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       return `"${text.replaceAll('"', '""')}"`
     }
     const values = [['Class', 'Date', 'Session', 'Student ID', 'Student name', 'Status', 'Checked in'],
-      ...rows.map(row => [selectedClass?.name ?? '', new Date(row.session_started_at).toLocaleDateString(), row.session_title, row.student_number ?? '', [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '), row.attendance_status, row.checked_in_at ? new Date(row.checked_in_at).toLocaleString() : ''])]
+      ...visibleAttendanceRows.map(row => [selectedClass?.name ?? '', new Date(row.session_started_at).toLocaleDateString(), row.session_title, row.student_number ?? '', [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '), row.attendance_status, row.checked_in_at ? new Date(row.checked_in_at).toLocaleString() : ''])]
     const blobUrl = URL.createObjectURL(new Blob([`\uFEFF${values.map(row => row.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a'); link.href = blobUrl; link.download = `quorvia-attendance-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(blobUrl)
   }
@@ -95,7 +142,7 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       return `"${text.replaceAll('"', '""')}"`
     }
     const values = [['Class', 'Student ID', 'Student name', 'Published percentage', 'Grade', 'Result', 'Published at'],
-      ...gradeRows.map(row => [selectedClass?.name ?? '', row.student_number ?? '', [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '), row.published_percentage ?? '', row.published_grade_label ?? '', row.is_passing ? 'Passing' : 'Not passing', row.student_published_at ? new Date(row.student_published_at).toLocaleString() : ''])]
+      ...visibleGradeRows.map(row => [selectedClass?.name ?? '', row.student_number ?? '', [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '), row.published_percentage ?? '', row.published_grade_label ?? '', row.is_passing ? 'Passing' : 'Not passing', row.student_published_at ? new Date(row.student_published_at).toLocaleString() : ''])]
     const blobUrl = URL.createObjectURL(new Blob([`\uFEFF${values.map(row => row.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a'); link.href = blobUrl; link.download = `quorvia-published-grades-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(blobUrl)
   }
@@ -113,17 +160,17 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     <section className="teacher-report-panel">
       <div className={`teacher-report-toolbar ${reportView === 'grades' ? 'grades-view' : ''}`}>
         <label>Class<select value={classId} onChange={event => setClassId(event.target.value)} disabled={loadingClasses || !classes.length}><option value="">{loadingClasses ? 'Loading classes…' : 'Choose a class'}</option>{classes.map(item => <option value={item.id} key={item.id}>{item.name}{item.section ? ` · ${item.section}` : ''}</option>)}</select></label>
-        {reportView === 'attendance' && <><label>From<input type="date" value={fromDate} onChange={event => { const nextFrom = event.target.value; setFromDate(nextFrom); if (throughDate && throughDate < nextFrom) setThroughDate(nextFrom) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><button type="button" className="teacher-report-export" onClick={exportCsv} disabled={!rows.length || loadingRows}><Download size={15} /> Export CSV</button></>}
-        {reportView === 'grades' && <button type="button" className="teacher-report-export" onClick={exportGradesCsv} disabled={!gradeRows.length || loadingGrades}><Download size={15} /> Export grades CSV</button>}
+        {reportView === 'attendance' && <><label>From<input type="date" value={fromDate} onChange={event => { const nextFrom = event.target.value; setFromDate(nextFrom); if (throughDate && throughDate < nextFrom) setThroughDate(nextFrom) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><label>Status<select value={attendanceStatus} onChange={event => setAttendanceStatus(event.target.value as 'all' | 'present' | 'absent')}><option value="all">All statuses</option><option value="present">Present</option><option value="absent">Absent</option></select></label><label>Find student<input type="search" value={studentSearch} onChange={event => setStudentSearch(event.target.value)} placeholder="Name or Student ID" /></label><button type="button" className="teacher-report-export" onClick={exportCsv} disabled={!visibleAttendanceRows.length || loadingRows}><Download size={15} /> Export CSV</button></>}
+        {reportView === 'grades' && <><label>Find student<input type="search" value={gradeStudentSearch} onChange={event => setGradeStudentSearch(event.target.value)} placeholder="Name or Student ID" /></label><label>Result<select value={gradeStatus} onChange={event => setGradeStatus(event.target.value as 'all' | 'passing' | 'not-passing')}><option value="all">All results</option><option value="passing">Passing</option><option value="not-passing">Not passing</option></select></label><button type="button" className="teacher-report-export" onClick={exportGradesCsv} disabled={!visibleGradeRows.length || loadingGrades}><Download size={15} /> Export grades CSV</button></>}
       </div>
       {reportView === 'attendance' ? <>
         <div className="teacher-report-summary"><article><span>COMPLETED SESSIONS</span><strong>{loadingRows || loadingClasses ? '…' : sessionCount}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PRESENT CHECK-INS</span><strong>{loadingRows ? '…' : presentCount}</strong><small>Recorded attendance</small></article><article><span>ABSENCES</span><strong>{loadingRows ? '…' : absentCount}</strong><small>Across completed sessions</small></article><article><span>ATTENDANCE RATE</span><strong>{loadingRows ? '…' : attendanceRate === null ? '—' : `${attendanceRate}%`}</strong><small>Present / recorded status</small></article></div>
-        <div className="teacher-report-table-heading"><div><span className="section-kicker">ATTENDANCE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{rows.length} records</span></div>
-        {loadingRows || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : rows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td>{new Date(row.session_started_at).toLocaleDateString()}</td><td>{row.session_title}</td><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td>{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No completed attendance sessions</strong><p>Try a wider date range or start attendance sessions for this class.</p></div>}
+        <div className="teacher-report-table-heading"><div><span className="section-kicker">ATTENDANCE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleAttendanceRows.length}{visibleAttendanceRows.length !== rows.length ? ` of ${rows.length}` : ''} records</span></div>
+        {loadingRows || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : visibleAttendanceRows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{visibleAttendanceRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td>{new Date(row.session_started_at).toLocaleDateString()}</td><td>{row.session_title}</td><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td>{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No attendance records match these filters</strong><p>Clear the student search, choose All statuses, or try a wider date range.</p></div>}
       </> : <>
         <div className="teacher-report-summary"><article><span>STUDENTS WITH PUBLISHED GRADES</span><strong>{loadingGrades || loadingClasses ? '…' : gradeRows.length}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PASSING</span><strong>{loadingGrades ? '…' : passingGrades}</strong><small>Published result</small></article><article><span>NOT PASSING</span><strong>{loadingGrades ? '…' : gradeRows.length - passingGrades}</strong><small>Published result</small></article><article><span>CLASS AVERAGE</span><strong>{loadingGrades ? '…' : averageGrade === null ? '—' : `${averageGrade.toFixed(1)}%`}</strong><small>Published grades</small></article></div>
-        <div className="teacher-report-table-heading"><div><span className="section-kicker">PUBLISHED GRADE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{gradeRows.length} students</span></div>
-        {loadingGrades || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : gradeRows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Student</th><th>Student ID</th><th>Published %</th><th>Grade</th><th>Result</th><th>Published</th></tr></thead><tbody>{gradeRows.map(row => <tr key={row.student_id}><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td>{row.published_percentage === null ? '—' : `${Number(row.published_percentage).toFixed(1)}%`}</td><td>{row.published_grade_label ?? '—'}</td><td><span className={`teacher-report-status ${row.is_passing ? 'present' : 'absent'}`}>{row.is_passing ? 'Passing' : 'Not passing'}</span></td><td>{row.student_published_at ? new Date(row.student_published_at).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No grades have been published yet</strong><p>Published class grades will appear here after you compute and release them.</p></div>}
+        <div className="teacher-report-table-heading"><div><span className="section-kicker">PUBLISHED GRADE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleGradeRows.length}{visibleGradeRows.length !== gradeRows.length ? ` of ${gradeRows.length}` : ''} students</span></div>
+        {loadingGrades || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : visibleGradeRows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Student</th><th>Student ID</th><th>Published %</th><th>Grade</th><th>Result</th><th>Published</th></tr></thead><tbody>{visibleGradeRows.map(row => <tr key={row.student_id}><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td>{row.published_percentage === null ? '—' : `${Number(row.published_percentage).toFixed(1)}%`}</td><td>{row.published_grade_label ?? '—'}</td><td><span className={`teacher-report-status ${row.is_passing ? 'present' : 'absent'}`}>{row.is_passing ? 'Passing' : 'Not passing'}</span></td><td>{row.student_published_at ? new Date(row.student_published_at).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div> : gradeRows.length ? <div className="teacher-report-empty"><strong>No grades match these filters</strong><p>Clear the student search or choose All results to view published grades.</p></div> : <div className="teacher-report-empty"><strong>No grades have been published yet</strong><p>Published class grades will appear here after you compute and release them.</p></div>}
       </>}
     </section>
   </div>

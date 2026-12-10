@@ -12,6 +12,7 @@ export default defineConfig({
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor'
           if (/\/node_modules\/(react-router|react-router-dom|@remix-run\/router)\//.test(id)) return 'router-vendor'
           if (id.includes('/node_modules/@supabase/')) return 'supabase-vendor'
+          if (id.includes('/node_modules/@livekit/') || id.includes('/node_modules/livekit-client/')) return 'livekit-vendor'
           if (id.includes('/node_modules/lucide-react/')) return 'icons-vendor'
         },
       },

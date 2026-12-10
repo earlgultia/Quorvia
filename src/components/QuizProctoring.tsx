@@ -4,12 +4,13 @@ import { supabase } from '../lib/supabase'
 
 type Signal = { id: string; attempt_id: string; sender_id: string; recipient_id: string; kind: 'offer' | 'answer' | 'ice' | 'event' | 'end'; payload: RTCSessionDescriptionInit | RTCIceCandidateInit | Record<string, unknown> }
 
-export function QuizProctoring({ mode, attemptId, userId, peerId, stream }: {
+export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag }: {
   mode: 'student' | 'teacher'
   attemptId: string
   userId: string
   peerId: string
   stream?: MediaStream
+  onFlag?: (flagCount: number, locked: boolean) => void
 }) {
   const [status, setStatus] = useState(mode === 'student' ? 'Connecting securely to your teacher…' : 'Waiting for the student camera…')
   const [connected, setConnected] = useState(false)
@@ -20,6 +21,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream }: {
   const sendSignalRef = useRef<((kind: Signal['kind'], payload: Signal['payload']) => Promise<void>) | null>(null)
   const seenSignals = useRef(new Set<string>())
   const queuedCandidates = useRef<RTCIceCandidateInit[]>([])
+  const onFlagRef = useRef(onFlag)
+  useEffect(() => { onFlagRef.current = onFlag }, [onFlag])
 
   useEffect(() => {
     if (!supabase) { setStatus('Live monitoring is unavailable: the app is not connected to Supabase.'); return }
@@ -132,7 +135,17 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream }: {
       lastEventAt = now
       setLatestFlag(message)
       void sendSignalRef.current?.('event', { code, message, at: new Date(now).toISOString() })
+      if (mode === 'student' && code !== 'face_check_unavailable') {
+        void supabase?.rpc('record_quiz_proctor_flag', { target_attempt: attemptId, target_code: code, target_message: message })
+          .then(({ data, error }) => {
+            if (error) { if (alive) setStatus(`Flag could not be recorded. Confirm SQL step 79 is applied. ${error.message}`); return }
+            const result = data as { flag_count?: number; locked?: boolean }
+            if (typeof result.flag_count === 'number') onFlagRef.current?.(result.flag_count, result.locked === true)
+          })
+      }
     }
+    const flagTabChange = () => { if (document.visibilityState === 'hidden') emit('tab_hidden', 'Assessment was moved out of view. Review the context with the student.') }
+    document.addEventListener('visibilitychange', flagTabChange)
     const initialize = async () => {
       try {
         const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision')
@@ -171,8 +184,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream }: {
       }
     }
     void initialize()
-    return () => { alive = false; window.clearInterval(timer); detector?.close() }
-  }, [mode, stream])
+    return () => { alive = false; document.removeEventListener('visibilitychange', flagTabChange); window.clearInterval(timer); detector?.close() }
+  }, [attemptId, mode, stream])
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.srcObject = mode === 'student' ? stream ?? null : remoteStream
