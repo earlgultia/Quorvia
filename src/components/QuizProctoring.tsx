@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Mic, Radio, ShieldAlert } from 'lucide-react'
+import { Camera, Mic, MicOff, Radio, ShieldAlert } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 
 type Signal = { id: string; attempt_id: string; sender_id: string; recipient_id: string; kind: 'offer' | 'answer' | 'ice' | 'event' | 'end'; payload: RTCSessionDescriptionInit | RTCIceCandidateInit | Record<string, unknown> }
@@ -15,6 +15,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
   const [status, setStatus] = useState(mode === 'student' ? 'Connecting securely to your teacher…' : 'Waiting for the student camera…')
   const [connected, setConnected] = useState(false)
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
+  const [teacherAudioEnabled, setTeacherAudioEnabled] = useState(false)
   const [latestFlag, setLatestFlag] = useState('')
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
@@ -86,11 +87,11 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
     }
     const channel = client.channel(`quiz-proctor-${attemptId}-${mode}-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quiz_proctor_signals', filter: `recipient_id=eq.${userId}` }, event => { void handle(event.new as Signal) })
-      .subscribe(state => { if (state === 'CHANNEL_ERROR' && alive) setStatus('Realtime signaling is unavailable. Apply the quiz proctoring SQL step and retry.') })
+      .subscribe(state => { if (state === 'CHANNEL_ERROR' && alive) setStatus('Realtime signaling is unavailable. Apply Supabase SQL steps 41 and 82, then retry.') })
 
     const loadPending = async () => {
       const { data, error } = await client.from('quiz_proctor_signals').select('*').eq('attempt_id', attemptId).eq('recipient_id', userId).order('created_at')
-      if (error) { if (alive) setStatus(`Live monitoring signaling is unavailable: ${error.message}`); return }
+      if (error) { if (alive) setStatus(`Live monitoring signaling is unavailable. Check SQL step 82: ${error.message}`); return }
       for (const signal of (data ?? []) as Signal[]) await handle(signal)
     }
     const start = async () => {
@@ -119,6 +120,16 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       pcRef.current = null
     }
   }, [attemptId, mode, peerId, stream, userId])
+
+  const toggleTeacherAudio = () => {
+    const video = videoRef.current
+    const enable = !teacherAudioEnabled
+    setTeacherAudioEnabled(enable)
+    if (video) {
+      video.muted = !enable
+      if (enable) void video.play().catch(() => setStatus('Tap the video play control to start the live feed.'))
+    }
+  }
 
   useEffect(() => {
     if (mode !== 'student' || !stream || !videoRef.current) return
@@ -205,12 +216,21 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
   }, [attemptId, mode, stream])
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.srcObject = mode === 'student' ? stream ?? null : remoteStream
-  }, [mode, remoteStream, stream])
+    const video = videoRef.current
+    if (!video) return
+    video.srcObject = mode === 'student' ? stream ?? null : remoteStream
+    // Let the teacher's camera view autoplay reliably. Browsers block autoplay
+    // when sound is unmuted, so audio is enabled by an explicit teacher click.
+    if (mode === 'teacher') {
+      video.muted = !teacherAudioEnabled
+      if (remoteStream) void video.play().catch(() => setStatus('Live feed connected. Press play to view the student camera.'))
+    }
+  }, [mode, remoteStream, stream, teacherAudioEnabled])
 
   return <div className={`quiz-proctor-panel ${mode === 'teacher' ? 'is-teacher' : 'is-student'}`}>
-    <div className="quiz-proctor-preview"><video ref={videoRef} autoPlay playsInline controls={mode === 'teacher'} muted={mode === 'student'} /><div className="quiz-proctor-status"><span className={connected ? 'is-live' : ''}><Radio size={13} /> {status}</span></div></div>
+    <div className="quiz-proctor-preview"><video ref={videoRef} autoPlay playsInline controls={mode === 'teacher'} muted={mode === 'student' || !teacherAudioEnabled} /><div className="quiz-proctor-status"><span className={connected ? 'is-live' : ''}><Radio size={13} /> {status}</span></div></div>
     <div className="quiz-proctor-label"><span>{mode === 'student' ? 'Your camera preview' : 'Student live view'}</span><span><Camera size={13} /> Camera <Mic size={13} /> Microphone</span></div>
+    {mode === 'teacher' && remoteStream && <button type="button" className="quiz-proctor-audio-button" onClick={toggleTeacherAudio}>{teacherAudioEnabled ? <Mic size={14} /> : <MicOff size={14} />}{teacherAudioEnabled ? 'Mute student audio' : 'Enable student audio'}</button>}
     {mode === 'teacher' && !remoteStream && <p className="quiz-proctor-help"><ShieldAlert size={14} /> Live video depends on the student allowing camera and microphone access and the network allowing WebRTC. This session is not recorded.</p>}
     {mode === 'teacher' && latestFlag && <p className="quiz-proctor-flag" role="status"><ShieldAlert size={14} /> {latestFlag}</p>}
     {mode === 'student' && latestFlag && <p className="quiz-proctor-help" role="status"><ShieldAlert size={14} /> {latestFlag}</p>}
