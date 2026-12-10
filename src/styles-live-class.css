@@ -333,3 +333,511 @@
     animation: none !important;
   }
 }
+
+/* Meet-style active call surface, adapted to Quorvia's maroon palette. */
+.class-live-panel.has-live-call {
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 18px;
+  background: #110f11;
+  box-shadow: 0 20px 60px #1a080f24;
+}
+
+.class-live-panel.has-live-call > .inline-error,
+.class-live-panel.has-live-call > .form-success {
+  margin: 14px 18px 0;
+}
+
+.live-class-room-shell:not(.is-expanded) {
+  width: 100%;
+  padding: 0;
+}
+
+.live-class-room {
+  position: relative;
+  height: min(78vh, 860px);
+  height: min(78dvh, 860px);
+  min-height: 540px;
+  border: 0;
+  border-radius: 18px;
+  background: #110f11;
+  --lk-bg: #171517;
+  --lk-bg2: #211e21;
+  --lk-bg3: #2d292d;
+  --lk-fg: #faf7f8;
+  --lk-accent-bg: #842746;
+  --lk-accent2: #9e3155;
+  --lk-accent3: #b94468;
+  --lk-border-color: #40383d;
+  --lk-control-bar-height: 76px;
+  --lk-grid-gap: 10px;
+  --lk-border-radius: 18px;
+}
+
+.meet-call-header {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  min-width: 0;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 20px;
+  border-bottom: 1px solid #ffffff12;
+  background: #171517;
+  color: #f6f2f4;
+}
+
+.meet-call-heading,
+.meet-call-participants {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.meet-call-heading strong {
+  overflow: hidden;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meet-call-heading time,
+.meet-call-room-code,
+.meet-call-participants span {
+  color: #c0b8bd;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.meet-call-room-code {
+  padding: 5px 8px;
+  border: 1px solid #ffffff1a;
+  border-radius: 7px;
+  background: #ffffff08;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .07em;
+}
+
+.meet-call-live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #f0bdca;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+
+.meet-call-live-indicator i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d84968;
+  box-shadow: 0 0 0 4px #d8496826;
+}
+
+.meet-call-header-divider {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: #ffffff27;
+}
+
+.meet-call-participants {
+  flex: none;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid #ffffff14;
+  border-radius: 999px;
+  background: #ffffff09;
+  color: #e9e3e6;
+}
+
+.meet-call-participants b {
+  color: #fff;
+  font-size: 12px;
+}
+
+.live-class-room .lk-video-conference {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  background: radial-gradient(ellipse at 50% 43%, #3a202a 0%, #1c171a 56%, #110f11 100%);
+}
+
+.live-class-room .lk-video-conference-inner {
+  position: relative;
+  min-height: 0;
+  height: 100%;
+}
+
+.live-class-room .lk-grid-layout-wrapper,
+.live-class-room .lk-focus-layout-wrapper {
+  height: calc(100% - var(--lk-control-bar-height));
+  padding: 16px 20px 12px;
+}
+
+.live-class-room .lk-grid-layout {
+  --lk-grid-gap: 12px;
+  place-content: center;
+  align-content: center;
+  background: transparent;
+}
+
+.live-class-room .lk-participant-tile {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #ffffff18;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at 50% 45%, #3b292f, #211b1f 72%);
+  box-shadow: 0 18px 50px #00000038;
+}
+
+.live-class-room .lk-participant-tile[data-lk-speaking="true"] {
+  outline: 2px solid #c05475;
+  outline-offset: 2px;
+}
+
+.live-class-room .lk-participant-tile .lk-participant-metadata,
+.live-class-room .lk-participant-tile .lk-nameplate {
+  color: #fff;
+}
+
+.live-class-room .lk-control-bar {
+  position: absolute;
+  z-index: 8;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  transform: translateX(-50%);
+  border: 1px solid #ffffff12;
+  border-radius: 999px;
+  background: #282528ed;
+  box-shadow: 0 12px 38px #00000048;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  max-height: none;
+}
+
+.live-class-room .lk-control-bar > * {
+  flex: 0 0 auto;
+}
+
+.live-class-room .lk-control-bar .lk-button,
+.live-class-room .lk-control-bar .lk-button-group,
+.live-class-room .lk-control-bar .lk-button-group > .lk-button {
+  min-height: 46px;
+}
+
+.live-class-room .lk-control-bar .lk-disconnect-button {
+  border-radius: 999px;
+  background: #bd3048;
+}
+
+.live-class-room .lk-chat {
+  position: absolute;
+  z-index: 14;
+  top: 72px;
+  right: 16px;
+  bottom: 105px;
+  width: min(360px, calc(100% - 32px));
+  overflow: hidden;
+  border: 1px solid #ffffff20;
+  border-radius: 18px;
+  box-shadow: 0 18px 54px #00000065;
+}
+
+.live-class-room .live-class-actions {
+  position: absolute;
+  z-index: 10;
+  bottom: calc(var(--lk-control-bar-height) + 12px);
+  left: 50%;
+  display: flex;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+  transform: translateX(-50%);
+  border: 1px solid #ffffff12;
+  border-radius: 18px;
+  background: #211e21e8;
+  box-shadow: 0 10px 30px #00000038;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.live-class-room .live-class-quick-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.live-class-room .live-class-quick-actions button,
+.live-class-room .live-class-fullscreen-button,
+.live-class-room .live-class-leave-button,
+.live-class-room .live-class-end-button {
+  min-height: 42px;
+  border: 1px solid #ffffff1a;
+  border-radius: 12px;
+  background: #ffffff0b;
+  color: #f4eef1;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.live-class-room .live-class-quick-actions button[aria-pressed="true"] {
+  border-color: #a34866;
+  background: #70213b;
+  color: #fff;
+}
+
+.live-class-room .live-class-quick-actions .live-class-emoji {
+  min-width: 40px;
+  width: 40px;
+  padding: 0;
+}
+
+.live-class-room .live-class-raised-count {
+  padding: 0 8px;
+  color: #f4dce4;
+  white-space: nowrap;
+}
+
+.live-class-room .live-class-utility-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.live-class-room .live-class-fullscreen-button,
+.live-class-room .live-class-leave-button,
+.live-class-room .live-class-end-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+
+.live-class-room .live-class-end-button {
+  border-color: #bd3048;
+  background: #bd3048;
+  color: #fff;
+}
+
+.live-class-room .live-class-end-button:disabled {
+  opacity: .7;
+  cursor: wait;
+}
+
+.live-class-room .live-class-interaction-error {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px 10px;
+  transform: translateX(-50%);
+  border-radius: 9px;
+  background: #fff1f2;
+  color: #9f1f34;
+  font-size: 11px;
+  box-shadow: 0 6px 20px #0003;
+}
+
+.live-class-room .live-class-reaction-pop {
+  top: auto;
+  bottom: calc(var(--lk-control-bar-height) + 76px);
+  background: #32282e;
+  color: #f7dce5;
+}
+
+.live-class-room-shell.is-expanded .live-class-room {
+  border-radius: 0;
+}
+
+@media (max-width: 700px) {
+  .class-live-panel.has-live-call {
+    border-radius: 14px;
+  }
+
+  .live-class-room {
+    height: min(76vh, 780px);
+    height: min(76dvh, 780px);
+    min-height: min(560px, calc(100vh - 120px));
+    min-height: min(560px, calc(100dvh - 120px));
+    border-radius: 14px;
+    --lk-control-bar-height: 148px;
+    --lk-grid-gap: 7px;
+  }
+
+  .meet-call-header {
+    min-height: 52px;
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .meet-call-heading {
+    gap: 8px;
+  }
+
+  .meet-call-heading strong {
+    max-width: 34vw;
+    font-size: 12px;
+  }
+
+  .meet-call-heading time {
+    font-size: 11px;
+  }
+
+  .meet-call-room-code {
+    display: none;
+  }
+
+  .meet-call-participants {
+    gap: 5px;
+    padding: 7px 9px;
+  }
+
+  .meet-call-participants span {
+    font-size: 10px;
+  }
+
+  .live-class-room .lk-grid-layout-wrapper,
+  .live-class-room .lk-focus-layout-wrapper {
+    height: calc(100% - var(--lk-control-bar-height));
+    padding: 8px 8px 4px;
+  }
+
+  .live-class-room .lk-participant-tile {
+    border-radius: 15px;
+  }
+
+  .live-class-room .lk-control-bar {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: calc(100% - 20px);
+    max-width: none;
+    gap: 5px;
+    padding: 8px;
+    border-radius: 19px;
+  }
+
+  .live-class-room .lk-control-bar .lk-button,
+  .live-class-room .lk-control-bar .lk-button-group,
+  .live-class-room .lk-control-bar .lk-button-group > .lk-button {
+    min-height: 44px;
+  }
+
+  .live-class-room .live-class-actions {
+    bottom: calc(var(--lk-control-bar-height) + 8px);
+    display: flex;
+    width: calc(100% - 20px);
+    max-width: none;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px;
+    border-radius: 14px;
+  }
+
+  .live-class-room .live-class-quick-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .live-class-room .live-class-quick-actions button:first-child {
+    flex: 1 1 100px;
+  }
+
+  .live-class-room .live-class-quick-actions .live-class-emoji {
+    width: 38px;
+    min-width: 38px;
+    min-height: 38px;
+  }
+
+  .live-class-room .live-class-utility-actions {
+    display: grid;
+    width: 100%;
+    grid-template-columns: minmax(74px, 1fr) minmax(74px, 1fr) minmax(100px, 1.3fr);
+    gap: 5px;
+  }
+
+  .live-class-room .live-class-utility-actions > button {
+    min-width: 0;
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+
+  .live-class-room .live-class-fullscreen-long,
+  .live-class-room .live-class-end-long {
+    display: none;
+  }
+
+  .live-class-room .live-class-fullscreen-short,
+  .live-class-room .live-class-end-short {
+    display: inline;
+  }
+
+  .live-class-room .live-class-chat {
+    right: 10px;
+    bottom: 180px;
+    width: calc(100% - 20px);
+  }
+
+  .live-class-room .lk-chat {
+    top: 60px;
+    right: 10px;
+    bottom: 180px;
+    width: calc(100% - 20px);
+  }
+
+  .live-class-room-shell.is-expanded {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  .live-class-room-shell.is-expanded .live-class-room {
+    height: 100%;
+    min-height: 0;
+    border-radius: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .live-class-room .live-class-quick-actions button:first-child {
+    flex-basis: 88px;
+    padding-inline: 7px;
+    font-size: 10px;
+  }
+
+  .live-class-room .live-class-quick-actions .live-class-emoji {
+    width: 34px;
+    min-width: 34px;
+  }
+
+  .meet-call-heading strong {
+    max-width: 29vw;
+  }
+}
