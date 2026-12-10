@@ -96,17 +96,30 @@ export function App() {
     const initializeAccount = async () => {
       const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
         : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
-      const profileRequest = (async () => {
-        let result = await client.from('profiles')
-          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).single()
-        if (result.error?.code === '42703') result = await client.from('profiles')
-          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).single()
-        return result
-      })()
-      const [claimResult, profileResult] = await Promise.all([
-        client.rpc('claim_user_session', { target_device_label: deviceLabel }),
-        profileRequest,
-      ])
+      let profileData: Profile | null = null
+      let profileError: { code?: string; message: string } | null = null
+      // A profile can briefly be unavailable just after auth completes. maybeSingle
+      // keeps that expected zero-row state from becoming PostgREST's PGRST116 error.
+      for (let attempt = 0; attempt < 4 && alive && !profileData; attempt += 1) {
+        const current = await client.from('profiles')
+          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).maybeSingle()
+        if (current.error?.code === '42703') {
+          const legacy = await client.from('profiles')
+            .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).maybeSingle()
+          profileData = legacy.data as Profile | null
+          profileError = legacy.error
+        } else {
+          profileData = current.data as Profile | null
+          profileError = current.error
+        }
+        if (!profileData && !profileError && attempt < 3) await new Promise(resolve => window.setTimeout(resolve, 350 * (attempt + 1)))
+      }
+      if (!alive) return
+      if (profileError || !profileData) {
+        setError(profileError?.message ?? 'Your account profile is still loading. Please try again in a moment.')
+        return
+      }
+      const claimResult = await client.rpc('claim_user_session', { target_device_label: deviceLabel })
       const { data: claimedSession, error: claimError } = claimResult
       if (!alive) return
       if (claimError || !claimedSession) {
@@ -119,10 +132,8 @@ export function App() {
       }
       setSessionNotice('')
       setActiveSessionId(String(claimedSession))
-      const { data, error: profileError } = profileResult
-      if (!alive) return
-      if (profileError) setError(profileError.message)
-      else { setProfile(data as Profile); setError('') }
+      setProfile(profileData)
+      setError('')
     }
     void initializeAccount()
     return () => { alive = false }
@@ -229,7 +240,7 @@ export function App() {
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
   if (!session) return <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading Quorvia…</span></div>}><Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to={`/login${location.search}`} replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes></Suspense>
-  if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span><button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
+  if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span>{error && <button className="text-button" onClick={() => window.location.reload()}>Try again</button>}<button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 
   const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'

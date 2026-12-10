@@ -147,10 +147,14 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       }
     }
     const flagTabChange = () => {
-      if (document.visibilityState === 'hidden') emit('tab_hidden', 'Assessment was moved out of view. Review the context with the student.')
-      else activeFlagCodes.delete('tab_hidden')
+      if (document.visibilityState === 'hidden') emit('tab_hidden', 'Assessment was minimized or moved out of view. Return to the exam and focus on the questions.')
+      else if (document.hasFocus()) activeFlagCodes.delete('tab_hidden')
     }
+    const flagWindowBlur = () => emit('tab_hidden', 'The assessment window lost focus. Return to the exam and focus on the questions.')
+    const clearWindowBlur = () => { if (document.visibilityState === 'visible') activeFlagCodes.delete('tab_hidden') }
     document.addEventListener('visibilitychange', flagTabChange)
+    window.addEventListener('blur', flagWindowBlur)
+    window.addEventListener('focus', clearWindowBlur)
     const initialize = async () => {
       try {
         const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision')
@@ -197,7 +201,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       }
     }
     void initialize()
-    return () => { alive = false; document.removeEventListener('visibilitychange', flagTabChange); window.clearInterval(timer); detector?.close() }
+    return () => { alive = false; document.removeEventListener('visibilitychange', flagTabChange); window.removeEventListener('blur', flagWindowBlur); window.removeEventListener('focus', clearWindowBlur); window.clearInterval(timer); detector?.close() }
   }, [attemptId, mode, stream])
 
   useEffect(() => {
