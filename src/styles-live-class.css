@@ -235,6 +235,10 @@
     padding: 8px 9px max(8px, env(safe-area-inset-bottom));
   }
 
+  .live-class-room .lk-control-bar .lk-disconnect-button {
+    display: none;
+  }
+
   .live-class-room .lk-control-bar > * {
     flex: 0 0 auto;
     max-width: 100%;
@@ -839,5 +843,129 @@
 
   .meet-call-heading strong {
     max-width: 29vw;
+  }
+}
+
+/* Mobile controls stay in the layout flow so they do not cover participant video. */
+@media (max-width: 700px) {
+  .live-class-room {
+    height: min(84vh, 820px);
+    height: min(84dvh, 820px);
+    min-height: min(500px, calc(100vh - 110px));
+    min-height: min(500px, calc(100dvh - 110px));
+    --lk-control-bar-height: 112px;
+  }
+
+  .live-class-room .lk-video-conference {
+    flex: 1 1 auto;
+    min-height: 180px;
+  }
+
+  .live-class-room .lk-grid-layout-wrapper,
+  .live-class-room .lk-focus-layout-wrapper {
+    height: calc(100% - var(--lk-control-bar-height));
+    min-height: 0;
+    padding: 7px 8px 3px;
+  }
+
+  .live-class-room .lk-control-bar {
+    position: relative;
+    inset: auto;
+    width: calc(100% - 16px);
+    max-width: none;
+    min-height: 0;
+    margin: 0 auto max(8px, env(safe-area-inset-bottom));
+    padding: 7px;
+    transform: none;
+    border-radius: 16px;
+    box-shadow: 0 5px 18px #00000028;
+  }
+
+  .live-class-room .live-class-actions {
+    position: relative;
+    inset: auto;
+    display: flex;
+    width: calc(100% - 16px);
+    max-width: none;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0 auto 6px;
+    padding: 7px;
+    transform: none;
+    border-radius: 14px;
+    box-shadow: none;
+  }
+
+  .live-class-room .live-class-quick-actions {
+    display: flex;
+    width: 100%;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow: visible;
+    gap: 5px;
+    padding: 0;
+  }
+
+  .live-class-room .live-class-quick-actions button:first-child {
+    flex: 1 1 112px;
+  }
+
+  .live-class-room .live-class-quick-actions .live-class-emoji {
+    width: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .live-class-room .live-class-utility-actions {
+    display: flex;
+    width: 100%;
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .live-class-room .live-class-utility-actions > button {
+    min-width: 0;
+    min-height: 42px;
+    flex: 1 1 0;
+    padding-inline: 7px;
+    white-space: nowrap;
+  }
+
+  .live-class-room .live-class-leave-button span,
+  .live-class-room .live-class-fullscreen-short,
+  .live-class-room .live-class-end-short {
+    display: inline !important;
+  }
+
+  .live-class-room .live-class-fullscreen-long,
+  .live-class-room .live-class-end-long {
+    display: none !important;
+  }
+
+  .live-class-room .live-class-interaction-error {
+    position: static;
+    width: auto;
+    max-width: 100%;
+    transform: none;
+    text-align: center;
+  }
+
+  .live-class-room-shell.is-expanded .live-class-room {
+    height: 100%;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .live-class-room .live-class-quick-actions button:first-child {
+    flex-basis: 96px;
+    padding-inline: 7px;
+    font-size: 10px;
+  }
+
+  .live-class-room .live-class-quick-actions .live-class-emoji {
+    width: 36px;
+    min-width: 36px;
   }
 }
