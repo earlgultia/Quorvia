@@ -133,6 +133,7 @@ export function App() {
     if (!supabase || !userId || !activeSessionId) return
     let alive = true
     let displaced = false
+    let fallbackPoll: number | undefined
     const client = supabase
     const forceLocalLogout = async () => {
       if (!alive || displaced) return
@@ -141,19 +142,38 @@ export function App() {
       await client.auth.signOut({ scope: 'local' })
       navigate('/login', { replace: true })
     }
+    const checkCurrentSession = async () => {
+      if (!alive || displaced || document.visibilityState !== 'visible') return
+      const { data: isCurrent, error: checkError } = await client.rpc('is_current_user_session')
+      if (alive && !checkError && isCurrent === false) void forceLocalLogout()
+    }
+    const startFallbackPolling = () => {
+      if (fallbackPoll !== undefined) return
+      fallbackPoll = window.setInterval(() => { void checkCurrentSession() }, 10_000)
+    }
+    const refreshOnReturn = () => { if (document.visibilityState === 'visible') void checkCurrentSession() }
+    window.addEventListener('pageshow', refreshOnReturn)
+    document.addEventListener('visibilitychange', refreshOnReturn)
+    // The RPC is a fallback for browsers that cannot keep the Realtime channel connected.
+    startFallbackPolling()
     const channel = client.channel(`active-session:${userId}:${activeSessionId}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'active_user_sessions', filter: `user_id=eq.${userId}` }, payload => {
         const nextSessionId = (payload.new as { session_id?: string }).session_id
         if (nextSessionId && nextSessionId !== activeSessionId) void forceLocalLogout()
       })
-      .subscribe()
-    const poll = window.setInterval(async () => {
-      const { data: isCurrent, error: checkError } = await client.rpc('is_current_user_session')
-      if (alive && !checkError && isCurrent === false) void forceLocalLogout()
-    }, 5000)
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') {
+          window.clearInterval(fallbackPoll)
+          fallbackPoll = undefined
+          // Catch a replacement that happened before this channel became ready.
+          void checkCurrentSession()
+        } else startFallbackPolling()
+      })
     return () => {
       alive = false
-      window.clearInterval(poll)
+      window.clearInterval(fallbackPoll)
+      window.removeEventListener('pageshow', refreshOnReturn)
+      document.removeEventListener('visibilitychange', refreshOnReturn)
       void client.removeChannel(channel)
     }
   }, [activeSessionId, session?.user.id, navigate])

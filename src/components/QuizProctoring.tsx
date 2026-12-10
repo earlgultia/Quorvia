@@ -125,15 +125,17 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
     let alive = true
     let timer = 0
     let detector: import('@mediapipe/tasks-vision').FaceLandmarker | null = null
-    let lastEvent = ''
-    let lastEventAt = 0
+    const activeFlagCodes = new Set<string>()
     let missingSince = 0
+    let gazeAwaySince = 0
+    let turnedAwaySince = 0
     const emit = (code: string, message: string) => {
-      const now = Date.now()
-      if (code === lastEvent && now - lastEventAt < 10000) return
-      lastEvent = code
-      lastEventAt = now
+      // Count a condition once per episode. Continuous head/gaze movement should
+      // not create repeated flags and lock a student out while they remain turned.
+      if (activeFlagCodes.has(code)) return
+      activeFlagCodes.add(code)
       setLatestFlag(message)
+      const now = Date.now()
       void sendSignalRef.current?.('event', { code, message, at: new Date(now).toISOString() })
       if (mode === 'student' && code !== 'face_check_unavailable') {
         void supabase?.rpc('record_quiz_proctor_flag', { target_attempt: attemptId, target_code: code, target_message: message })
@@ -144,7 +146,10 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
           })
       }
     }
-    const flagTabChange = () => { if (document.visibilityState === 'hidden') emit('tab_hidden', 'Assessment was moved out of view. Review the context with the student.') }
+    const flagTabChange = () => {
+      if (document.visibilityState === 'hidden') emit('tab_hidden', 'Assessment was moved out of view. Review the context with the student.')
+      else activeFlagCodes.delete('tab_hidden')
+    }
     document.addEventListener('visibilitychange', flagTabChange)
     const initialize = async () => {
       try {
@@ -167,17 +172,25 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
             return
           }
           missingSince = 0
+          activeFlagCodes.delete('face_missing')
           if (faces.length > 1) { emit('multiple_faces', 'More than one face detected in the camera view. Review this flag with the student.'); return }
+          activeFlagCodes.delete('multiple_faces')
           const eyeLookAway = (faceResult.faceBlendshapes?.[0]?.categories ?? []).some(category => category.categoryName.startsWith('eyeLook') && category.score > 0.75)
-          if (eyeLookAway) { emit('gaze_estimate', 'Eye-direction estimate suggests the student may be looking away. It can be inaccurate; review manually.'); return }
+          if (eyeLookAway) {
+            if (!gazeAwaySince) gazeAwaySince = Date.now()
+            if (Date.now() - gazeAwaySince > 1400) emit('gaze_estimate', 'Eye-direction estimate suggests the student may be looking away. It can be inaccurate; review manually.')
+          } else { gazeAwaySince = 0; activeFlagCodes.delete('gaze_estimate') }
           const points = faces[0]
           const leftEye = points[33]
           const rightEye = points[263]
           const nose = points[1]
           const eyeWidth = Math.abs(rightEye.x - leftEye.x)
           const offset = eyeWidth > 0 ? (nose.x - (leftEye.x + rightEye.x) / 2) / eyeWidth : 0
-          if (Math.abs(offset) > 0.2) emit('face_direction', 'Face direction appears turned away from the screen. This automated estimate can be inaccurate; review manually.')
-          else if (lastEvent) { lastEvent = ''; setLatestFlag('Face visible; no current direction flag.') }
+          if (Math.abs(offset) > 0.2) {
+            if (!turnedAwaySince) turnedAwaySince = Date.now()
+            if (Date.now() - turnedAwaySince > 900) emit('face_direction', 'Face direction appears turned away from the screen. This automated estimate can be inaccurate; review manually.')
+          } else { turnedAwaySince = 0; activeFlagCodes.delete('face_direction') }
+          if (!activeFlagCodes.size) setLatestFlag('Face visible; no current focus flag.')
         }, 650)
       } catch {
         if (alive) emit('face_check_unavailable', 'Face analysis could not load on this device or network. The teacher can still view the live camera.')

@@ -133,6 +133,13 @@ with checks(step, feature, is_ready) as (
       select count(*) = 3 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public'
         and tablename in ('quiz_attempts','quiz_proctor_flags','missed_exam_requests')
+    )),
+    ('80', 'Scheduled announcement notification RPC is secured', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.sync_due_class_post_notifications()')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
     ))
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status

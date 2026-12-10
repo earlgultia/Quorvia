@@ -14,10 +14,23 @@ export function TakeExamPage({ userId }: { userId: string }) {
   const [requests, setRequests] = useState<RequestRow[]>([])
   const [reasons, setReasons] = useState<Record<string, string>>({})
   const [code, setCode] = useState('')
+  const [clock, setClock] = useState(() => Date.now())
   const [loading, setLoading] = useState(true)
   const [busyKey, setBusyKey] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const refreshClock = () => setClock(Date.now())
+    const timer = window.setInterval(refreshClock, 15_000)
+    window.addEventListener('pageshow', refreshClock)
+    document.addEventListener('visibilitychange', refreshClock)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pageshow', refreshClock)
+      document.removeEventListener('visibilitychange', refreshClock)
+    }
+  }, [])
 
   const load = useCallback(async (quiet = false) => {
     if (!supabase) { setLoading(false); return }
@@ -85,13 +98,13 @@ export function TakeExamPage({ userId }: { userId: string }) {
   }
 
   const examRequest = (quizId: string) => requests.find(row => row.quiz_id === quizId)
-  const missedExams = exams.filter(exam => new Date(exam.closes_at).getTime() <= Date.now() && !attemptedIds.includes(exam.id))
+  const missedExams = exams.filter(exam => new Date(exam.closes_at).getTime() <= clock && !attemptedIds.includes(exam.id))
 
   return <div className="page-content take-exam-page">
     <div className="welcome-row page-title-row"><div><div className="eyebrow eyebrow-dark">STUDENT ASSESSMENTS</div><h1>Take Exam</h1><p>Request permission for an exam you missed, or enter the one-time code your teacher gave you.</p></div></div>
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
     <section className="panel take-exam-code-panel"><div className="take-exam-section-heading"><span className="take-exam-icon"><KeyRound size={18} /></span><div><span className="section-kicker">TEACHER ACCESS CODE</span><h2>Enter your exam code</h2><p>Codes are for one student, one exam, one use, and expire after 30 minutes.</p></div></div><form className="take-exam-code-form" onSubmit={event => void redeemCode(event)}><label htmlFor="take-exam-code">10-character code</label><div><input id="take-exam-code" value={code} onChange={event => setCode(event.target.value.toUpperCase().replace(/[^A-F0-9]/g, '').slice(0, 10))} minLength={10} maxLength={10} autoCapitalize="characters" autoComplete="one-time-code" placeholder="Enter code" required /><Button disabled={busyKey === 'code' || code.length !== 10}>{busyKey === 'code' ? <><LoaderCircle className="take-exam-spinner" size={15} /> Checking…</> : <>Continue to exam <ArrowRight size={15} /></>}</Button></div></form></section>
-    <section className="take-exam-list-section"><div className="take-exam-section-heading"><span className="take-exam-icon"><BookOpenCheck size={18} /></span><div><span className="section-kicker">MISSED EXAMS</span><h2>Ask your teacher to reopen an exam</h2><p>Your teacher reviews the request and issues a private code if they approve it.</p></div></div>
+    <section className="take-exam-list-section"><div className="take-exam-section-heading"><span className="take-exam-icon"><BookOpenCheck size={18} /></span><div><span className="section-kicker">MISSED EXAMS</span><h2>Request access to a missed exam</h2><p>Your teacher reviews the request and issues a private code if they approve it.</p></div></div>
       {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading your exams…</p></div> : missedExams.length === 0 ? <div className="take-exam-empty"><ClipboardCheck size={19} /><span>No missed exams need a request right now.</span></div> : <div className="take-exam-list">{missedExams.map(exam => { const request = examRequest(exam.id); return <article className="panel take-exam-card" key={exam.id}><div className="take-exam-card-heading"><div><span className="section-kicker">{request?.status === 'code_issued' ? 'APPROVED' : 'EXAM'}</span><h3>{exam.title}</h3></div><span className={`take-exam-status is-${request?.status ?? 'missed'}`}>{request?.status === 'code_issued' ? 'Code issued' : request?.status ?? 'Missed'}</span></div><p><CalendarClock size={14} /> Closed {new Date(exam.closes_at).toLocaleString()} <span>·</span> {exam.time_limit_minutes} minutes</p>{request && request.status !== 'declined' ? <div className="take-exam-request-status">{request.status === 'pending' ? 'Your request is waiting for teacher review.' : request.status === 'code_issued' ? 'Your teacher approved this request. Enter the code above to begin.' : 'This request was completed.'}</div> : <form className="take-exam-request-form" onSubmit={event => void requestExam(event, exam)}><label htmlFor={`exam-reason-${exam.id}`}>Why were you unable to take it?</label><textarea id={`exam-reason-${exam.id}`} value={reasons[exam.id] ?? ''} onChange={event => setReasons(current => ({ ...current, [exam.id]: event.target.value }))} maxLength={1000} minLength={5} rows={3} placeholder="Briefly explain the emergency or reason you missed the exam." required /><Button disabled={busyKey === exam.id || (reasons[exam.id] ?? '').trim().length < 5}>{busyKey === exam.id ? 'Sending…' : <>Request exam access <Send size={14} /></>}</Button></form>}</article> })}</div>}
     </section>
   </div>

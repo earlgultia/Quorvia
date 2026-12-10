@@ -32,9 +32,12 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
   const load = useCallback(async () => {
     if (!supabase) { setLoading(false); return }
     setError(''); setRequestsError('')
-    const [classResult, subjectResult] = await Promise.all([
+    const [classResult, subjectResult, requestResult] = await Promise.all([
       supabase.from('classes').select('id,name,section,subject_id,room,enrollment_code,is_active,teacher_id').order('created_at', { ascending: false }),
       supabase.from('subjects').select('id,name').order('name'),
+      profile.role === 'student'
+        ? supabase.rpc('get_my_class_enrollment_requests')
+        : Promise.resolve(null),
     ])
     const failure = classResult.error || subjectResult.error
     if (failure) setError(failure.message)
@@ -42,7 +45,8 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
       setClasses((classResult.data ?? []) as ClassRow[]); setSubjects((subjectResult.data ?? []) as Option[])
     }
     if (profile.role === 'student') {
-      const { data: requestData, error: requestError } = await supabase.rpc('get_my_class_enrollment_requests')
+      const requestData = requestResult?.data
+      const requestError = requestResult?.error
       if (requestError) { setRequests([]); setRequestsError('Could not load previous requests. Apply Supabase SQL step 48 to enable request history.') }
       else setRequests((requestData ?? []) as EnrollmentRequest[])
     } else setRequests([])

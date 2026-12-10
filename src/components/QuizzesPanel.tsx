@@ -424,20 +424,23 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setSubmitReviewOpen(false)
     setScreenPaused(false)
     setBusy(true); setError(''); setNotice(''); setResult(null); setAnswers({}); setTextAnswers({})
-    const { error: proctoringSetupError } = await supabase.from('quiz_proctor_signals').select('id').limit(1)
-    if (proctoringSetupError) {
-      setBusy(false)
-      setError(`Live exam monitoring is not configured yet. Apply Supabase SQL step 41, then retry. ${proctoringSetupError.message}`)
-      return
-    }
     let mediaStream: MediaStream
     try {
+      // Request media immediately from the Start/Resume click. Some mobile browsers
+      // are more likely to deny or delay permission after an awaited network request.
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot provide camera and microphone access. Open Quorvia over HTTPS in a supported browser.')
       mediaStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true })
     } catch (cause) {
       setBusy(false)
       const reason = cause instanceof Error ? cause.message : 'Permission was not granted.'
       setError(`Camera and microphone access is required for this monitored assessment. ${reason}`)
+      return
+    }
+    const { error: proctoringSetupError } = await supabase.from('quiz_proctor_signals').select('id').limit(1)
+    if (proctoringSetupError) {
+      mediaStream.getTracks().forEach(track => track.stop())
+      setBusy(false)
+      setError(`Live exam monitoring is not configured yet. Apply Supabase SQL step 41, then retry. ${proctoringSetupError.message}`)
       return
     }
     let attempt = existing

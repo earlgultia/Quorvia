@@ -67,6 +67,24 @@ export function ClassroomPage({ userId, role }: Props) {
   const load = useCallback(async () => {
     if (!supabase || !classId) { setLoading(false); return }
     setError('')
+    if (activeTab !== 'stream') {
+      const classQuery = supabase.from('classes').select('id,name,section,room').eq('id', classId).single()
+      const [classResult, topicResult] = await Promise.all([
+        classQuery,
+        activeTab === 'classwork'
+          ? supabase.from('class_topics').select('id,name,position').eq('class_id', classId).order('position').order('created_at')
+          : Promise.resolve(null),
+      ])
+      const { data, error: classError } = classResult
+      if (classError) setError(classError.message)
+      else setClassItem(data as ClassItem)
+      if (topicResult) {
+        if (topicResult.error) setError(topicResult.error.message)
+        else setTopics((topicResult.data ?? []) as Topic[])
+      }
+      setLoading(false)
+      return
+    }
     const [classResult, topicResult, postResult] = await Promise.all([
       supabase.from('classes').select('id,name,section,room').eq('id', classId).single(),
       supabase.from('class_topics').select('id,name,position').eq('class_id', classId).order('position').order('created_at'),
@@ -76,24 +94,38 @@ export function ClassroomPage({ userId, role }: Props) {
     if (failure) { setError(failure.message); setLoading(false); return }
     const postRows = (postResult.data ?? []) as Post[]
     setClassItem(classResult.data as ClassItem); setTopics((topicResult.data ?? []) as Topic[]); setPosts(postRows)
-    if (postRows.length) {
-      const { data, error: commentError } = await supabase.from('post_comments').select('id,post_id,author_id,content,created_at').in('post_id', postRows.map(p => p.id)).order('created_at')
-      if (commentError) setError(commentError.message); else setComments((data ?? []) as Comment[])
-      const ids = [...new Set([...postRows.map(p => p.author_id), ...(data ?? []).map(c => c.author_id)])]
-      const { data: people } = await supabase.from('profiles').select('id,first_name,last_name').in('id', ids)
-      setProfiles((people ?? []) as ProfileRow[])
-    } else { setComments([]); setProfiles([]) }
     setLoading(false)
-  }, [classId])
+    if (postRows.length) {
+      const postIds = postRows.map(post => post.id)
+      const postAuthorIds = [...new Set(postRows.map(post => post.author_id))]
+      const [commentResult, postAuthorResult] = await Promise.all([
+        supabase.from('post_comments').select('id,post_id,author_id,content,created_at').in('post_id', postIds).order('created_at'),
+        supabase.from('profiles').select('id,first_name,last_name').in('id', postAuthorIds),
+      ])
+      const commentRows = (commentResult.data ?? []) as Comment[]
+      if (commentResult.error) setError(commentResult.error.message)
+      else setComments(commentRows)
+      const knownPeople = (postAuthorResult.data ?? []) as ProfileRow[]
+      const knownIds = new Set(knownPeople.map(person => person.id))
+      const missingAuthorIds = [...new Set(commentRows.map(comment => comment.author_id).filter(id => !knownIds.has(id)))]
+      const commentAuthorResult = missingAuthorIds.length
+        ? await supabase.from('profiles').select('id,first_name,last_name').in('id', missingAuthorIds)
+        : { data: [] as ProfileRow[] }
+      setProfiles([...knownPeople, ...((commentAuthorResult.data ?? []) as ProfileRow[])])
+    } else { setComments([]); setProfiles([]) }
+  }, [activeTab, classId])
   useEffect(() => { void load() }, [load])
+  const commentPostIds = useMemo(() => posts.map(post => post.id).join(','), [posts])
   useEffect(() => {
-    if (!supabase || !classId) return
-    const channel = supabase.channel(`class-stream-${classId}`)
+    if (!supabase || !classId || activeTab !== 'stream') return
+    let channel = supabase.channel(`class-stream-${classId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'class_posts', filter: `class_id=eq.${classId}` }, () => { void load() })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments' }, () => { void load() })
-      .subscribe()
+    if (commentPostIds) {
+      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments', filter: `post_id=in.(${commentPostIds})` }, () => { void load() })
+    }
+    channel.subscribe()
     return () => { void supabase?.removeChannel(channel) }
-  }, [classId, load])
+  }, [activeTab, classId, commentPostIds, load])
   const visiblePosts = useMemo(() => topicFilter ? posts.filter(post => post.topic_id === topicFilter) : posts, [posts, topicFilter])
   const personName = (id: string) => { const p = profiles.find(x => x.id === id); if (id === userId) return 'You'; return p ? [p.first_name,p.last_name].filter(Boolean).join(' ') || 'Class member' : 'Class member' }
 

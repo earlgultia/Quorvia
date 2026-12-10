@@ -34,6 +34,11 @@ function timeAgo(value: string) {
   return days < 7 ? `${days}d ago` : new Date(value).toLocaleDateString()
 }
 
+function isMissingRpc(error: { code?: string; message: string }) {
+  return error.code === 'PGRST202' || error.code === '42883'
+    || /could not find (?:the )?function|function .* does not exist/i.test(error.message)
+}
+
 export function NotificationsMenu({ userId, role }: { userId: string; role: 'teacher' | 'student' | 'super_admin' }) {
   const [items, setItems] = useState<Notification[]>([])
   const [open, setOpen] = useState(false)
@@ -42,31 +47,47 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   const [syncNotice, setSyncNotice] = useState('')
   const dueAssignmentSyncAvailable = useRef(true)
   const dueAssessmentSyncAvailable = useRef(true)
+  const dueClassPostSyncAvailable = useRef(true)
   const root = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
 
   const load = useCallback(async () => {
-    if (!supabase) return
+    if (!supabase) { setLoading(false); return }
     const client = supabase
     setLoading(true)
     if (role === 'student') {
+      let syncFailed = false
       const syncs: Promise<void>[] = []
       if (dueAssignmentSyncAvailable.current) syncs.push((async () => {
         const { error } = await client.rpc('sync_due_assignment_notifications')
-        if (error) dueAssignmentSyncAvailable.current = false
+        if (error) {
+          if (isMissingRpc(error)) dueAssignmentSyncAvailable.current = false
+          else syncFailed = true
+        }
       })())
       if (dueAssessmentSyncAvailable.current) syncs.push((async () => {
         const { error } = await client.rpc('sync_due_assessment_notifications')
-        if (error) dueAssessmentSyncAvailable.current = false
+        if (error) {
+          if (isMissingRpc(error)) dueAssessmentSyncAvailable.current = false
+          else syncFailed = true
+        }
+      })())
+      if (dueClassPostSyncAvailable.current) syncs.push((async () => {
+        const { error } = await client.rpc('sync_due_class_post_notifications')
+        if (error) {
+          if (isMissingRpc(error)) dueClassPostSyncAvailable.current = false
+          else syncFailed = true
+        }
       })())
       await Promise.all(syncs)
       const missingSteps = [
         !dueAssignmentSyncAvailable.current && '65 (assignments)',
         !dueAssessmentSyncAvailable.current && '67 (quizzes and exams)',
+        !dueClassPostSyncAvailable.current && '80 (scheduled announcements)',
       ].filter(Boolean)
       setSyncNotice(missingSteps.length
         ? `Scheduled alerts could not sync. Confirm SQL step${missingSteps.length > 1 ? 's' : ''} ${missingSteps.join(' and ')} and your connection.`
-        : '')
+        : syncFailed ? 'Scheduled alerts could not sync right now. They will retry when your connection is available.' : '')
     }
     const { data, error } = await client.from('user_notifications')
       .select('id,recipient_id,class_id,notification_type,title,message,event_key,created_at,read_at')
@@ -77,9 +98,36 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   }, [role, userId])
 
   useEffect(() => {
-    void load()
-    const interval = window.setInterval(() => void load(), 60_000)
-    if (!supabase) return () => window.clearInterval(interval)
+    let initialLoadStarted = false
+    let refreshTimer: number | undefined
+    let initialLoadTimer: number | undefined
+    const startInitialLoad = () => {
+      if (initialLoadStarted) return
+      initialLoadStarted = true
+      window.clearTimeout(initialLoadTimer)
+      void load()
+    }
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      window.clearTimeout(refreshTimer)
+      if (!initialLoadStarted) startInitialLoad()
+      else refreshTimer = window.setTimeout(() => void load(), 200)
+    }
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load()
+    }, 60_000)
+    window.addEventListener('focus', refreshWhenVisible)
+    window.addEventListener('pageshow', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    initialLoadTimer = window.setTimeout(startInitialLoad, 1_500)
+    if (!supabase) return () => {
+      window.clearInterval(interval)
+      window.clearTimeout(refreshTimer)
+      window.clearTimeout(initialLoadTimer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      window.removeEventListener('pageshow', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
     const client = supabase
     const applyRealtimeRow = (row: Notification) => {
       if (row.recipient_id !== userId) return
@@ -91,8 +139,22 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     const channel = client.channel(`notifications-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => applyRealtimeRow(payload.new as Notification))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, payload => applyRealtimeRow(payload.new as Notification))
-      .subscribe(status => { if (status === 'SUBSCRIBED') void load() })
-    return () => { window.clearInterval(interval); void client.removeChannel(channel) }
+      .subscribe(status => {
+        if (status !== 'SUBSCRIBED') return
+        window.clearTimeout(initialLoadTimer)
+        // Fetch after Realtime is ready so inserts cannot fall between the initial query and subscription.
+        if (initialLoadStarted) void load()
+        else startInitialLoad()
+      })
+    return () => {
+      window.clearInterval(interval)
+      window.clearTimeout(refreshTimer)
+      window.clearTimeout(initialLoadTimer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      window.removeEventListener('pageshow', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      void client.removeChannel(channel)
+    }
   }, [load])
 
   useEffect(() => {
@@ -197,7 +259,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
           : items.length === 0 ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>No notifications yet</strong><span>{role === 'teacher' ? 'Student submissions and class updates will show up here.' : 'Class updates and released grades will show up here.'}</span></div>
             : items.map(item => <button key={item.id} className={`notification-item ${item.read_at ? '' : 'notification-unread'}`} onClick={() => openNotification(item)}>
               <span className={`notification-dot notification-dot-${item.notification_type}`} />
-              <span className="notification-copy"><span className="notification-meta">{item.event_key.startsWith('attendance-result:') ? 'Attendance result' : item.event_key.startsWith('attendance-session:') ? 'Attendance' : item.event_key.startsWith('material:') ? 'Class material' : typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
+              <span className="notification-copy"><span className="notification-meta">{item.event_key.startsWith('live-class:') ? 'Live class' : item.event_key.startsWith('attendance-result:') ? 'Attendance result' : item.event_key.startsWith('attendance-session:') ? 'Attendance' : item.event_key.startsWith('material:') ? 'Class material' : typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
             </button>)}
       </div>
       {items.length > 0 && <button className="notifications-footer" onClick={() => { setOpen(false); navigate(role === 'teacher' ? '/classes' : role === 'super_admin' ? '/admin/users' : '/reports') }}>{role === 'teacher' ? 'View my classes' : role === 'super_admin' ? 'View admin workspace' : 'View my records'} <span>→</span></button>}

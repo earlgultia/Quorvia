@@ -29,7 +29,14 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   const load = useCallback(async () => {
     if (!supabase) { setLoading(false); return }
     setError('')
-    const { data, error: queryError } = await supabase.rpc('get_class_people', { target_class: classId })
+    const [peopleResult, enrollmentResult] = await Promise.all([
+      supabase.rpc('get_class_people', { target_class: classId }),
+      canManage
+        ? supabase.from('class_enrollments').select('id,student_id,requested_at,status')
+          .eq('class_id', classId).in('status', ['pending', 'enrolled'])
+        : Promise.resolve(null),
+    ])
+    const { data, error: queryError } = peopleResult
     if (queryError) {
       setError(queryError.message)
       setLoading(false)
@@ -38,8 +45,8 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
 
     let rows = (data ?? []) as Person[]
     if (canManage) {
-      const { data: enrollmentRows, error: enrollmentError } = await supabase.from('class_enrollments')
-        .select('id,student_id,requested_at,status').eq('class_id', classId).in('status', ['pending', 'enrolled'])
+      const enrollmentRows = enrollmentResult?.data
+      const enrollmentError = enrollmentResult?.error
       if (enrollmentError) setError(enrollmentError.message)
       else {
         const enrollmentByStudent = new Map((enrollmentRows ?? []).map(row => [row.student_id, row]))

@@ -78,9 +78,10 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 74. `74_student_removed_class_status.sql` — shows students whether they left a class or were removed by their teacher, with rejoin guidance (run after steps 6, 48, and 73).
 75. `75_realtime_student_published_grades.sql` — lets an enrolled student receive Realtime grade-publication updates for only their own grade rows (run after steps 21, 22, and 36).
 76. `76_realtime_teacher_published_grades.sql` — lets assigned teachers receive Realtime grade-publication updates for their own classes (run after steps 21, 22, and 36).
-77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, grade, live-class, and exam-recovery SQL objects, including security and Realtime publication entries. Run it in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations, verify LiveKit secrets/deployment, or prove account/device behavior.
+77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, grade, live-class, exam-recovery, and scheduled-announcement SQL objects, including security and Realtime publication entries. Run it in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations, verify LiveKit secrets/deployment, or prove account/device behavior.
 78. `78_live_class_rooms.sql` — creates teacher-started, class-scoped live video room state and notifies enrolled students when a teacher starts a live class.
 79. `79_exam_access_and_proctor_lock.sql` — records proctor flags per attempt, locks rather than auto-submits at three flags, lets the assigned teacher issue a single-use continuation code, and adds student missed-exam requests with teacher-issued single-use exam codes.
+80. `80_scheduled_class_post_notifications.sql` — delivers private student notifications when scheduled class announcements become available (run after steps 8 and 26).
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 
@@ -97,6 +98,8 @@ Apply SQL step 48 after steps 37 and 47 to display pending and declined class re
 Apply SQL step 49 after steps 38 and 47 so a student can retry joining a class after a teacher declines the first request.
 
 Apply SQL step 50 after steps 37 and 47 to notify teachers when students request or retry enrollment.
+
+Apply SQL step 80 after steps 8 and 26 so students receive an in-app notification when a teacher announcement scheduled for a future time becomes available. The student notification feed calls the secure catch-up RPC; no scheduled job or additional Edge Function is required.
 
 Apply SQL step 51 after step 26 to notify students when assignment grades and feedback are returned.
 

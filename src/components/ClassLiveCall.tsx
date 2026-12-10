@@ -179,11 +179,44 @@ export function ClassLiveCall({ classId, role, className }: Props) {
 
   useEffect(() => {
     void refresh()
-    const timer = window.setInterval(() => { if (!connection) void refresh() }, 12000)
-    if (!supabase) return () => window.clearInterval(timer)
-    const channel = supabase.channel(`live-class-${classId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'class_live_sessions', filter: `class_id=eq.${classId}` }, () => { void refresh() }).subscribe()
-    return () => { window.clearInterval(timer); void supabase?.removeChannel(channel) }
-  }, [classId, connection, refresh])
+    let fallbackTimer: number | undefined
+    const startFallbackPolling = () => {
+      if (fallbackTimer !== undefined) return
+      fallbackTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') void refresh()
+      }, 12_000)
+    }
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    window.addEventListener('pageshow', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    if (!supabase) {
+      startFallbackPolling()
+      return () => {
+        window.clearInterval(fallbackTimer)
+        window.removeEventListener('pageshow', refreshWhenVisible)
+        document.removeEventListener('visibilitychange', refreshWhenVisible)
+      }
+    }
+    // Start a small fallback immediately, then stop it once the channel is confirmed.
+    startFallbackPolling()
+    const channel = supabase.channel(`live-class-${classId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_live_sessions', filter: `class_id=eq.${classId}` }, () => { void refresh() })
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') {
+          window.clearInterval(fallbackTimer)
+          fallbackTimer = undefined
+        }
+        else startFallbackPolling()
+      })
+    return () => {
+      window.clearInterval(fallbackTimer)
+      window.removeEventListener('pageshow', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      void supabase?.removeChannel(channel)
+    }
+  }, [classId, refresh])
 
   const enter = async (mode: 'start' | 'join', currentSession?: Session) => {
     if (!supabase) return
