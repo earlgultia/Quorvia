@@ -143,7 +143,7 @@ grant execute on function public.get_quiz_attempt_questions(uuid) to authenticat
 
 create or replace function public.record_quiz_proctor_flag(target_attempt uuid, target_code text, target_message text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare a public.quiz_attempts%rowtype; q public.quizzes%rowtype; safe_message text; total_flags integer; was_locked boolean := false;
+declare a public.quiz_attempts%rowtype; q public.quizzes%rowtype; teacher_id uuid; safe_message text; total_flags integer; was_locked boolean := false;
 begin
   if target_code not in ('face_missing','multiple_faces','gaze_estimate','face_direction','tab_hidden') then
     raise exception 'Unsupported proctor flag.' using errcode = '22023';
@@ -153,6 +153,7 @@ begin
   if a.proctor_locked_at is not null then return jsonb_build_object('flag_count', a.proctor_flag_count, 'locked', true, 'duplicate', true); end if;
   if a.ends_at <= now() then raise exception 'This assessment attempt has ended.' using errcode = '23514'; end if;
   select * into q from public.quizzes where id = a.quiz_id;
+  select c.teacher_id into teacher_id from public.classes c where c.id = q.class_id;
   if not exists (select 1 from public.profiles p where p.id = a.student_id and p.role = 'student' and p.is_active)
      or not public.is_enrolled_student(q.class_id) then raise exception 'You are no longer enrolled in this class.' using errcode = '42501'; end if;
   if exists (select 1 from public.quiz_proctor_flags f where f.attempt_id = a.id and f.flag_code = target_code and f.created_at > now() - interval '20 seconds') then
@@ -167,7 +168,7 @@ begin
       ends_at = 'infinity'::timestamptz where id = a.id;
     was_locked := true;
     insert into public.user_notifications(recipient_id, class_id, notification_type, title, message, event_key)
-    values (q.author_id, q.class_id, 'assessment', 'Student locked out of an assessment',
+    values (teacher_id, q.class_id, 'assessment', 'Student locked out of an assessment',
       'A student reached three proctor flags. Review the attempt and issue a one-time code if appropriate.',
       'assessment-lock:' || a.id::text)
     on conflict (recipient_id, event_key) do nothing;
@@ -268,16 +269,20 @@ $$;
 revoke all on function public.review_missed_exam_request(uuid,boolean) from public, anon;
 grant execute on function public.review_missed_exam_request(uuid,boolean) to authenticated;
 
-create or replace function public.redeem_quiz_access_code(target_code text)
+drop function if exists public.redeem_quiz_access_code(text);
+create or replace function public.redeem_quiz_access_code(target_code text, expected_attempt uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare caller uuid := (select auth.uid()); normalized text := upper(regexp_replace(coalesce(target_code,''),'[^A-Z0-9]','','g')); code_row public.quiz_access_codes%rowtype; q public.quizzes%rowtype; req public.missed_exam_requests%rowtype; a public.quiz_attempts%rowtype; next_attempt integer; maximum_score numeric; end_time timestamptz;
 begin
   if length(normalized) <> 10 then raise exception 'Enter the 10-character code from your teacher.' using errcode = '22023'; end if;
   select * into code_row from public.quiz_access_codes c where c.code_hash = extensions.digest(normalized,'sha256') for update;
   if not found or code_row.student_id <> caller or code_row.consumed_at is not null or code_row.expires_at <= now() then raise exception 'This code is invalid, expired, already used, or belongs to another student.' using errcode = '42501'; end if;
+  if expected_attempt is not null and (code_row.purpose <> 'resume_locked_attempt' or code_row.attempt_id is distinct from expected_attempt) then
+    raise exception 'This code belongs to a different assessment attempt. It has not been used.' using errcode = '22023';
+  end if;
   if not exists (select 1 from public.profiles p where p.id = caller and p.role = 'student' and p.is_active) then raise exception 'An active student account is required.' using errcode = '42501'; end if;
   select * into q from public.quizzes where id = code_row.quiz_id;
-  if not found or q.activity_type <> 'exam' or q.published_at is null
+  if not found or (q.activity_type <> 'exam' and code_row.purpose <> 'resume_locked_attempt') or q.published_at is null
      or (q.archived_at is not null and code_row.purpose not in ('missed_exam','resume_locked_attempt'))
      or not public.is_enrolled_student(q.class_id) then raise exception 'You no longer have access to this exam.' using errcode = '42501'; end if;
   if code_row.purpose = 'resume_locked_attempt' then
@@ -304,8 +309,8 @@ begin
   return jsonb_build_object('quiz_id',q.id,'class_id',q.class_id,'attempt_id',a.id,'ends_at',end_time,'purpose',code_row.purpose);
 end;
 $$;
-revoke all on function public.redeem_quiz_access_code(text) from public, anon;
-grant execute on function public.redeem_quiz_access_code(text) to authenticated;
+revoke all on function public.redeem_quiz_access_code(text,uuid) from public, anon;
+grant execute on function public.redeem_quiz_access_code(text,uuid) to authenticated;
 
 do $$ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then

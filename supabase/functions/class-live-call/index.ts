@@ -12,11 +12,18 @@ const appOrigin = (() => { try { return configuredOrigin ? new URL(configuredOri
 const corsHeaders = { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' }
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 
-Deno.serve(async request => {
+const handleRequest = async (request: Request): Promise<Response> => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
   if (!supabaseUrl || !anonKey || !serviceRoleKey || !livekitUrl || !livekitKey || !livekitSecret || !appOrigin) return reply({ error: 'Live class server setup is incomplete. Ask the project owner to configure the LiveKit secrets.' }, 503)
   if (request.headers.get('origin') !== appOrigin) return reply({ error: 'Origin not allowed.' }, 403)
+  const livekitHttpUrl = livekitUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:')
+  try {
+    const parsedLivekitUrl = new URL(livekitHttpUrl)
+    if (!['https:', 'http:'].includes(parsedLivekitUrl.protocol) || !parsedLivekitUrl.host) throw new Error()
+  } catch {
+    return reply({ error: 'LIVEKIT_URL is invalid. Use the LiveKit server URL, for example wss://your-project.livekit.cloud.' }, 503)
+  }
 
   const bearer = request.headers.get('Authorization') ?? ''
   const jwt = bearer.startsWith('Bearer ') ? bearer.slice(7) : ''
@@ -52,7 +59,7 @@ Deno.serve(async request => {
     if (!isTeacher && !enrollment) return reply({ error: 'You must be enrolled in this class to join its live room.' }, 403)
   }
 
-  const roomApi = new RoomServiceClient(livekitUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), livekitKey, livekitSecret)
+  const roomApi = new RoomServiceClient(livekitHttpUrl, livekitKey, livekitSecret)
   let session: { id: string; room_name: string }
   if (mode === 'start') {
     const { data: existing, error: findError } = await admin.from('class_live_sessions').select('id,room_name').eq('class_id', classId).is('ended_at', null).maybeSingle()
@@ -80,4 +87,13 @@ Deno.serve(async request => {
   const access = new AccessToken(livekitKey, livekitSecret, { identity: userId, name: isTeacher ? 'Teacher' : 'Student', ttl: '10m' })
   access.addGrant({ roomJoin: true, room: session.room_name, canPublish: true, canSubscribe: true, canPublishData: true, roomAdmin: isTeacher })
   return reply({ token: await access.toJwt(), serverUrl: livekitUrl, sessionId: session.id })
+}
+
+Deno.serve(async request => {
+  try {
+    return await handleRequest(request)
+  } catch (error) {
+    console.error('class-live-call failed', error)
+    return reply({ error: 'The live-class server encountered an unexpected error. Check the Supabase Edge Function logs, LiveKit credentials, and SQL step 78.' }, 500)
+  }
 })

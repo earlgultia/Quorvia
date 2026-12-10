@@ -9,6 +9,25 @@ type Session = { id: string; class_id: string; teacher_id: string; started_at: s
 type Props = { classId: string; role: 'super_admin' | 'teacher' | 'student'; className: string }
 type LiveToken = { token: string; serverUrl: string; sessionId: string }
 
+async function describeFunctionFailure(error: unknown): Promise<string> {
+  const fallback = error instanceof Error ? error.message : 'The live-class service request failed.'
+  const context = (error as { context?: unknown } | null)?.context
+  if (typeof Response !== 'undefined' && context instanceof Response) {
+    const status = context.status
+    const payload = await context.clone().json().catch(() => null) as { error?: unknown; message?: unknown } | null
+    const serverMessage = typeof payload?.error === 'string' ? payload.error : typeof payload?.message === 'string' ? payload.message : ''
+    if (status === 404) return `The class-live-call Edge Function is not deployed or its route is missing. ${serverMessage} Deploy the function to this Supabase project, then retry.`
+    if (serverMessage) return serverMessage
+    if (status === 401) return 'Supabase could not verify your login. Sign out, sign in again, and retry.'
+    if (status === 403) return 'The live-class request was denied. Check that APP_ORIGIN exactly matches this site and that you are the assigned teacher for this active class.'
+    if (status === 503) return 'Live-class server setup is incomplete. Configure LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, and APP_ORIGIN in Supabase secrets.'
+    return `The live-class Edge Function returned HTTP ${status}. Check its Supabase function logs and the SQL step 78 setup.`
+  }
+  if (/non-2xx/i.test(fallback)) return 'The live-class Edge Function rejected the request. Confirm it is deployed, SQL step 78 is applied, and its LiveKit secrets and APP_ORIGIN are configured.'
+  if (/failed to send|fetch|network|cors/i.test(fallback)) return 'Quorvia could not reach the live-class Edge Function. Check its deployment and make sure APP_ORIGIN exactly matches the website URL.'
+  return fallback
+}
+
 function ClassroomActions({ canEnd, onEnd, ending }: { canEnd: boolean; onEnd: () => void; ending: boolean }) {
   const room = useRoomContext()
   const [handRaised, setHandRaised] = useState(false)
@@ -67,7 +86,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     setBusy(false)
     if (invokeError) {
       const bodyMessage = typeof data?.error === 'string' ? data.error : ''
-      setError(bodyMessage || (invokeError.message.includes('404') ? 'Deploy the class-live-call Supabase function and configure its LiveKit secrets to enable calls.' : invokeError.message))
+      setError(bodyMessage || await describeFunctionFailure(invokeError))
       return
     }
     if (data?.error) { setError(data.error); return }
@@ -81,7 +100,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     setEnding(true); setError('')
     const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode: 'end', classId, sessionId: session.id } })
     setEnding(false)
-    if (invokeError || data?.error) { setError(data?.error || invokeError?.message || 'Could not end the live class.'); return }
+    if (invokeError || data?.error) { setError(data?.error || await describeFunctionFailure(invokeError)); return }
     setConnection(null); setSession(null); setNotice('The live class ended. Everyone was disconnected.')
   }
 

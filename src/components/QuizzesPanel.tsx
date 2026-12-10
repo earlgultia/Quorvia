@@ -553,7 +553,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const continueLockedAttempt = async (quiz: Quiz, attempt: Attempt) => {
     if (!supabase || resumeCode.length !== 10) return
     setResumeCodeBusy(true); setError(''); setNotice('')
-    const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: resumeCode })
+    const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: resumeCode, expected_attempt: attempt.id })
     setResumeCodeBusy(false)
     if (redeemError) { setError(redeemError.message); return }
     const redeemed = data as { attempt_id?: string; ends_at?: string }

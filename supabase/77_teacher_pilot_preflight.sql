@@ -96,6 +96,43 @@ with checks(step, feature, is_ready) as (
     )),
     ('76', 'Teacher published-grade read policy', exists (
       select 1 from pg_policies where schemaname = 'public' and tablename = 'class_published_grades' and policyname = 'teachers_read_own_class_published_grades'
+    )),
+    ('78', 'Live class-session table has row-level security', exists (
+      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = 'class_live_sessions' and c.relrowsecurity
+    )),
+    ('78', 'Live class start notification trigger exists', exists (
+      select 1 from pg_trigger where tgrelid = to_regclass('public.class_live_sessions')
+        and tgname = 'class_live_started_notify_students' and not tgisinternal
+    )),
+    ('78', 'Live class sessions are in Supabase Realtime publication', exists (
+      select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'class_live_sessions'
+    )),
+    ('79', 'Persistent proctor-flag table has row-level security', exists (
+      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = 'quiz_proctor_flags' and c.relrowsecurity
+    )),
+    ('79', 'Three-flag exam lock RPC exists', coalesce(
+      pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%proctor_locked_at = now()%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%ends_at = ''infinity''%', false
+    )),
+    ('79', 'Teacher one-time exam-code RPC exists', to_regprocedure('public.issue_quiz_access_code(uuid,uuid)') is not null),
+    ('79', 'Student exam-code redemption RPC verifies the target attempt', to_regprocedure('public.redeem_quiz_access_code(text,uuid)') is not null),
+    ('79', 'Missed-exam request RPC exists', to_regprocedure('public.request_missed_exam(uuid,text)') is not null),
+    ('79', 'Missed-exam requests have row-level security', exists (
+      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = 'missed_exam_requests' and c.relrowsecurity
+    )),
+    ('79', 'Exam access-code table denies direct client access', exists (
+      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = 'quiz_access_codes' and c.relrowsecurity
+    ) and not exists (
+      select 1 from pg_policies where schemaname = 'public' and tablename = 'quiz_access_codes'
+    ) and not has_table_privilege('authenticated', 'public.quiz_access_codes', 'select')),
+    ('79', 'Exam recovery tables are in Supabase Realtime publication', (
+      select count(*) = 3 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public'
+        and tablename in ('quiz_attempts','quiz_proctor_flags','missed_exam_requests')
     ))
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status

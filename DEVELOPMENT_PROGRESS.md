@@ -244,3 +244,8 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Three persistent assessment flags now lock the attempt without submitting it, preserve saved answers, notify the assigned teacher, and allow a one-use continuation code (SQL step 79).
 - [x] Students have a **Take Exam** page to request a missed closed exam and redeem a teacher-issued one-use code; teachers review requests from the class quiz/exam list (SQL step 79).
 - [ ] Apply SQL step 79 after steps 6, 12, 13, 18, 26, 34, 37, 41, and 43, then deploy the updated web app before pilot use.
+- [x] Expanded the read-only teacher pilot preflight (step 77) to report whether live-class and exam-recovery tables, RLS, RPCs, triggers, and Realtime publication entries are ready.
+- [x] Live-class UI now extracts the Edge Function response and explains common 404/401/403/503/502 setup failures; the function validates LiveKit URL configuration and returns a safe diagnostic for unexpected server errors.
+- [x] Exam recovery codes are bound to their target attempt before redemption, and the same secure code path now supports quiz lockouts as well as exam lockouts (updated SQL step 79).
+- [x] The student Take Exam page refreshes pending requests and attempts from Realtime and when returning to the page, without replacing its loading state.
+- [ ] Reapply updated SQL step 79 (now uses `redeem_quiz_access_code(text, uuid)`) and deploy the updated `class-live-call` Edge Function with the correct production `APP_ORIGIN` and LiveKit credentials.

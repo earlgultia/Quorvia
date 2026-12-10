@@ -19,9 +19,9 @@ export function TakeExamPage({ userId }: { userId: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     if (!supabase) { setLoading(false); return }
-    setLoading(true)
+    if (!quiet) setLoading(true)
     const { data: enrollmentRows, error: enrollmentError } = await supabase.from('class_enrollments').select('class_id').eq('student_id', userId).eq('status', 'enrolled')
     if (enrollmentError) { setError(enrollmentError.message); setLoading(false); return }
     const classIds = [...new Set((enrollmentRows ?? []).map(row => row.class_id))]
@@ -44,7 +44,23 @@ export function TakeExamPage({ userId }: { userId: string }) {
     setLoading(false)
   }, [userId])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!supabase) { void load(); return }
+    const client = supabase
+    const refreshQuietly = () => { if (document.visibilityState === 'visible') void load(true) }
+    void load()
+    const channel = client.channel(`take-exams-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'missed_exam_requests', filter: `student_id=eq.${userId}` }, refreshQuietly)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, refreshQuietly)
+      .subscribe()
+    window.addEventListener('focus', refreshQuietly)
+    document.addEventListener('visibilitychange', refreshQuietly)
+    return () => {
+      window.removeEventListener('focus', refreshQuietly)
+      document.removeEventListener('visibilitychange', refreshQuietly)
+      void client.removeChannel(channel)
+    }
+  }, [load, userId])
 
   const requestExam = async (event: FormEvent<HTMLFormElement>, exam: Exam) => {
     event.preventDefault()
@@ -60,7 +76,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
     event.preventDefault()
     if (!supabase) return
     setBusyKey('code'); setError(''); setNotice('')
-    const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: code })
+    const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: code, expected_attempt: null })
     setBusyKey('')
     if (redeemError) { setError(redeemError.message); return }
     const access = data as { quiz_id?: string; class_id?: string; attempt_id?: string }

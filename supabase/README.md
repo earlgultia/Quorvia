@@ -78,7 +78,7 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 74. `74_student_removed_class_status.sql` — shows students whether they left a class or were removed by their teacher, with rejoin guidance (run after steps 6, 48, and 73).
 75. `75_realtime_student_published_grades.sql` — lets an enrolled student receive Realtime grade-publication updates for only their own grade rows (run after steps 21, 22, and 36).
 76. `76_realtime_teacher_published_grades.sql` — lets assigned teachers receive Realtime grade-publication updates for their own classes (run after steps 21, 22, and 36).
-77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, and grade SQL objects, including replacement-function logic and Realtime publication entries. Run it in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations or prove account/device behavior.
+77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, grade, live-class, and exam-recovery SQL objects, including security and Realtime publication entries. Run it in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations, verify LiveKit secrets/deployment, or prove account/device behavior.
 78. `78_live_class_rooms.sql` — creates teacher-started, class-scoped live video room state and notifies enrolled students when a teacher starts a live class.
 79. `79_exam_access_and_proctor_lock.sql` — records proctor flags per attempt, locks rather than auto-submits at three flags, lets the assigned teacher issue a single-use continuation code, and adds student missed-exam requests with teacher-issued single-use exam codes.
 
@@ -90,7 +90,7 @@ Apply SQL step 46 after step 45 and notification step 26 to send students an in-
 
 Apply SQL step 47 after steps 26, 37, and 43 so students receive enrollment decision alerts and their open class list updates as soon as a request is reviewed.
 
-Apply SQL step 79 after steps 6, 12, 13, 18, 26, 34, 37, 41, and 43. At three recorded proctor flags, the in-progress exam is locked and saved answers are preserved; it is not automatically submitted. The assigned teacher reviews the flags and can issue a one-use code, which expires after 30 minutes. Students can request a missed, closed exam from **Take Exam**; the assigned teacher reviews the request and can issue a separate one-use code. Proctor flags are automated signals and may be inaccurate, so teachers should review their context. The feature requires HTTPS and the browser camera/microphone permission for its existing live-proctoring flow.
+Apply SQL step 79 after steps 6, 12, 13, 18, 26, 34, 37, 41, and 43. If an earlier version of step 79 was already applied, rerun the updated file: it replaces the redemption RPC signature so a resume code is checked against its exact locked attempt before it can be consumed. At three recorded proctor flags, the in-progress assessment is locked and saved answers are preserved; it is not automatically submitted. The assigned teacher reviews the flags and can issue a one-use code, which expires after 30 minutes. Students can request a missed, closed exam from **Take Exam**; the assigned teacher reviews the request and can issue a separate one-use code. Proctor flags are automated signals and may be inaccurate, so teachers should review their context. The feature requires HTTPS and the browser camera/microphone permission for its existing live-proctoring flow.
 
 Apply SQL step 48 after steps 37 and 47 to display pending and declined class requests in the student's My Classes page. It returns only the signed-in student's requests.
 
@@ -134,9 +134,17 @@ Apply SQL step 73 after steps 6, 26, and 37 so a teacher can remove an enrolled 
 
 Apply SQL step 74 after steps 6, 48, and 73 so the student's My Classes page can distinguish teacher removal from a student leaving and show how to request access again.
 
-Apply SQL step 78 after steps 2, 3, 4, 26, and 47 to add teacher-started class video rooms, student join notifications, and realtime room status. Calls use LiveKit Cloud for group video, audio, chat, reactions, raised hands, and screen sharing. Create a LiveKit Cloud project, then configure and deploy the server function from the repository root:
+Apply SQL step 78 after steps 2, 3, 4, 26, and 47 to add teacher-started class video rooms, student join notifications, and realtime room status. Calls use LiveKit Cloud for group video, audio, chat, reactions, raised hands, and screen sharing. Create a LiveKit Cloud project and copy its URL and API credentials, then link the correct Supabase project, set the secrets, and deploy the server function from the repository root:
 
-    npx supabase secrets set LIVEKIT_URL=wss://YOUR_PROJECT.livekit.cloud LIVEKIT_API_KEY=YOUR_API_KEY LIVEKIT_API_SECRET=YOUR_API_SECRET
+    npx supabase login
+    npx supabase link --project-ref kasrkqaqvooxohaqzrgz
+    npx supabase secrets set APP_ORIGIN=https://YOUR-EXACT-VERCEL-DOMAIN LIVEKIT_URL=wss://YOUR_PROJECT.livekit.cloud LIVEKIT_API_KEY=YOUR_API_KEY LIVEKIT_API_SECRET=YOUR_API_SECRET
+    npx supabase functions deploy class-live-call
+
+`APP_ORIGIN` must be the exact browser origin (scheme and hostname only, with no path or trailing slash). If a deployment returns “Edge Function returned a non-2xx status code,” check the function logs in Supabase Dashboard → Edge Functions → `class-live-call` → Logs. HTTP 404 means the function is missing or deployed to a different project; 401 means the login token could not be verified; 403 means the caller is not the assigned teacher, the class is inactive, or the origin does not match; 503 means a required secret is missing or `LIVEKIT_URL` is invalid; 502 usually means LiveKit rejected the room operation. The UI now displays the response body and status where available.
+
+For updated code, redeploy the function after setting or changing the secrets:
+
     npx supabase functions deploy class-live-call
 
 The function also uses the existing `APP_ORIGIN` and Supabase function runtime secrets. Keep the LiveKit API secret in Supabase secrets; never add it to `.env` or browser code. In each subject, the teacher can open its associated class's Live class room. Students receive a notification when the teacher starts and can join from that class. Only active enrolled students and the assigned teacher are issued room tokens. Ending the session deletes the LiveKit room and disconnects everyone.
