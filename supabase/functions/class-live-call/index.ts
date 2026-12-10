@@ -78,7 +78,7 @@ const handleRequest = async (request: Request): Promise<Response> => {
 
   const userId = authData.user.id
   const [{ data: profile, error: profileError }, { data: classroom, error: classError }] = await Promise.all([
-    admin.from('profiles').select('role,is_active').eq('id', userId).maybeSingle(),
+    admin.from('profiles').select('role,is_active,first_name,middle_name,last_name').eq('id', userId).maybeSingle(),
     admin.from('classes').select('id,teacher_id,is_active,archived_at').eq('id', classId).maybeSingle(),
   ])
   if (profileError || classError) return reply({ error: 'Could not verify your class access.' }, 500)
@@ -139,7 +139,10 @@ const handleRequest = async (request: Request): Promise<Response> => {
     }
   }
 
-  const access = new AccessToken(livekitKey, livekitSecret, { identity: userId, name: isTeacher ? 'Teacher' : 'Student', ttl: '10m' })
+  const participantName = [profile.first_name, profile.middle_name, profile.last_name].filter((part): part is string => typeof part === 'string' && Boolean(part.trim())).join(' ').trim()
+    || authData.user.email?.split('@')[0]
+    || (isTeacher ? 'Teacher' : 'Student')
+  const access = new AccessToken(livekitKey, livekitSecret, { identity: userId, name: participantName, ttl: '10m' })
   access.addGrant({ roomJoin: true, room: session.room_name, canPublish: true, canSubscribe: true, canPublishData: true, roomAdmin: isTeacher })
   return reply({ token: await access.toJwt(), serverUrl: livekitUrl, sessionId: session.id })
 }
