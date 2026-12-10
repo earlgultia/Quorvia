@@ -96,63 +96,27 @@ export function App() {
     const initializeAccount = async () => {
       const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
         : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
-      // Keep session registration parallel with the normal profile read so
-      // resilient profile handling does not slow down healthy logins.
+      // Keep session registration parallel with the secure profile RPC so
+      // recovery does not add a round trip to healthy logins.
       const initialClaimRequest = client.rpc('claim_user_session', { target_device_label: deviceLabel })
-      let repairedProfile = false
-      let profileData: Profile | null = null
-      let profileError: { code?: string; message: string } | null = null
-      // A profile can briefly be unavailable just after auth completes. maybeSingle
-      // keeps that expected zero-row state from becoming PostgREST's PGRST116 error.
-      for (let attempt = 0; attempt < 4 && alive && !profileData; attempt += 1) {
-        const current = await client.from('profiles')
-          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).maybeSingle()
-        if (current.error?.code === '42703') {
-          const legacy = await client.from('profiles')
-            .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).maybeSingle()
-          profileData = legacy.data as Profile | null
-          profileError = legacy.error
-        } else {
-          profileData = current.data as Profile | null
-          profileError = current.error
-        }
-        if (!profileData && !profileError && attempt < 3) await new Promise(resolve => window.setTimeout(resolve, 350 * (attempt + 1)))
-      }
+      const { data: profileResult, error: profileError } = await client.rpc('load_own_login_profile')
       if (!alive) return
-      if (!profileError && !profileData) {
-        // Repair only the signed-in user's own missing student or invited-teacher
-        // profile. The database function never trusts client-supplied role data.
-        const { error: repairError } = await client.rpc('ensure_own_login_profile')
-        if (!alive) return
-        if (repairError) {
-          const missingRpc = repairError.code === 'PGRST202' || repairError.code === '42883'
-          setError(missingRpc
-            ? 'Account recovery is not set up yet. Apply Supabase SQL step 81, then try again.'
-            : `Your account profile could not be restored. ${repairError.message}`)
-          return
-        }
-        repairedProfile = true
-        const repaired = await client.from('profiles')
-          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).maybeSingle()
-        if (repaired.error?.code === '42703') {
-          const legacy = await client.from('profiles')
-            .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).maybeSingle()
-          profileData = legacy.data as Profile | null
-          profileError = legacy.error
-        } else {
-          profileData = repaired.data as Profile | null
-          profileError = repaired.error
-        }
-      }
-      if (!alive) return
-      if (profileError || !profileData) {
-        setError(profileError?.message ?? 'Your account profile is still loading. Please try again in a moment.')
+      if (profileError || !profileResult || typeof profileResult !== 'object' || Array.isArray(profileResult)) {
+        const missingRpc = profileError?.code === 'PGRST202' || profileError?.code === '42883'
+        setError(missingRpc
+          ? 'Login recovery is not installed in Supabase yet. Run the latest SQL step 81, then try again.'
+          : profileError?.message ?? 'Your account profile could not be loaded. Reload the page to retry.')
         return
       }
+      const profileData = {
+        ...(profileResult as Partial<Profile>),
+        avatar_url: (profileResult as Partial<Profile>).avatar_url ?? null,
+        avatar_updated_at: (profileResult as Partial<Profile>).avatar_updated_at ?? null,
+        middle_name: (profileResult as Partial<Profile>).middle_name ?? null,
+      } as Profile
       let claimResult = await initialClaimRequest
-      if (claimResult.error && repairedProfile) {
-        claimResult = await client.rpc('claim_user_session', { target_device_label: deviceLabel })
-      }
+      // The first claim can race a profile repair for an older account.
+      if (claimResult.error) claimResult = await client.rpc('claim_user_session', { target_device_label: deviceLabel })
       const { data: claimedSession, error: claimError } = claimResult
       if (!alive) return
       if (claimError || !claimedSession) {

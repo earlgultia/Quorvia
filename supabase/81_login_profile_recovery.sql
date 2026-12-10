@@ -60,3 +60,31 @@ $$;
 
 revoke all on function public.ensure_own_login_profile() from public, anon;
 grant execute on function public.ensure_own_login_profile() to authenticated;
+
+-- Return the signed-in user's profile through a narrowly scoped RPC. This also
+-- avoids a false "no row" result from a stale or misapplied profiles SELECT policy.
+create or replace function public.load_own_login_profile()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  caller uuid := (select auth.uid());
+  profile_json jsonb;
+begin
+  if caller is null then
+    raise exception 'Sign in before loading an account profile.' using errcode = '42501';
+  end if;
+
+  perform public.ensure_own_login_profile();
+  select to_jsonb(p) into profile_json from public.profiles p where p.id = caller;
+  if profile_json is null then
+    raise exception 'The signed-in account profile could not be loaded.' using errcode = 'P0002';
+  end if;
+  return profile_json;
+end;
+$$;
+
+revoke all on function public.load_own_login_profile() from public, anon;
+grant execute on function public.load_own_login_profile() to authenticated;
