@@ -105,15 +105,18 @@ const handleRequest = async (request: Request): Promise<Response> => {
     catch (cause) {
       const detail = safeErrorMessage(cause)
       const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
-      console.error('LiveKit createRoom failed', { status: status ?? 'unknown', cause: safeErrorChain(cause) })
-      const hint = status === '401' || status === '403'
+      const errorChain = safeErrorChain(cause)
+      const authRejected = /unauthorized|invalid token/i.test(errorChain.join(' '))
+      console.error('LiveKit createRoom failed', { status: status ?? (authRejected ? 'unauthorized' : 'unknown'), cause: errorChain })
+      const hint = authRejected || status === '401' || status === '403'
         ? 'LiveKit rejected authentication. Confirm the API key and secret are a matching pair from this same LiveKit project.'
         : status === '404'
           ? 'LiveKit could not find this project URL. Copy the WebSocket Project URL from that same LiveKit project.'
           : status === '429'
             ? 'LiveKit rate-limited room creation. Wait briefly and try again.'
             : 'LiveKit did not return an HTTP response. Verify the project URL and inspect the low-level cause in Supabase Dashboard → Edge Functions → class-live-call → Logs.'
-      return reply({ error: `Could not create the video room${status ? ` (LiveKit HTTP ${status})` : ''}. ${hint}` }, 502)
+      const label = authRejected ? ' (LiveKit authentication failed)' : status ? ` (LiveKit HTTP ${status})` : ''
+      return reply({ error: `Could not create the video room${label}. ${hint}` }, 502)
     }
     const { error: insertError } = await admin.from('class_live_sessions').insert({ id: session.id, class_id: classId, teacher_id: userId, room_name: session.room_name })
     if (insertError) { try { await roomApi.deleteRoom(session.room_name) } catch { /* best-effort room cleanup */ }; return reply({ error: insertError.code === '23505' ? 'Another live session was started at the same time. Refresh and join it.' : 'Could not save the live class session. Apply SQL step 78 and try again.' }, insertError.code === '23505' ? 409 : 500) }
