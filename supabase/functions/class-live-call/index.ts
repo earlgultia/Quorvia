@@ -12,10 +12,23 @@ const appOrigin = (() => { try { return configuredOrigin ? new URL(configuredOri
 const corsHeaders = { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin' }
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 
+function missingConfiguration(): string[] {
+  return [
+    !supabaseUrl && 'SUPABASE_URL',
+    !anonKey && 'SUPABASE_ANON_KEY',
+    !serviceRoleKey && 'SUPABASE_SERVICE_ROLE_KEY',
+    !livekitUrl && 'LIVEKIT_URL',
+    !livekitKey && 'LIVEKIT_API_KEY',
+    !livekitSecret && 'LIVEKIT_API_SECRET',
+    !appOrigin && 'APP_ORIGIN',
+  ].filter((name): name is string => Boolean(name))
+}
+
 const handleRequest = async (request: Request): Promise<Response> => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
-  if (!supabaseUrl || !anonKey || !serviceRoleKey || !livekitUrl || !livekitKey || !livekitSecret || !appOrigin) return reply({ error: 'Live class server setup is incomplete. Ask the project owner to configure the LiveKit secrets.' }, 503)
+  const missing = missingConfiguration()
+  if (missing.length) return reply({ error: `Live class server setup is incomplete. Missing Supabase Edge Function configuration: ${missing.join(', ')}. Set the LiveKit values and APP_ORIGIN as Supabase secrets, then redeploy this function.` }, 503)
   if (request.headers.get('origin') !== appOrigin) return reply({ error: 'Origin not allowed.' }, 403)
   const livekitHttpUrl = livekitUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:')
   try {
