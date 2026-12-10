@@ -13,6 +13,26 @@ const corsHeaders = { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 const safeErrorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
   .replace(/(authorization|api[_ -]?secret|token)\s*[:=]\s*[^,\s]+/gi, '$1=[redacted]')
+function safeErrorChain(error: unknown): string[] {
+  const details: string[] = []
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current != null; depth++) {
+    if (current instanceof Error) {
+      details.push(`${current.name}: ${safeErrorMessage(current)}`)
+      current = current.cause
+    } else if (typeof current === 'object') {
+      const item = current as { message?: unknown; code?: unknown; cause?: unknown }
+      const message = typeof item.message === 'string' ? item.message : ''
+      const code = typeof item.code === 'string' ? item.code : ''
+      details.push([code, safeErrorMessage(message || 'Request failed')].filter(Boolean).join(': '))
+      current = item.cause
+    } else {
+      details.push(safeErrorMessage(current))
+      break
+    }
+  }
+  return details
+}
 
 function missingConfiguration(): string[] {
   return [
@@ -85,14 +105,14 @@ const handleRequest = async (request: Request): Promise<Response> => {
     catch (cause) {
       const detail = safeErrorMessage(cause)
       const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
-      console.error('LiveKit createRoom failed', { status: status ?? 'unknown', message: detail })
+      console.error('LiveKit createRoom failed', { status: status ?? 'unknown', cause: safeErrorChain(cause) })
       const hint = status === '401' || status === '403'
         ? 'LiveKit rejected authentication. Confirm the API key and secret are a matching pair from this same LiveKit project.'
         : status === '404'
           ? 'LiveKit could not find this project URL. Copy the WebSocket Project URL from that same LiveKit project.'
           : status === '429'
             ? 'LiveKit rate-limited room creation. Wait briefly and try again.'
-            : 'Check the LiveKit server URL and the function logs in Supabase Dashboard → Edge Functions → class-live-call → Logs.'
+            : 'LiveKit did not return an HTTP response. Verify the project URL and inspect the low-level cause in Supabase Dashboard → Edge Functions → class-live-call → Logs.'
       return reply({ error: `Could not create the video room${status ? ` (LiveKit HTTP ${status})` : ''}. ${hint}` }, 502)
     }
     const { error: insertError } = await admin.from('class_live_sessions').insert({ id: session.id, class_id: classId, teacher_id: userId, room_name: session.room_name })
@@ -107,7 +127,7 @@ const handleRequest = async (request: Request): Promise<Response> => {
       try { await roomApi.deleteRoom(session.room_name) } catch (cause) {
         const detail = safeErrorMessage(cause)
         const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
-        console.error('LiveKit deleteRoom failed', { status: status ?? 'unknown', message: detail })
+        console.error('LiveKit deleteRoom failed', { status: status ?? 'unknown', cause: safeErrorChain(cause) })
         return reply({ error: `Could not disconnect participants${status ? ` (LiveKit HTTP ${status})` : ''}. Check the LiveKit API key/secret pair and the function logs in Supabase Dashboard → Edge Functions → class-live-call → Logs.` }, 502)
       }
       const { error: endError } = await admin.from('class_live_sessions').update({ ended_at: new Date().toISOString() }).eq('id', session.id).is('ended_at', null)
