@@ -969,3 +969,25 @@
     min-width: 36px;
   }
 }
+
+/* Keep the two important action labels high contrast across theme overrides. */
+.live-class-room .live-class-leave-button,
+.live-class-room .live-class-leave-button span {
+  border-color: #a95570 !important;
+  background: #7e2340 !important;
+  color: #fff !important;
+}
+
+@media (max-width: 700px) {
+  .live-class-room .live-class-quick-actions button:first-child,
+  .live-class-room .live-class-quick-actions button:first-child span {
+    color: #5a1931 !important;
+  }
+
+  .live-class-room .live-class-quick-actions button:first-child[aria-pressed='true'],
+  .live-class-room .live-class-quick-actions button:first-child[aria-pressed='true'] span {
+    border-color: #70213b !important;
+    background: #70213b !important;
+    color: #fff !important;
+  }
+}

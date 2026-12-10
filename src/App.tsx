@@ -198,9 +198,22 @@ export function App() {
     // Close the call and its media/WebSocket state in a fresh app lifecycle.
     // A full route transition avoids the blank screen that can occur when
     // LiveKit teardown and React's signed-out route render race on mobile.
-    const { error: signOutError } = await supabase!.auth.signOut({ scope: 'local' })
-    if (signOutError) { setError(signOutError.message); setLogoutOpen(false); return }
-    window.location.replace('/login')
+    const appWindow = window as Window & { __quorviaSigningOut?: boolean }
+    appWindow.__quorviaSigningOut = true
+    try {
+      const { error: signOutError } = await supabase!.auth.signOut({ scope: 'local' })
+      if (signOutError) {
+        appWindow.__quorviaSigningOut = false
+        setError(signOutError.message)
+        setLogoutOpen(false)
+        return
+      }
+      window.location.replace('/login')
+    } catch (signOutFailure) {
+      appWindow.__quorviaSigningOut = false
+      setError(signOutFailure instanceof Error ? signOutFailure.message : 'Sign out failed. Please try again.')
+      setLogoutOpen(false)
+    }
   }
   return <div className="app-shell">
     {menuOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
