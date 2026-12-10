@@ -161,15 +161,19 @@
 
 @media (max-width: 700px) {
   .live-class-room {
-    height: min(72dvh, 720px);
-    min-height: 430px;
+    height: min(70dvh, 680px);
+    min-height: min(430px, calc(100dvh - 170px));
     border-radius: 14px;
   }
 
   .live-class-room .live-class-actions {
+    display: flex;
+    flex-direction: column;
     align-items: stretch;
-    gap: 8px;
-    padding: 9px;
+    gap: 7px;
+    padding: 8px;
+    border-bottom-color: #eadde2;
+    background: #fff;
   }
 
   .live-class-room .live-class-quick-actions {
@@ -246,6 +250,28 @@
     min-height: 44px;
   }
 
+  .live-class-room .live-class-actions button {
+    border-radius: 12px;
+  }
+
+  .live-class-room .live-class-quick-actions button:not(.live-class-emoji) {
+    background: #f8f4f6;
+    border-color: #eee4e8;
+  }
+
+  .live-class-room .live-class-quick-actions button[aria-pressed='true'] {
+    background: #791f3d;
+    border-color: #791f3d;
+    color: #fff;
+  }
+
+  .live-class-room .live-class-utility-actions .live-class-end-button {
+    background: #a82a43;
+    border-color: #a82a43;
+    color: #fff;
+    font-size: 12px;
+  }
+
   .live-class-room .lk-control-bar .lk-button,
   .live-class-room .lk-control-bar .lk-button-group {
     min-height: 44px;
@@ -290,11 +316,19 @@
 
 @media (max-height: 520px) and (orientation: landscape) {
   .live-class-room {
-    height: 82dvh;
+    height: 78dvh;
     min-height: 0;
   }
 
   .live-class-room-shell.is-expanded .live-class-room {
     height: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-class-room .class-live-badge i,
+  .live-class-room .spin,
+  .live-class-room .live-class-reaction-pop {
+    animation: none !important;
   }
 }

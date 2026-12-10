@@ -195,9 +195,16 @@ export function App() {
     catch { postLoginDestination = '/' }
   }
   const signOut = async () => {
+    // Unmount any class room before Supabase clears the auth context. LiveKit
+    // owns media tracks and can otherwise finish its async disconnect while
+    // the app is already switching to the signed-out route (notably on iOS).
+    const returnLocation = `${location.pathname}${location.search}${location.hash}`
+    setLogoutOpen(false)
+    navigate('/', { replace: true })
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
     const { error: signOutError } = await supabase!.auth.signOut()
-    if (signOutError) { setError(signOutError.message); setLogoutOpen(false); return }
-    setLogoutOpen(false); navigate('/login', { replace: true })
+    if (signOutError) { setError(signOutError.message); navigate(returnLocation, { replace: true }); return }
+    navigate('/login', { replace: true })
   }
   return <div className="app-shell">
     {menuOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
