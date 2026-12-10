@@ -1,6 +1,6 @@
 ﻿import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
+import { BrowserRouter, useLocation } from 'react-router-dom'
 import { App } from './App'
 import { AppErrorBoundary } from './components/AppErrorBoundary'
 import { PwaInstallPrompt } from './components/PwaInstallPrompt'
@@ -12,13 +12,15 @@ if ('serviceWorker' in navigator) {
   })
 }
 
+function RecoverableApp() {
+  const location = useLocation()
+  return <AppErrorBoundary key={location.key}><App /><PwaInstallPrompt /></AppErrorBoundary>
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
-      <AppErrorBoundary>
-        <App />
-        <PwaInstallPrompt />
-      </AppErrorBoundary>
+      <RecoverableApp />
     </BrowserRouter>
   </StrictMode>,
 )
