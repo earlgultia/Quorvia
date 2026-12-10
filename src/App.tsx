@@ -35,6 +35,25 @@ function isStandaloneApp() {
     || (navigator as Navigator & { standalone?: boolean }).standalone === true
 }
 
+function preloadWorkspaceRoute(path: string, role: Profile['role']) {
+  const preloads: Record<string, () => Promise<unknown>> = {
+    '/classes': () => import('./components/ClassesPage'),
+    '/calendar': () => import('./components/CalendarPage'),
+    '/subjects': () => import('./components/TeacherSubjectsPage'),
+    '/take-exam': () => import('./components/TakeExamPage'),
+    '/admin/users': () => import('./components/AdminUsersPage'),
+    '/admin/audit': () => import('./components/AdminAuditPage'),
+    '/help': () => import('./components/HelpGuidesPage'),
+    '/settings': () => import('./components/ResetPasswordPage'),
+  }
+  if (path === '/reports') {
+    preloads[path] = role === 'teacher'
+      ? () => import('./components/TeacherReportsPage')
+      : () => import('./components/AcademicRecordsPage')
+  }
+  void preloads[path]?.().catch(() => undefined)
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -77,7 +96,18 @@ export function App() {
     const initializeAccount = async () => {
       const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
         : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
-      const { data: claimedSession, error: claimError } = await client.rpc('claim_user_session', { target_device_label: deviceLabel })
+      const profileRequest = (async () => {
+        let result = await client.from('profiles')
+          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).single()
+        if (result.error?.code === '42703') result = await client.from('profiles')
+          .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).single()
+        return result
+      })()
+      const [claimResult, profileResult] = await Promise.all([
+        client.rpc('claim_user_session', { target_device_label: deviceLabel }),
+        profileRequest,
+      ])
+      const { data: claimedSession, error: claimError } = claimResult
       if (!alive) return
       if (claimError || !claimedSession) {
         const message = `Single-device login could not be secured. Apply Supabase SQL step 36 and sign in again.${claimError ? ` (${claimError.message})` : ''}`
@@ -89,10 +119,7 @@ export function App() {
       }
       setSessionNotice('')
       setActiveSessionId(String(claimedSession))
-      let { data, error: profileError } = await client.from('profiles')
-        .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url,avatar_updated_at').eq('id', userId).single()
-      if (profileError?.code === '42703') ({ data, error: profileError } = await client.from('profiles')
-        .select('id,role,first_name,middle_name,last_name,student_number,is_active,avatar_url').eq('id', userId).single())
+      const { data, error: profileError } = profileResult
       if (!alive) return
       if (profileError) setError(profileError.message)
       else { setProfile(data as Profile); setError('') }
@@ -223,14 +250,14 @@ export function App() {
       <nav className="side-nav">
         <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
         {profile.role === 'super_admin' ? <>
-          <NavLink to="/admin/users" onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
-          <NavLink to="/admin/audit" onClick={() => setMenuOpen(false)}><ClipboardList size={18} />Audit log</NavLink>
+          <NavLink to="/admin/users" onPointerEnter={() => preloadWorkspaceRoute('/admin/users', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/users', profile.role)} onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
+          <NavLink to="/admin/audit" onPointerEnter={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onClick={() => setMenuOpen(false)}><ClipboardList size={18} />Audit log</NavLink>
         </> : <>
-          {profile.role === 'teacher' && <NavLink to="/subjects" onClick={() => setMenuOpen(false)}><BookOpen size={18} />Subjects</NavLink>}
-          <NavLink to="/classes" onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
-          {profile.role === 'student' && <NavLink to="/take-exam" onClick={() => setMenuOpen(false)}><ClipboardCheck size={18} />Take Exam</NavLink>}
-          <NavLink to="/calendar" onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
-          <NavLink to="/reports" onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
+          {profile.role === 'teacher' && <NavLink to="/subjects" onPointerEnter={() => preloadWorkspaceRoute('/subjects', profile.role)} onFocus={() => preloadWorkspaceRoute('/subjects', profile.role)} onClick={() => setMenuOpen(false)}><BookOpen size={18} />Subjects</NavLink>}
+          <NavLink to="/classes" onPointerEnter={() => preloadWorkspaceRoute('/classes', profile.role)} onFocus={() => preloadWorkspaceRoute('/classes', profile.role)} onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
+          {profile.role === 'student' && <NavLink to="/take-exam" onPointerEnter={() => preloadWorkspaceRoute('/take-exam', profile.role)} onFocus={() => preloadWorkspaceRoute('/take-exam', profile.role)} onClick={() => setMenuOpen(false)}><ClipboardCheck size={18} />Take Exam</NavLink>}
+          <NavLink to="/calendar" onPointerEnter={() => preloadWorkspaceRoute('/calendar', profile.role)} onFocus={() => preloadWorkspaceRoute('/calendar', profile.role)} onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
+          <NavLink to="/reports" onPointerEnter={() => preloadWorkspaceRoute('/reports', profile.role)} onFocus={() => preloadWorkspaceRoute('/reports', profile.role)} onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
         </>}
       </nav>
     </aside>

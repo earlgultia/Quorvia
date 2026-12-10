@@ -651,6 +651,18 @@
   min-height: 46px;
 }
 
+.live-class-room .lk-control-bar .lk-button,
+.live-class-room .lk-control-bar .lk-button-group > .lk-button {
+  min-width: 46px;
+  touch-action: manipulation;
+}
+
+.live-class-room .lk-control-bar .lk-button:focus-visible,
+.live-class-room .lk-control-bar .lk-button-group > .lk-button:focus-visible {
+  outline: 2px solid #f0a6bc;
+  outline-offset: 2px;
+}
+
 .live-class-room .lk-control-bar .lk-disconnect-button {
   border-radius: 999px;
   background: #bd3048;
