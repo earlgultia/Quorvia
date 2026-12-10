@@ -39,19 +39,42 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [syncNotice, setSyncNotice] = useState('')
+  const dueAssignmentSyncAvailable = useRef(true)
+  const dueAssessmentSyncAvailable = useRef(true)
   const root = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
 
   const load = useCallback(async () => {
     if (!supabase) return
+    const client = supabase
     setLoading(true)
-    const { data, error } = await supabase.from('user_notifications')
+    if (role === 'student') {
+      const syncs: Promise<void>[] = []
+      if (dueAssignmentSyncAvailable.current) syncs.push((async () => {
+        const { error } = await client.rpc('sync_due_assignment_notifications')
+        if (error) dueAssignmentSyncAvailable.current = false
+      })())
+      if (dueAssessmentSyncAvailable.current) syncs.push((async () => {
+        const { error } = await client.rpc('sync_due_assessment_notifications')
+        if (error) dueAssessmentSyncAvailable.current = false
+      })())
+      await Promise.all(syncs)
+      const missingSteps = [
+        !dueAssignmentSyncAvailable.current && '65 (assignments)',
+        !dueAssessmentSyncAvailable.current && '67 (quizzes and exams)',
+      ].filter(Boolean)
+      setSyncNotice(missingSteps.length
+        ? `Scheduled alerts could not sync. Confirm SQL step${missingSteps.length > 1 ? 's' : ''} ${missingSteps.join(' and ')} and your connection.`
+        : '')
+    }
+    const { data, error } = await client.from('user_notifications')
       .select('id,recipient_id,class_id,notification_type,title,message,event_key,created_at,read_at')
       .eq('recipient_id', userId).order('created_at', { ascending: false }).limit(30)
     if (error) setLoadError('Notifications are unavailable. Confirm SQL step 26 has been applied.')
     else { setItems((data ?? []) as Notification[]); setLoadError('') }
     setLoading(false)
-  }, [userId])
+  }, [role, userId])
 
   useEffect(() => {
     void load()
@@ -109,7 +132,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
         navigate(`/classes/${item.class_id}?tab=classwork&focus=material-published&material=${encodeURIComponent(materialId)}`)
         return
       }
-      if (item.event_key.startsWith('attendance-session:')) {
+      if (item.event_key.startsWith('attendance-session:') || item.event_key.startsWith('attendance-result:')) {
         navigate(`/classes/${item.class_id}?tab=attendance`)
         return
       }
@@ -149,13 +172,14 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
       <header className="notifications-heading"><div><strong>Notifications</strong><span>{unread ? `${unread} unread` : 'You’re all caught up'}</span></div>
         {unread > 0 && <button className="notifications-read-all" onClick={() => void markRead(items.filter(item => !item.read_at).map(item => item.id))}><CheckCheck size={15} />Read all</button>}
       </header>
+      {syncNotice && <p className="notifications-sync-notice" role="status">{syncNotice}</p>}
       <div className="notifications-list">
         {loadError ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>Could not load notifications</strong><span>{loadError}</span><button className="notifications-read-all" onClick={() => void load()}>Try again</button></div>
           : loading && items.length === 0 ? <div className="notifications-empty"><LoaderCircle className="notifications-spinner" size={19} />Loading notifications…</div>
           : items.length === 0 ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>No notifications yet</strong><span>{role === 'teacher' ? 'Student submissions and class updates will show up here.' : 'Class updates and released grades will show up here.'}</span></div>
             : items.map(item => <button key={item.id} className={`notification-item ${item.read_at ? '' : 'notification-unread'}`} onClick={() => openNotification(item)}>
               <span className={`notification-dot notification-dot-${item.notification_type}`} />
-              <span className="notification-copy"><span className="notification-meta">{item.event_key.startsWith('attendance-session:') ? 'Attendance' : item.event_key.startsWith('material:') ? 'Class material' : typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
+              <span className="notification-copy"><span className="notification-meta">{item.event_key.startsWith('attendance-result:') ? 'Attendance result' : item.event_key.startsWith('attendance-session:') ? 'Attendance' : item.event_key.startsWith('material:') ? 'Class material' : typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
             </button>)}
       </div>
       {items.length > 0 && <button className="notifications-footer" onClick={() => { setOpen(false); navigate(role === 'teacher' ? '/classes' : role === 'super_admin' ? '/admin/users' : '/reports') }}>{role === 'teacher' ? 'View my classes' : role === 'super_admin' ? 'View admin workspace' : 'View my records'} <span>→</span></button>}

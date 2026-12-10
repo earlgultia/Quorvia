@@ -116,6 +116,10 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
     }
     const channel = client.channel(`student-upcoming-work-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, refresh)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'assignment_submissions', filter: `student_id=eq.${userId}` }, refresh)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'assignment_submissions', filter: `student_id=eq.${userId}` }, refresh)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, refresh)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, refresh)
       .subscribe()
     window.addEventListener('focus', refresh)
     refresh()

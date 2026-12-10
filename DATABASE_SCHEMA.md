@@ -5,21 +5,26 @@ All primary keys use PostgreSQL UUIDs. Authenticated access is controlled by row
 | Table | Purpose | Access |
 |---|---|---|
 | `profiles` | App profile linked to `auth.users`, with role and basic user details. | Users read their own row; active admins can read all. Users can update only permitted profile columns. Roles and activation change through an audited admin function. |
-| `academic_years` | School year range and current-year marker. | Signed-in users read; admins manage. |
-| `semesters` | Date range within an academic year. | Signed-in users read; admins manage. Date trigger enforces the parent year boundary. |
-| `grading_periods` | Ordered date range within a semester. | Signed-in users read; admins manage. Date trigger enforces the semester boundary. |
+| `academic_years` | Legacy school-year structure retained in the database. | Not required by the current teacher-owned setup flow. |
+| `semesters` | Legacy semester structure retained for existing records. | Not required to create a subject or class. Date trigger still validates legacy rows. |
+| `grading_periods` | Legacy grading-period structure retained for existing records. | Teachers compute and publish class grades when ready; no period setup is required. |
 | `school_grading_policies` | School-wide passing percentage and policy update time. | Signed-in users read; active super admins update through a guarded function. |
 | `school_grade_bands` | Configurable percentage thresholds, labels, and descriptions. | Signed-in users read; active super admins replace the scale through a guarded function. |
 | `class_gradebook_settings` | Per-class assignment/assessment weights and last grade publication metadata. | No direct client table access; authorized teacher/admin RPCs manage it. |
 | `class_published_grades` | Student grade snapshots and school grade band at publication time. | No direct client table access; students read only their own published snapshot through a guarded RPC. |
-| `assignments.grading_period_id`, `quizzes.grading_period_id` | Optional link from classwork to a grading period in the class semester. | Teacher selects the period while creating work; database triggers reject a period from a different semester. |
-| `subjects` | School subject catalog. | Signed-in users read; admins manage. |
-| `classes` | Teacher-owned class, academic links, enrollment code, active/archive state. | Admins and assigned teachers read/manage; enrolled students read active classes. A trigger checks that the selected semester belongs to the selected year. |
+| `assignments.grading_period_id`, `quizzes.grading_period_id` | Legacy optional links to grading periods. | Current authoring does not ask teachers to select a period; teachers decide when to compute and publish class grades. |
+| `subjects` | Teacher-owned subject list. | Teachers manage their own subjects; students see classes they are enrolled in. |
+| `classes` | Teacher-owned class, enrollment code, and active/archive state. | Assigned teachers manage their classes; enrolled students access their classes. Legacy academic links remain optional. |
 | `class_enrollments` | Student join requests and enrollment state. | Students read their rows; assigned teachers/admins review and manage. Joining uses a code RPC, avoiding public class lookup. |
 | `attendance_sessions` | Teacher-started, time-limited attendance windows with a private rotating-code secret. | No direct client table access; authorized attendance RPCs only. |
 | `attendance_records` | One check-in timestamp per student and attendance session. | No direct client table access; students check in through a verified RPC and teachers read the class roster through an authorized RPC. |
 | `attendance_checkin_failures` | Recent invalid code attempts used to rate-limit check-in guesses. | No direct client table access. |
 | `audit_logs` | Administrative account, class, and enrollment changes. | Active admins read. Writes are performed by trusted database functions. |
+| `class_materials` | Class-scoped uploaded files and shared links. | Enrolled students read; assigned teachers manage. File objects live in the private `class-materials` bucket. |
+| `assignments`, `assignment_submissions` | Teacher assignments, student responses/files, and returned scores/feedback. | Teacher/class membership policies and guarded submission/grading RPCs enforce access. Submission files live in the private `assignment-submissions` bucket. |
+| `assignment_submission_drafts` | Student-only text, link, and file drafts before submission. | Only the owning student can access draft rows/files; teachers see work after submission. |
+| `question_bank`, `quizzes`, `quiz_questions`, `quiz_attempts`, `quiz_attempt_answers` | Class question bank, timed quizzes/exams, attempts, autosaved answers, and grading. | Answer keys are hidden from students during attempts and exposed only through guarded teacher functions or released student reviews. |
+| `user_notifications` | In-app class, assignment, assessment, enrollment, submission, and grade alerts. | Recipient-only reads; trusted database functions create notifications. Realtime updates require the applicable numbered SQL steps. |
 
 ## Roles and account setup
 
@@ -33,11 +38,17 @@ All primary keys use PostgreSQL UUIDs. Authenticated access is controlled by row
 - `set_class_active(uuid, boolean)` checks class authority and records archive/reopen changes.
 - Step 6 removes direct student enrollment inserts so joins must use the checked function.
 
-## Still in the roadmap
+## Current implementation and readiness
 
-The system now includes attendance sessions and reports, plus a weighted gradebook with grading-period snapshots. Academic transcripts across classes, extra grade calculation rules, proctoring, notifications, and broader audit coverage remain future work.
+The numbered SQL set now covers the teacher-owned workflow: teacher subjects/classes, student enrollment review, class posts and materials, assignments and private drafts, quizzes/exams with autosave and released reviews, attendance sessions/reports, grade computation and published snapshots, profile pictures, notifications, single-active-session enforcement, and account cleanup. The app also includes student academic records, teacher reports, live proctoring, and CSV/PDF exports.
 
-Step 6 adds the `audit_logs` table and guarded functions for account role/status changes, enrollment review, and class archive/reopen. It removes the direct student insert policy; student joins must use the validated step 5 RPC. Academic date triggers keep semester and grading-period ranges within their parents and require a class year to match its semester.
+This document describes implemented database features; it does not mean that every step has already been applied to the connected Supabase project. Use `supabase/README.md` as the operational checklist. The production project still needs a step-by-step SQL audit and the account/device pilot in `TEACHER_PILOT_READINESS.md`.
+
+The landing page may describe the teacher subscription offer, but checkout, recurring billing, and paid-access enforcement are not part of the current implementation.
+
+The current operating model is individual-teacher owned: the Super Admin invites and manages teacher accounts, while each teacher creates subjects and classes, approves students, runs classwork and attendance, and decides when to compute grades. The legacy academic-year and semester tables are retained in the database but are not a prerequisite for this workflow.
+
+Step 6 adds the `audit_logs` table and guarded functions for account role/status changes, enrollment review, and class archive/reopen. It removes the direct student insert policy; student joins must use the validated step 5 RPC. Academic date triggers validate legacy semester and grading-period rows; they do not add academic setup to the current teacher workflow.
 
 Step 7 adds `admin_update_class(...)` for audited class detail changes and teacher reassignment. Only an active super admin may call it, and the selected teacher must have an active teacher profile.
 
@@ -47,7 +58,7 @@ Step 19 adds locked attendance session and check-in tables with rotating server-
 
 Step 21 adds a class-wide gradebook. Returned assignments and completed quizzes/exams are weighted by class settings; the school passing threshold and grade bands determine the calculated mark. Teachers publish snapshots through a guarded function, while enrolled students can read only their own published grade.
 
-Step 22 adds optional grading-period links to assignments and quizzes. The gradebook can calculate and publish each period independently or show all periods together. A class cannot change semesters while its linked work still points to the old semester, and period links cannot be changed after assignment submissions or quiz publication.
+Step 22 adds legacy grading-period links to assignments and quizzes. Existing records can still use these links, but current grade computation does not require periods: teachers calculate and publish grades whenever they decide a grading point is reached.
 
 Step 23 adds `admin_create_class(...)`, an active-super-admin-only function that assigns a new class to an active teacher and records the creation in `audit_logs`.
 
@@ -66,3 +77,13 @@ Step 9 adds `profiles.middle_name` and requires new self-registered student acco
 
 
 Step 10 creates `class_materials`, a private `class-materials` Storage bucket, membership-based read rules, teacher/admin upload/delete rules, and `get_class_people(uuid)`. File paths begin with the class UUID so Storage RLS can enforce the class membership. The roster function returns only the teacher and students in a class that the caller is authorized to access.
+
+## Later database steps
+
+- Steps 24–31 add student academic records and summaries, attendance reports/history, and student class notifications.
+- Steps 32–35 add private quiz drafts, true/false, multiple-select, numeric, and exact-match written response support with server-side validation/scoring.
+- Steps 36–40 add single-active-login enforcement, teacher-owned subject/class management, student class-leave history, and account deletion support.
+- Steps 41–58 add live proctoring signaling, teacher submission alerts, published answer reviews, enrollment decision notifications/retries, assignment return alerts, attendance/material alerts, Realtime refresh, avatar storage/cooldown, and teacher-published grade reports.
+- Steps 59–67 add private student assignment drafts and file drafts, scheduled assignment enforcement, teacher assignment drafts, released question explanations, assignment-change alerts, scheduled assignment and assessment alert catch-up, and student attendance-result alerts.
+
+Read the comments at the top of each numbered SQL file for its exact prerequisites. Steps 63–65 extend existing guarded functions and require their earlier base steps to be applied first.

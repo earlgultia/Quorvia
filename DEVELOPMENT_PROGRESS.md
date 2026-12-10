@@ -17,12 +17,18 @@ The active workflow is teacher-owned: a teacher creates subjects and classes, sh
 - [x] Assignment release times are checked both before student submission and by a database trigger; students may prepare drafts before release (SQL step 61).
 - [ ] Apply SQL step 61 in Supabase to enforce scheduled assignment release times.
 - [ ] Apply SQL step 62 in Supabase after steps 11, 26, and 61 to enable teacher assignment drafts and server-side unpublished-submission protection.
+- [ ] Apply SQL step 63 after step 45 to enable explanations in released quiz/exam answer reviews.
+- [ ] Apply SQL step 64 after steps 26 and 62 to notify students when published assignments change or reopen; realtime refresh also requires step 43.
+- [ ] Apply SQL step 65 after steps 11 and 26 to catch up scheduled-assignment alerts when the student feed loads after the opening time.
+- [ ] Apply SQL step 66 after steps 19 and 26 to deliver attendance results to students when their teacher ends a session; realtime also requires step 43.
+- [x] Scheduled quiz/exam alerts are withheld until their open time and caught up when a student notification feed loads (SQL step 67).
+- [ ] Apply SQL step 67 after steps 26, 64, and 65 to enable scheduled quiz/exam alert timing; realtime delivery also needs step 43.
 - [x] Student Calendar and Coming up show assignment release dates as Opens and deadlines as Due; calendar events open the exact assignment (no SQL change).
 - [x] Assignment submissions now stop early with a clear unavailable or late-policy message; the student list labels rejected-late work as closed (SQL step 61 remains the server-side enforcement).
 - [x] “Text, link, or file” assignments validate that at least one response is present before uploading a file or submitting (no SQL change).
 - [x] Production bundling separates shared React, Supabase, Router, and icon dependencies so app code and vendor caches can update independently; no output chunk exceeds 500 KB.
 - [x] Student Coming up refreshes at assignment and assessment schedule transitions and when the browser tab regains focus (no SQL change).
-- [x] Student Coming up refreshes when a classwork notification is inserted in realtime (uses existing SQL step 43).
+- [x] Student Coming up refreshes when a classwork notification is inserted and when the student's assignment or assessment status changes in realtime (SQL steps 43 and 55).
 - [x] Landing, login, and student signup pages use pointer tilt, layered card motion, and ambient 3D rings, with reduced-motion and touch-friendly behavior.
 - [x] Student dashboard lists recent returned assignment scores and opens the exact returned submission; return notifications refresh the list in realtime (uses existing SQL step 43 and return notifications from step 51).
 - [ ] Pilot verification with real Supabase accounts and Android/iOS devices is pending; see `TEACHER_PILOT_READINESS.md` for the current checklist.
@@ -187,3 +193,12 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teachers can save assignments privately as drafts, edit and discard drafts, then publish them to enrolled students; database guards reject submissions against unpublished drafts (SQL step 62).
 
 - [x] Teacher classwork separates saved assignment drafts from published and archived lists; switching views keeps the correct assignment selected and adjusts cleanly on mobile.
+- [x] Student assignment details show a closed state after a no-late-work deadline instead of an unusable submit form; saved draft content remains private (no SQL change).
+- [x] Classwork recalculates scheduled and overdue assignment states at the exact release/deadline transition and refreshes when the tab becomes visible again (no SQL change).
+- [x] Published assignment edits and reopen events notify enrolled students and refresh their open classwork view (SQL step 64).
+- [x] Open classwork refreshes published assignments and returned grades for students, and new submissions for teachers, from class-scoped Realtime notifications without a loading skeleton (SQL steps 42 and 43). Classwork also refreshes quietly on tab focus/visibility to recover missed events.
+- [x] Student notification feeds catch up alerts for scheduled assignments after their release time; no alert is generated early (SQL step 65).
+- [x] When a teacher ends attendance, enrolled students receive private present/absent alerts that open the class Attendance tab (SQL step 66).
+- [x] Scheduled quizzes and exams do not send early alerts; students who open notifications after release receive a catch-up alert (SQL step 67).
+- [x] Released student assessment reviews show authored question explanations alongside their answers and scores; the server RPC exposes them only after teacher release (SQL step 63).
+- [x] Students can discard a private assignment response draft and remove its private uploaded file without affecting submitted work (no SQL change).

@@ -64,6 +64,11 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 60. `60_private_assignment_file_drafts.sql` — lets students keep an uploaded file in their private assignment draft; run after steps 11 and 59.
 61. `61_assignment_release_window.sql` — blocks assignment submissions and resubmissions until the scheduled availability time; drafts can still be prepared earlier.
 62. `62_teacher_assignment_drafts.sql` — allows teachers to save unpublished assignment drafts, prevents students submitting them, and avoids early alerts for scheduled work.
+63. `63_quiz_review_explanations.sql` — includes teacher-authored question explanations in student answer reviews only after the teacher releases review (run after step 45).
+64. `64_assignment_change_notifications.sql` — alerts enrolled students when a published assignment changes or reopens; run after steps 26 and 62. Live refresh also needs step 43.
+65. `65_scheduled_assignment_notifications.sql` — catches up student alerts after a scheduled assignment opens, without sending alerts before its release time (run after steps 11 and 26).
+66. `66_attendance_result_notifications.sql` — sends each enrolled student a private present/absent alert when the teacher ends attendance (run after steps 19 and 26; realtime also needs step 43).
+67. `67_scheduled_assessment_notifications.sql` — prevents early quiz/exam alerts and catches up the alert after the opening time when a student notification feed loads (run after steps 26, 64, and 65).
 
 For quiz/exam live proctoring, apply SQL step 41 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay. A web page cannot block OS screenshots or photos taken by another device; the watermark is a deterrent and traceability aid only.
 
@@ -98,6 +103,8 @@ Apply step 58 after step 22 to add the teacher's published-grade report and CSV 
 Apply step 59 after step 11 to let students privately save and resume text or link responses before submission. Draft rows are readable only by their student; teachers receive no access.
 
 Apply step 60 after steps 11 and 59 to keep selected assignment files in the same private bucket until submission. The student can read their own draft file; teachers cannot read it until submission. Redeploy `delete-account` after step 60 so account cleanup also removes saved draft files.
+
+Apply SQL step 67 after steps 26, 64, and 65 so scheduled quizzes and exams notify students only after they open. The notification feed runs the catch-up RPC; realtime delivery also requires step 43.
 
 If earlier steps have already run, apply only the new later step. These files are setup SQL, not a migration runner; do not rerun completed steps unless repairing one.
 

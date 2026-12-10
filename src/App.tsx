@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
@@ -24,6 +24,7 @@ const TeacherReportsPage = lazy(() => import('./components/TeacherReportsPage').
 const TeacherDashboard = lazy(() => import('./components/TeacherDashboard').then(module => ({ default: module.TeacherDashboard })))
 const TeacherSubjectsPage = lazy(() => import('./components/TeacherSubjectsPage').then(module => ({ default: module.TeacherSubjectsPage })))
 const ClassroomPage = lazy(() => import('./components/ClassroomPage').then(module => ({ default: module.ClassroomPage })))
+const HelpGuidesPage = lazy(() => import('./components/HelpGuidesPage').then(module => ({ default: module.HelpGuidesPage })))
 
 type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; is_active: boolean; avatar_url: string | null; avatar_updated_at: string | null }
 
@@ -215,11 +216,12 @@ export function App() {
       </nav>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={() => setProfileMenuOpen(false)}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
       <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading workspace…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+        <Route path="/help" element={<HelpGuidesPage role={profile.role} />} />
         <Route path="/" element={<Dashboard profile={profile} name={name} email={session.user.email ?? ""} />} />
         <Route path="/classes" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <ClassesPage profile={profile} />} />
         <Route path="/subjects" element={profile.role === 'teacher' ? <TeacherSubjectsPage userId={profile.id} /> : <Navigate to="/" replace />} />
