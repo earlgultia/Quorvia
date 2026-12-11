@@ -99,9 +99,7 @@ export function App() {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
-  const profileMenuRef = useRef<HTMLDivElement | null>(null)
   const navigate = useNavigate()
   const navigateRef = useRef(navigate)
   const location = useLocation()
@@ -189,6 +187,19 @@ export function App() {
           || !['super_admin', 'teacher', 'student'].includes(candidateProfile.role ?? '')
           || typeof candidateProfile.is_active !== 'boolean') {
           setError('Supabase returned incomplete account details. Select Try again; if this continues, verify SQL step 81 and your profile record.')
+          return
+        }
+        const authProviders = session?.user.app_metadata.providers
+        const signedInWithGoogle = session?.user.app_metadata.provider === 'google'
+          || (Array.isArray(authProviders) && authProviders.includes('google'))
+        const hasRegisteredName = Boolean(candidateProfile.first_name?.trim() && candidateProfile.last_name?.trim())
+        const hasRegisteredStudentId = candidateProfile.role !== 'student' || Boolean(candidateProfile.student_number?.trim())
+        if (signedInWithGoogle && (!hasRegisteredName || !hasRegisteredStudentId)) {
+          const message = 'This Google account is not registered with Quorvia. Choose the Google account linked to your student profile, create a student account first, or ask your Super Admin for a teacher invitation.'
+          setSessionNotice(message)
+          setError(message)
+          navigateRef.current('/login', { replace: true })
+          await client.auth.signOut({ scope: 'local' })
           return
         }
         const profileData = {
@@ -345,22 +356,6 @@ export function App() {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [logoutOpen])
 
-  useEffect(() => {
-    if (!profileMenuOpen) return
-    const closeOnPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !profileMenuRef.current?.contains(event.target)) setProfileMenuOpen(false)
-    }
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setProfileMenuOpen(false)
-    }
-    window.addEventListener('pointerdown', closeOnPointerDown)
-    window.addEventListener('keydown', closeOnEscape)
-    return () => {
-      window.removeEventListener('pointerdown', closeOnPointerDown)
-      window.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [profileMenuOpen])
-
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
   if (!session && (window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut) return <div className="screen-center" role="status"><div className="loading-mark" /><span>Signing out…</span></div>
@@ -420,7 +415,7 @@ export function App() {
       </nav>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip" role="status" aria-live="polite" aria-label={isOnline ? 'Device is online' : 'Device is offline'}><span className={`status-dot ${isOnline ? '' : 'status-dot-offline'}`} />{isOnline ? 'Online' : 'Offline'}</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={() => setProfileMenuOpen(false)}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip" role="status" aria-live="polite" aria-label={isOnline ? 'Device is online' : 'Device is offline'}><span className={`status-dot ${isOnline ? '' : 'status-dot-offline'}`} />{isOnline ? 'Online' : 'Offline'}</div><NotificationsMenu userId={profile.id} role={profile.role} /><ProfileMenu profile={profile} name={name} email={session.user.email ?? ''} onSignOut={() => setLogoutOpen(true)} /></div></header>
       {!isOnline && <div className="network-offline-banner" role="status"><WifiOff size={16} /><span><strong>You’re offline.</strong> Reconnect before submitting work or starting a live class.</span></div>}
       <Suspense fallback={<div className="route-loading-state" role="status" aria-live="polite"><div className="loading-mark" /><span>Opening page…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
@@ -456,6 +451,32 @@ function SetupScreen() {
   return <div className="setup-page"><div className="setup-card"><div className="brand setup-brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div></div><div className="setup-kicker">PHASE 1 · PROJECT CONNECTION</div><h1>Connect your Supabase project</h1><p>Quorvia is ready for your project credentials. Add the two browser-safe values below to a local <code>.env</code> file.</p><div className="env-block"><span>VITE_SUPABASE_URL=https://…</span><span>VITE_SUPABASE_ANON_KEY=…</span></div><ol><li>Check that <code>.env</code> contains the Supabase project URL and publishable key.</li><li>Run the numbered SQL files in <code>supabase/</code>.</li><li>Restart the development server.</li></ol><div className="setup-note"><ShieldCheck size={18} /><span>Use the anon/publishable key only. Never put a service-role key in frontend configuration.</span></div></div></div>
 }
 
+const avatarUrlCache = new Map<string, { url: string | null; expiresAt: number }>()
+const avatarUrlRequests = new Map<string, Promise<string | null>>()
+
+function resolveAvatarUrl(avatar: string): Promise<string | null> {
+  if (/^https?:\/\//i.test(avatar)) return Promise.resolve(avatar)
+  const cached = avatarUrlCache.get(avatar)
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.url)
+  const pending = avatarUrlRequests.get(avatar)
+  if (pending) return pending
+  const [path, cacheKey] = avatar.split('?')
+  if (!supabase) return Promise.resolve(null)
+  const request = supabase.storage.from('profile-avatars').createSignedUrl(path, 60 * 60 * 24)
+    .then(({ data, error }) => {
+      const url = error || !data ? null : `${data.signedUrl}${cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : ''}`
+      avatarUrlCache.set(avatar, { url, expiresAt: Date.now() + (url ? 23 : 1) * 60 * 60 * 1000 })
+      return url
+    })
+    .catch(() => {
+      avatarUrlCache.set(avatar, { url: null, expiresAt: Date.now() + 60_000 })
+      return null
+    })
+    .finally(() => avatarUrlRequests.delete(avatar))
+  avatarUrlRequests.set(avatar, request)
+  return request
+}
+
 function Avatar({ profile, name, className, onClick }: { profile: Profile; name: string; className: string; onClick?: () => void }) {
   const [src, setSrc] = useState<string | null>(null)
   const fallback = name.trim().slice(0, 1).toUpperCase() || <UserRound size={16} />
@@ -463,17 +484,33 @@ function Avatar({ profile, name, className, onClick }: { profile: Profile; name:
     let active = true
     const avatar = profile.avatar_url
     if (!avatar) { setSrc(null); return () => { active = false } }
-    if (/^https?:\/\//i.test(avatar)) { setSrc(avatar); return () => { active = false } }
-    const [path, cacheKey] = avatar.split('?')
-    supabase?.storage.from('profile-avatars').createSignedUrl(path, 60 * 60 * 24)
-      .then(({ data, error }) => { if (active) setSrc(error || !data ? null : `${data.signedUrl}${cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : ''}`) })
-      .catch(() => { if (active) setSrc(null) })
+    resolveAvatarUrl(avatar).then(url => { if (active) setSrc(url) })
     return () => { active = false }
   }, [profile.avatar_url])
   const contents = src ? <img src={src} alt="" loading="lazy" decoding="async" /> : fallback
   return onClick && src
     ? <button type="button" className={`${className} avatar-image-button`} onClick={onClick} aria-label="View profile picture">{contents}</button>
     : <div className={className}>{contents}</div>
+}
+
+function ProfileMenu({ profile, name, email, onSignOut }: { profile: Profile; name: string; email: string; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const closeOnPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    window.addEventListener('pointerdown', closeOnPointerDown)
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      window.removeEventListener('pointerdown', closeOnPointerDown)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open])
+  const close = () => setOpen(false)
+  return <div className="profile-menu-root" ref={rootRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{open && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={close}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={close}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={close}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={close}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { close(); onSignOut() }}><LogOut size={18} />Sign out</button></nav></section>}</div>
 }
 
 function ProfilePage({ profile, email, hasPasswordAuth, onProfileUpdated }: { profile: Profile; email: string; hasPasswordAuth: boolean; onProfileUpdated: (profile: Profile) => void }) {
