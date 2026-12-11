@@ -233,13 +233,13 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       setLatestFlag(message)
       const now = Date.now()
       void sendSignalRef.current?.('event', { code, message, at: new Date(now).toISOString() })
-      if (mode === 'student' && code !== 'face_check_unavailable') {
-        void supabase?.rpc('record_quiz_proctor_flag', { target_attempt: attemptId, target_code: code, target_message: message })
+      if (supabase && mode === 'student' && code !== 'face_check_unavailable') {
+        void Promise.resolve(supabase.rpc('record_quiz_proctor_flag', { target_attempt: attemptId, target_code: code, target_message: message }))
           .then(({ data, error }) => {
             if (error) { if (alive) setStatus(`Flag could not be recorded. Confirm SQL step 79 is applied. ${error.message}`); return }
             const result = data as { flag_count?: number; locked?: boolean }
             if (typeof result.flag_count === 'number') onFlagRef.current?.(result.flag_count, result.locked === true)
-          }).catch(failure => {
+          }).catch((failure: unknown) => {
             if (alive) setStatus(`Flag could not be recorded. Check your connection and SQL step 79. ${failure instanceof Error ? failure.message : ''}`)
           })
       }

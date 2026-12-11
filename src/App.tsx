@@ -174,7 +174,7 @@ export function App() {
         const initialClaimRequest = client.rpc('claim_user_session', { target_device_label: deviceLabel })
         // A profile error can return before this parallel request is awaited.
         // Attach a rejection handler now so that path cannot leak an unhandled rejection.
-        void initialClaimRequest.catch(() => undefined)
+        void Promise.resolve(initialClaimRequest).catch(() => undefined)
         const { data: profileResult, error: profileError } = await withTimeout(client.rpc('load_own_login_profile'), 15_000)
         if (!alive) return
         if (profileError || !profileResult || typeof profileResult !== 'object' || Array.isArray(profileResult)) {
