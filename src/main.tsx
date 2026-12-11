@@ -31,7 +31,7 @@ if ('serviceWorker' in navigator) {
 
 function RecoverableApp() {
   const location = useLocation()
-  return <AppErrorBoundary key={location.key}><App /><PwaInstallPrompt /></AppErrorBoundary>
+  return <AppErrorBoundary resetKey={location.key}><App /><PwaInstallPrompt /></AppErrorBoundary>
 }
 
 createRoot(document.getElementById('root')!).render(

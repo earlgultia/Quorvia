@@ -37,7 +37,23 @@ function isStandaloneApp() {
 
 function preloadWorkspaceRoute(path: string, role: Profile['role']) {
   const preloads: Record<string, () => Promise<unknown>> = {
-    '/classes': () => import('./components/ClassesPage'),
+    '/': () => role === 'teacher'
+      ? import('./components/TeacherDashboard')
+      : role === 'student'
+        ? Promise.all([
+          import('./components/StudentUpcomingWork'),
+          import('./components/StudentAttendanceSnapshot'),
+          import('./components/StudentAcademicSnapshot'),
+        ])
+        : Promise.resolve(),
+    '/classes': () => Promise.all([
+      import('./components/ClassesPage'),
+      import('./components/ClassroomPage'),
+      import('./components/ClassworkPanel'),
+      import('./components/AttendancePanel'),
+      import('./components/GradebookPanel'),
+      import('./components/PeoplePanel'),
+    ]),
     '/calendar': () => import('./components/CalendarPage'),
     '/subjects': () => import('./components/TeacherSubjectsPage'),
     '/take-exam': () => import('./components/TakeExamPage'),
@@ -52,6 +68,15 @@ function preloadWorkspaceRoute(path: string, role: Profile['role']) {
       : () => import('./components/AcademicRecordsPage')
   }
   void preloads[path]?.().catch(() => undefined)
+}
+
+function preloadPrimaryRoutes(role: Profile['role']) {
+  const paths = role === 'student'
+    ? ['/classes', '/calendar', '/reports', '/take-exam']
+    : role === 'teacher'
+      ? ['/classes', '/calendar', '/reports', '/subjects']
+      : ['/admin/users', '/admin/audit']
+  paths.forEach(path => preloadWorkspaceRoute(path, role))
 }
 
 export function App() {
@@ -70,6 +95,22 @@ export function App() {
   const location = useLocation()
 
   useEffect(() => { navigateRef.current = navigate }, [navigate])
+
+  useEffect(() => {
+    if (!profile) return
+    let timer: number | undefined
+    let idleId: number | undefined
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    if (idleWindow.requestIdleCallback) idleId = idleWindow.requestIdleCallback(() => preloadPrimaryRoutes(profile.role), { timeout: 2500 })
+    else timer = window.setTimeout(() => preloadPrimaryRoutes(profile.role), 1400)
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      if (idleId !== undefined) idleWindow.cancelIdleCallback?.(idleId)
+    }
+  }, [profile?.id, profile?.role])
 
   useEffect(() => {
     if (!supabase) { setLoading(false); return }
@@ -146,9 +187,11 @@ export function App() {
     const forceLocalLogout = async () => {
       if (!alive || displaced) return
       displaced = true
+      ;(window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut = true
       setSessionNotice('This account signed in on another device, so this device was logged out.')
       await client.auth.signOut({ scope: 'local' })
       navigate('/login', { replace: true })
+      ;(window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut = false
     }
     const checkCurrentSession = async () => {
       if (!alive || displaced || document.visibilityState !== 'visible') return
@@ -236,6 +279,7 @@ export function App() {
 
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
+  if (!session && (window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut) return <div className="screen-center" role="status"><div className="loading-mark" /><span>Signing out…</span></div>
   if (!session) return <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading Quorvia…</span></div>}><Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to={`/login${location.search}`} replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes></Suspense>
   if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span>{error && <button className="text-button" onClick={() => window.location.reload()}>Try again</button>}<button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
   if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
@@ -276,16 +320,16 @@ export function App() {
       <div className="brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div><button className="icon-button sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Close navigation"><X size={18} /></button></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav className="side-nav">
-        <NavLink to="/" end onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
+        <NavLink to="/" end onPointerEnter={() => preloadWorkspaceRoute('/', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/', profile.role)} onFocus={() => preloadWorkspaceRoute('/', profile.role)} onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
         {profile.role === 'super_admin' ? <>
-          <NavLink to="/admin/users" onPointerEnter={() => preloadWorkspaceRoute('/admin/users', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/users', profile.role)} onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
-          <NavLink to="/admin/audit" onPointerEnter={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onClick={() => setMenuOpen(false)}><ClipboardList size={18} />Audit log</NavLink>
+          <NavLink to="/admin/users" onPointerEnter={() => preloadWorkspaceRoute('/admin/users', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/admin/users', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/users', profile.role)} onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
+          <NavLink to="/admin/audit" onPointerEnter={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/audit', profile.role)} onClick={() => setMenuOpen(false)}><ClipboardList size={18} />Audit log</NavLink>
         </> : <>
-          {profile.role === 'teacher' && <NavLink to="/subjects" onPointerEnter={() => preloadWorkspaceRoute('/subjects', profile.role)} onFocus={() => preloadWorkspaceRoute('/subjects', profile.role)} onClick={() => setMenuOpen(false)}><BookOpen size={18} />Subjects</NavLink>}
-          <NavLink to="/classes" onPointerEnter={() => preloadWorkspaceRoute('/classes', profile.role)} onFocus={() => preloadWorkspaceRoute('/classes', profile.role)} onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
-          {profile.role === 'student' && <NavLink to="/take-exam" onPointerEnter={() => preloadWorkspaceRoute('/take-exam', profile.role)} onFocus={() => preloadWorkspaceRoute('/take-exam', profile.role)} onClick={() => setMenuOpen(false)}><ClipboardCheck size={18} />Take Exam</NavLink>}
-          <NavLink to="/calendar" onPointerEnter={() => preloadWorkspaceRoute('/calendar', profile.role)} onFocus={() => preloadWorkspaceRoute('/calendar', profile.role)} onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
-          <NavLink to="/reports" onPointerEnter={() => preloadWorkspaceRoute('/reports', profile.role)} onFocus={() => preloadWorkspaceRoute('/reports', profile.role)} onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
+          {profile.role === 'teacher' && <NavLink to="/subjects" onPointerEnter={() => preloadWorkspaceRoute('/subjects', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/subjects', profile.role)} onFocus={() => preloadWorkspaceRoute('/subjects', profile.role)} onClick={() => setMenuOpen(false)}><BookOpen size={18} />Subjects</NavLink>}
+          <NavLink to="/classes" onPointerEnter={() => preloadWorkspaceRoute('/classes', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/classes', profile.role)} onFocus={() => preloadWorkspaceRoute('/classes', profile.role)} onClick={() => setMenuOpen(false)}><BookOpen size={18} />My classes</NavLink>
+          {profile.role === 'student' && <NavLink to="/take-exam" onPointerEnter={() => preloadWorkspaceRoute('/take-exam', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/take-exam', profile.role)} onFocus={() => preloadWorkspaceRoute('/take-exam', profile.role)} onClick={() => setMenuOpen(false)}><ClipboardCheck size={18} />Take Exam</NavLink>}
+          <NavLink to="/calendar" onPointerEnter={() => preloadWorkspaceRoute('/calendar', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/calendar', profile.role)} onFocus={() => preloadWorkspaceRoute('/calendar', profile.role)} onClick={() => setMenuOpen(false)}><CalendarDays size={18} />Calendar</NavLink>
+          <NavLink to="/reports" onPointerEnter={() => preloadWorkspaceRoute('/reports', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/reports', profile.role)} onFocus={() => preloadWorkspaceRoute('/reports', profile.role)} onClick={() => setMenuOpen(false)}><ChartNoAxesCombined size={18} />Reports</NavLink>
         </>}
       </nav>
     </aside>
@@ -437,8 +481,11 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
       } catch { /* retain the SDK error message */ }
       setDeleteError(message); setDeleteBusy(false); return
     }
+    const appWindow = window as Window & { __quorviaSigningOut?: boolean }
+    appWindow.__quorviaSigningOut = true
     await supabase.auth.signOut({ scope: 'local' })
     navigate('/login', { replace: true })
+    appWindow.__quorviaSigningOut = false
   }
   return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><Avatar profile={profile} name={initials || fullName} className="profile-page-avatar" onClick={() => setAvatarPreviewOpen(true)} /><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
     {avatarPreviewOpen && profile.avatar_url && <div className="profile-image-preview" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setAvatarPreviewOpen(false) }}><section className="profile-image-preview-card" role="dialog" aria-modal="true" aria-label="Profile picture preview"><button type="button" className="profile-image-preview-close" aria-label="Close image preview" onClick={() => setAvatarPreviewOpen(false)}>×</button><Avatar profile={profile} name={fullName || initials} className="profile-image-preview-avatar" /></section></div>}

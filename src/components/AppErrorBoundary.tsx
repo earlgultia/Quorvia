@@ -2,7 +2,9 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 type State = { failed: boolean }
 
-export class AppErrorBoundary extends Component<{ children: ReactNode }, State> {
+type Props = { children: ReactNode; resetKey?: string }
+
+export class AppErrorBoundary extends Component<Props, State> {
   state: State = { failed: false }
 
   static getDerivedStateFromError(): State {
@@ -11,6 +13,12 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, State> 
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Quorvia page failed to load.', error, info.componentStack)
+  }
+
+  componentDidUpdate(previousProps: Props) {
+    if (this.state.failed && previousProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false })
+    }
   }
 
   render() {
