@@ -74,6 +74,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
     const client = supabase
     const refreshQuietly = () => { if (document.visibilityState === 'visible') void load(true) }
     void load()
+    const fallbackRefresh = window.setInterval(refreshQuietly, 60_000)
     const channel = client.channel(`take-exams-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'missed_exam_requests', filter: `student_id=eq.${userId}` }, refreshQuietly)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, refreshQuietly)
@@ -82,6 +83,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
     document.addEventListener('visibilitychange', refreshQuietly)
     return () => {
       loadSequence.current += 1
+      window.clearInterval(fallbackRefresh)
       window.removeEventListener('focus', refreshQuietly)
       document.removeEventListener('visibilitychange', refreshQuietly)
       void client.removeChannel(channel)

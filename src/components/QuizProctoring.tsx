@@ -31,6 +31,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
     let alive = true
     let room: Room | null = null
     let mediaWaitTimer: number | undefined
+    const localTrackListeners: Array<{ track: MediaStreamTrack; type: 'mute' | 'unmute' | 'ended'; handler: EventListener }> = []
     const incomingMedia = { audio: false, video: false }
     const remoteTracks = new Map<string, { track: MediaStreamTrack; listeners: Array<{ type: 'mute' | 'unmute' | 'ended'; handler: EventListener }> }>()
     seenSignals.current.clear()
@@ -45,6 +46,28 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       else if (incomingMedia.video) setStatus('Student camera is live; waiting for microphone audio.')
       else if (incomingMedia.audio) setStatus('Student audio is live; waiting for camera video.')
       else setStatus(room?.state === ConnectionState.Connected ? 'Secure connection established; waiting for student camera and microphone.' : 'Waiting for student camera and microphone tracks…')
+    }
+    const refreshLocalMediaStatus = () => {
+      if (mode !== 'student' || !stream) return
+      const videoTrack = stream.getVideoTracks()[0]
+      const audioTrack = stream.getAudioTracks()[0]
+      const videoReady = !!videoTrack && videoTrack.readyState === 'live' && videoTrack.enabled && !videoTrack.muted
+      const audioReady = !!audioTrack && audioTrack.readyState === 'live' && audioTrack.enabled && !audioTrack.muted
+      const roomConnected = room?.state === ConnectionState.Connected
+      setConnected(roomConnected && videoReady && audioReady)
+      if (!videoReady && !audioReady) setStatus('Your camera and microphone are paused or unavailable. Check browser permissions and device access; your teacher cannot see or hear you right now.')
+      else if (!videoReady) setStatus('Your microphone is live, but your camera is paused or unavailable. Check camera permission and device access.')
+      else if (!audioReady) setStatus('Your camera is live, but your microphone is paused or unavailable. Check microphone permission and device access.')
+      else setStatus(roomConnected ? 'Your camera and microphone are connected to the secure assessment room.' : 'Your camera and microphone are ready; reconnecting to the secure assessment room…')
+    }
+    if (mode === 'student' && stream) {
+      for (const track of stream.getTracks()) {
+        for (const type of ['mute', 'unmute', 'ended'] as const) {
+          const handler: EventListener = () => refreshLocalMediaStatus()
+          track.addEventListener(type, handler)
+          localTrackListeners.push({ track, type, handler })
+        }
+      }
     }
     const scheduleMediaWaitMessage = () => {
       if (mediaWaitTimer !== undefined) window.clearTimeout(mediaWaitTimer)
@@ -165,8 +188,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
         if (!alive) return
         if (mode === 'teacher') { refreshIncomingMediaStatus(); scheduleMediaWaitMessage() }
         else {
-          setConnected(state === ConnectionState.Connected)
-          if (state === ConnectionState.Connected) setStatus('Secure assessment room connected. Your camera and microphone are available to your teacher.')
+          if (state === ConnectionState.Connected) refreshLocalMediaStatus()
+          else setConnected(false)
         }
         if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting) setStatus('Live monitoring connection interrupted. Reconnecting…')
         if (state === ConnectionState.Disconnected) { setConnected(false); setStatus('Live monitoring disconnected. Reopen the assessment view to retry.') }
@@ -177,7 +200,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       try {
         await liveRoom.connect(connection.serverUrl, connection.token)
         if (!alive) return
-        if (mode === 'student') setConnected(true)
+        if (mode === 'student') refreshLocalMediaStatus()
         else { refreshIncomingMediaStatus(); scheduleMediaWaitMessage() }
         if (mode === 'student' && stream) {
           const videoTrack = stream.getVideoTracks()[0]
@@ -185,7 +208,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
           if (!videoTrack || !audioTrack) throw new Error('Both camera and microphone tracks are required.')
           await liveRoom.localParticipant.publishTrack(videoTrack, { source: Track.Source.Camera })
           await liveRoom.localParticipant.publishTrack(audioTrack, { source: Track.Source.Microphone })
-          if (alive) setStatus('Your camera and microphone are connected to the secure assessment room.')
+          if (alive) refreshLocalMediaStatus()
         }
       } catch (cause) {
         if (alive) setStatus(`Could not connect the live camera and microphone. Check your network and retry. ${cause instanceof Error ? cause.message : ''}`)
@@ -198,6 +221,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       alive = false
       window.clearInterval(pollSignals)
       if (mediaWaitTimer !== undefined) window.clearTimeout(mediaWaitTimer)
+      for (const listener of localTrackListeners) listener.track.removeEventListener(listener.type, listener.handler)
       void client.removeChannel(channel)
       if (sendSignalRef.current === send) sendSignalRef.current = null
       for (const item of remoteTracks.values()) for (const listener of item.listeners) item.track.removeEventListener(listener.type, listener.handler)

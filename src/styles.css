@@ -913,3 +913,5 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .quiz-proctor-error{display:grid;gap:7px;margin:10px 0;padding:12px;border:1px solid #e9cbd5;border-radius:10px;background:#fff7fa;color:#592a3a;font-size:11px}.quiz-proctor-error span{color:#78646d;line-height:1.5}.quiz-proctor-error button{justify-self:start;min-height:36px;padding:0 12px;border:0;border-radius:8px;background:#791f3d;color:#fff;font:inherit;font-weight:700}
 
 .stream-post.post-notification-target{outline:3px solid #9b526b;outline-offset:4px;scroll-margin-top:96px}
+
+.quiz-missed-request-focus{outline:2px solid #9b526b;outline-offset:3px;scroll-margin-block:100px;background:#fbf1f5}

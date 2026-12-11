@@ -217,7 +217,8 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     }
     if (item.class_id) {
       if (item.event_key.startsWith('exam-request:')) {
-        navigate(`/classes/${item.class_id}?tab=classwork&focus=exam-request`)
+        const requestId = item.event_key.split(':')[1]
+        navigate(`/classes/${item.class_id}?tab=classwork&focus=exam-request&request=${encodeURIComponent(requestId)}`)
         return
       }
       if (item.event_key.startsWith('assessment-lock:')) {

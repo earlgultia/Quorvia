@@ -81,7 +81,7 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
   }, [load, materialNotificationKey])
   useEffect(() => {
     if (materialFocus === 'assignment-published' || materialFocus === 'assignment-submission' || materialFocus === 'assignment-return') setStudentSection('assignments')
-    else if (materialFocus === 'quiz-published' || materialFocus === 'quiz-results') setStudentSection('assessments')
+    else if (materialFocus === 'quiz-published' || materialFocus === 'quiz-results' || materialFocus === 'assessment-published' || materialFocus === 'quiz-review' || materialFocus === 'quiz-submission' || materialFocus === 'exam-request') setStudentSection('assessments')
     else if (materialFocus === 'material-published') setStudentSection('materials')
   }, [materialFocus, location.search])
   useEffect(() => {

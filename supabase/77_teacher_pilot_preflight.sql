@@ -1,6 +1,6 @@
 -- Step 77: read-only preflight for core and later teacher-pilot SQL features.
 -- Run in Supabase SQL Editor after applying the numbered setup files.
--- This checks expected objects and version-specific function logic through step 86; it does not apply or modify SQL.
+-- This checks expected objects and version-specific function logic through step 87; it does not apply or modify SQL.
 
 with checks(step, feature, is_ready) as (
   values
@@ -262,6 +262,16 @@ with checks(step, feature, is_ready) as (
       and pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%new.status not in (''enrolled'', ''rejected'', ''removed'')%'
       and pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%enrollment-request:%'
       and pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%read_at = coalesce%', false
+    )),
+    ('87', 'Resolved missed-exam requests clear the assigned teacher alert', exists (
+      select 1 from pg_trigger
+      where tgrelid = to_regclass('public.missed_exam_requests')
+        and tgname = 'missed_exam_resolve_teacher_alert'
+        and not tgisinternal
+    ) and coalesce(
+      pg_get_functiondef(to_regprocedure('public.resolve_teacher_missed_exam_request_alert()')::oid) ilike '%new.status not in (''code_issued'', ''declined'', ''completed'')%'
+      and pg_get_functiondef(to_regprocedure('public.resolve_teacher_missed_exam_request_alert()')::oid) ilike '%exam-request:%'
+      and pg_get_functiondef(to_regprocedure('public.resolve_teacher_missed_exam_request_alert()')::oid) ilike '%read_at = coalesce%', false
     ))
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status
