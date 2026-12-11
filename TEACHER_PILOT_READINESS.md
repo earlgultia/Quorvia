@@ -54,7 +54,9 @@
    - Step 83 so a resumed exam locks again after its next new flag.
    - Step 84 to clear transient proctor event rows when an attempt closes.
    - Step 85 to remove legacy SDP/ICE messages, restrict proctor event types, and cap temporary event payloads at 2 KB.
-   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, and Realtime publication through step 85. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Step 86 after steps 47 and 50 so enrollment-request alerts clear when a teacher approves, declines, or a student cancels a request.
+   - Step 87 after steps 47 and 79 so missed-exam request alerts clear when a teacher issues/declines a code or the student redeems it.
+   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, and Realtime publication through step 87. It is read-only and does not replace checking each feature with test teacher/student accounts.
    - Deploy the current `class-live-call` Edge Function after the app update so assessment rooms issue separate student-publish and teacher-subscribe tokens.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
@@ -66,6 +68,7 @@
 - [ ] On a fresh teacher account, confirm the dashboard directs the teacher to share a class code, then directs them to publish classwork once students are enrolled.
 - [ ] Sign the same disposable account in on a second device and confirm the earlier session is signed out; then sign back in on the intended device.
 - [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code. If approval is required, verify teacher alert, approval/decline, student status, cancel, and retry flows.
+- [ ] With steps 86 and 87 applied, confirm the teacher's pending enrollment alert clears when the request is approved or declined, and the missed-exam alert clears when a code is issued, declined, or redeemed.
 - [ ] Teacher removes a test student from their class; confirm the student loses class access and receives the alert while their account remains.
 - [ ] Confirm the student My Classes page explains that the teacher removed access and how to request to rejoin; repeat after a student leaves voluntarily and confirm the wording differs.
 - [ ] Teacher shares a class material, posts a class update, and publishes an assignment; student receives the material alert, can read and submit work, then receives a returned-grade alert and opens the returned submission.

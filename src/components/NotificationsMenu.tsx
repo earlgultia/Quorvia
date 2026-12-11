@@ -43,47 +43,70 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   const [items, setItems] = useState<Notification[]>([])
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [hasMore, setHasMore] = useState(false)
+  const [olderError, setOlderError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
   const dueAssignmentSyncAvailable = useRef(true)
   const dueAssessmentSyncAvailable = useRef(true)
   const dueClassPostSyncAvailable = useRef(true)
+  const lastDueSyncAt = useRef(0)
+  const scheduledSyncInFlight = useRef<Promise<boolean> | null>(null)
   const loadSequence = useRef(0)
   const root = useRef<HTMLDivElement>(null)
+  const openRef = useRef(open)
   const navigate = useNavigate()
 
-  const load = useCallback(async () => {
+  useEffect(() => { openRef.current = open }, [open])
+
+  const load = useCallback(async (syncScheduledAlerts = false) => {
     const sequence = ++loadSequence.current
     if (!supabase) { setLoading(false); setLoadError('Quorvia is not connected to the school workspace.'); return }
     const client = supabase
     setLoading(true)
     try {
-    if (role === 'student') {
-      let syncFailed = false
-      const syncs: Promise<void>[] = []
-      if (dueAssignmentSyncAvailable.current) syncs.push((async () => {
-        const { error } = await client.rpc('sync_due_assignment_notifications')
-        if (error) {
-          if (isMissingRpc(error)) dueAssignmentSyncAvailable.current = false
-          else syncFailed = true
-        }
-      })())
-      if (dueAssessmentSyncAvailable.current) syncs.push((async () => {
-        const { error } = await client.rpc('sync_due_assessment_notifications')
-        if (error) {
-          if (isMissingRpc(error)) dueAssessmentSyncAvailable.current = false
-          else syncFailed = true
-        }
-      })())
-      if (dueClassPostSyncAvailable.current) syncs.push((async () => {
-        const { error } = await client.rpc('sync_due_class_post_notifications')
-        if (error) {
-          if (isMissingRpc(error)) dueClassPostSyncAvailable.current = false
-          else syncFailed = true
-        }
-      })())
-      await Promise.all(syncs)
+    const shouldSyncScheduledAlerts = role === 'student'
+      && syncScheduledAlerts
+      && !scheduledSyncInFlight.current
+      && Date.now() - lastDueSyncAt.current >= 30_000
+    if (shouldSyncScheduledAlerts) {
+      // Avoid duplicate catch-up calls when Realtime connects as the initial
+      // feed request is already running or when the user taps repeatedly.
+      lastDueSyncAt.current = Date.now()
+      scheduledSyncInFlight.current = (async () => {
+        let syncFailed = false
+        const syncs: Promise<void>[] = []
+        if (dueAssignmentSyncAvailable.current) syncs.push((async () => {
+          const { error } = await client.rpc('sync_due_assignment_notifications')
+          if (error) {
+            if (isMissingRpc(error)) dueAssignmentSyncAvailable.current = false
+            else syncFailed = true
+          }
+        })())
+        if (dueAssessmentSyncAvailable.current) syncs.push((async () => {
+          const { error } = await client.rpc('sync_due_assessment_notifications')
+          if (error) {
+            if (isMissingRpc(error)) dueAssessmentSyncAvailable.current = false
+            else syncFailed = true
+          }
+        })())
+        if (dueClassPostSyncAvailable.current) syncs.push((async () => {
+          const { error } = await client.rpc('sync_due_class_post_notifications')
+          if (error) {
+            if (isMissingRpc(error)) dueClassPostSyncAvailable.current = false
+            else syncFailed = true
+          }
+        })())
+        await Promise.all(syncs)
+        return syncFailed
+      })().catch(() => true)
+    }
+    if (role === 'student' && syncScheduledAlerts && scheduledSyncInFlight.current) {
+      const syncTask = scheduledSyncInFlight.current
+      const syncFailed = await syncTask
+      if (scheduledSyncInFlight.current === syncTask) scheduledSyncInFlight.current = null
       if (sequence !== loadSequence.current) return
       const missingSteps = [
         !dueAssignmentSyncAvailable.current && '65 (assignments)',
@@ -96,16 +119,44 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     }
     const { data, error } = await client.from('user_notifications')
       .select('id,recipient_id,class_id,notification_type,title,message,event_key,created_at,read_at')
-      .eq('recipient_id', userId).order('created_at', { ascending: false }).limit(30)
+      .eq('recipient_id', userId).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30)
     if (sequence !== loadSequence.current) return
     if (error) setLoadError('Notifications are unavailable. Confirm SQL step 26 has been applied.')
-    else { setItems((data ?? []) as Notification[]); setLoadError('') }
+    else { setItems((data ?? []) as Notification[]); setHasMore((data ?? []).length === 30); setOlderError(''); setLoadError('') }
     } catch (cause) {
       if (sequence === loadSequence.current) setLoadError(cause instanceof Error ? cause.message : 'Could not refresh notifications.')
     } finally {
       if (sequence === loadSequence.current) setLoading(false)
     }
   }, [role, userId])
+
+  const loadOlder = useCallback(async () => {
+    if (!supabase || !hasMore || loadingOlder) return
+    const cursor = items[items.length - 1]
+    if (!cursor) return
+    const sequence = loadSequence.current
+    setLoadingOlder(true)
+    setOlderError('')
+    try {
+      const { data, error } = await supabase.from('user_notifications')
+        .select('id,recipient_id,class_id,notification_type,title,message,event_key,created_at,read_at')
+        .eq('recipient_id', userId)
+        .or(`created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id})`)
+        .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30)
+      if (sequence !== loadSequence.current) return
+      if (error) throw error
+      const page = (data ?? []) as Notification[]
+      setItems(current => {
+        const knownIds = new Set(current.map(item => item.id))
+        return [...current, ...page.filter(item => !knownIds.has(item.id))]
+      })
+      setHasMore(page.length === 30)
+    } catch (cause) {
+      if (sequence === loadSequence.current) setOlderError(cause instanceof Error ? cause.message : 'Could not load older notifications.')
+    } finally {
+      setLoadingOlder(false)
+    }
+  }, [hasMore, items, loadingOlder, userId])
 
   useEffect(() => {
     let initialLoadStarted = false
@@ -115,21 +166,25 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
       if (initialLoadStarted) return
       initialLoadStarted = true
       window.clearTimeout(initialLoadTimer)
-      void load()
+      void load(true)
     }
     const refreshWhenVisible = () => {
       if (document.visibilityState !== 'visible') return
       window.clearTimeout(refreshTimer)
       if (!initialLoadStarted) startInitialLoad()
-      else refreshTimer = window.setTimeout(() => void load(), 200)
+      else refreshTimer = window.setTimeout(() => void load(true), 200)
     }
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void load()
+      if (document.visibilityState === 'visible' && openRef.current) void load(true)
     }, 60_000)
     window.addEventListener('focus', refreshWhenVisible)
     window.addEventListener('pageshow', refreshWhenVisible)
     document.addEventListener('visibilitychange', refreshWhenVisible)
-    initialLoadTimer = window.setTimeout(startInitialLoad, 1_500)
+    initialLoadTimer = window.setTimeout(() => {
+      if (initialLoadStarted) return
+      initialLoadStarted = true
+      void load(true)
+    }, 1_500)
     if (!supabase) return () => {
       window.clearInterval(interval)
       window.clearTimeout(refreshTimer)
@@ -153,8 +208,11 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
         if (status !== 'SUBSCRIBED') return
         window.clearTimeout(initialLoadTimer)
         // Fetch after Realtime is ready so inserts cannot fall between the initial query and subscription.
-        if (initialLoadStarted) void load()
-        else startInitialLoad()
+        if (initialLoadStarted) void load(true)
+        else {
+          initialLoadStarted = true
+          void load(true)
+        }
       })
     return () => {
       window.clearInterval(interval)
@@ -186,6 +244,21 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
         .in('id', ids).eq('recipient_id', userId).is('read_at', null)
       if (error) throw error
       setItems(current => current.map(item => ids.includes(item.id) ? { ...item, read_at: now } : item))
+      setActionError('')
+    } catch (failure) {
+      setActionError(failure instanceof Error ? failure.message : 'Could not update notifications. Please try again.')
+    }
+  }
+
+  async function markAllRead() {
+    if (!supabase || unread === 0) return
+    const now = new Date().toISOString()
+    try {
+      const { data, error } = await supabase.from('user_notifications').update({ read_at: now })
+        .eq('recipient_id', userId).is('read_at', null).select('id')
+      if (error) throw error
+      const updatedIds = new Set((data ?? []).map(row => row.id))
+      setItems(current => current.map(item => updatedIds.has(item.id) ? { ...item, read_at: now } : item))
       setActionError('')
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : 'Could not update notifications. Please try again.')
@@ -269,23 +342,25 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
 
   return <div className="notifications-root" ref={root}>
     <button className="notifications-trigger" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
-      aria-expanded={open} onClick={() => { setOpen(value => !value); if (!open) void load() }}>
+      aria-expanded={open} onClick={() => { setOpen(value => !value); if (!open) void load(true) }}>
       <Bell size={18} />{unread > 0 && <span className="notifications-count">{unread > 9 ? '9+' : unread}</span>}
     </button>
     {open && <section className="notifications-popover" aria-label="Notifications">
       <header className="notifications-heading"><div><strong>Notifications</strong><span>{unread ? `${unread} unread` : 'You’re all caught up'}</span></div>
-        {unread > 0 && <button className="notifications-read-all" onClick={() => void markRead(items.filter(item => !item.read_at).map(item => item.id))}><CheckCheck size={15} />Read all</button>}
+        {unread > 0 && <button className="notifications-read-all" onClick={() => void markAllRead()}><CheckCheck size={15} />Read all</button>}
       </header>
       {syncNotice && <p className="notifications-sync-notice" role="status">{syncNotice}</p>}
       {actionError && <p className="notifications-sync-notice" role="alert">{actionError}</p>}
       <div className="notifications-list">
-        {loadError ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>Could not load notifications</strong><span>{loadError}</span><button className="notifications-read-all" onClick={() => void load()}>Try again</button></div>
+        {loadError ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>Could not load notifications</strong><span>{loadError}</span><button className="notifications-read-all" onClick={() => void load(true)}>Try again</button></div>
           : loading && items.length === 0 ? <div className="notifications-empty"><LoaderCircle className="notifications-spinner" size={19} />Loading notifications…</div>
           : items.length === 0 ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>No notifications yet</strong><span>{role === 'teacher' ? 'Student submissions and class updates will show up here.' : 'Class updates and released grades will show up here.'}</span></div>
             : items.map(item => <button key={item.id} className={`notification-item ${item.read_at ? '' : 'notification-unread'}`} onClick={() => openNotification(item)}>
               <span className={`notification-dot notification-dot-${item.notification_type}`} />
               <span className="notification-copy"><span className="notification-meta">{item.event_key.startsWith('live-class:') ? 'Live class' : item.event_key.startsWith('attendance-result:') ? 'Attendance result' : item.event_key.startsWith('attendance-session:') ? 'Attendance' : item.event_key.startsWith('material:') ? 'Class material' : typeLabels[item.notification_type]}<time>{timeAgo(item.created_at)}</time></span><strong>{item.title}</strong><span>{item.message}</span></span>
             </button>)}
+        {olderError && <p className="notifications-older-error" role="alert">{olderError}</p>}
+        {hasMore && <button type="button" className="notifications-load-older" disabled={loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? <><LoaderCircle className="notifications-spinner" size={15} /> Loading older alerts…</> : 'Load older notifications'}</button>}
       </div>
       {items.length > 0 && <button className="notifications-footer" onClick={() => { setOpen(false); navigate(role === 'teacher' ? '/classes' : role === 'super_admin' ? '/admin/users' : '/reports') }}>{role === 'teacher' ? 'View my classes' : role === 'super_admin' ? 'View admin workspace' : 'View my records'} <span>→</span></button>}
     </section>}

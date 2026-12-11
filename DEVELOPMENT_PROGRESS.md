@@ -216,6 +216,10 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Open teacher assignment and quiz grading panels refresh when a student submission notification arrives (uses existing SQL steps 42–43).
 - [x] Open teacher Gradebooks refresh draft calculations when assignment submissions or quiz attempts change (SQL step 55).
 - [x] Teacher dashboard refreshes join-request and pending-grading summaries from enrollment and grading Realtime events without replacing the dashboard with its loading skeleton (SQL steps 47 and 55).
+- [x] Student scheduled-alert catch-up runs when the notification feed loads, opens, or returns to the foreground; the minute refresh runs only while the feed is open, avoiding hidden background polling (SQL steps 65, 67, and 80; no SQL change).
+- [x] Teacher request alerts are automatically marked read when enrollment or missed-exam requests are resolved (SQL steps 86–87); added both steps to the pilot setup and verification checklist.
+- [x] Notification history can load older alerts in stable pages while realtime updates continue at the top of the feed (no SQL change).
+- [x] “Read all” marks every unread notification owned by the current user, including alerts outside the visible history page (uses the existing notification RLS policy; no SQL change).
 
 - [x] Teachers can edit question-bank entries they authored; published assessments and attempt history remain protected by the existing database lock.
 
