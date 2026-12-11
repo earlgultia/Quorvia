@@ -934,3 +934,25 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .quiz-proctor-disclosure>div{min-width:0;overflow-wrap:anywhere;word-break:normal}
 .quiz-proctor-disclosure p{white-space:normal;overflow-wrap:anywhere;word-break:normal}
 @media(max-width:600px){.legal-toc{padding:14px}.legal-toc>div{grid-template-columns:minmax(0,1fr);gap:9px}.legal-toc a,.legal-resource-links a{font-size:12px}}
+
+/* Student class cards: clear hierarchy, calm maroon accents, and comfortable touch targets. */
+.student-class-card{border:1px solid #eadfe4;border-radius:18px;box-shadow:0 8px 24px #4514260a;transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}
+.student-class-card:hover{transform:translateY(-2px);border-color:#d9bcc7;box-shadow:0 14px 32px #45142614}
+.student-class-card .class-card-banner{height:76px;padding:0 18px;background:radial-gradient(circle at 8% 0%,#fff 0,transparent 35%),linear-gradient(120deg,#f4e4ea,#fbf6f8)}
+.student-class-card .class-subject-mark{width:42px;height:42px;border:1px solid #ead5dd;border-radius:14px;background:#fff;color:#791f3d;box-shadow:0 4px 12px #791f3d12}
+.student-class-card .class-status-badge{font-size:10px;letter-spacing:.04em;text-transform:capitalize}
+.student-class-card .class-card-body{padding:18px}
+.student-class-card .class-card-body h2{color:#2d2030;font-size:19px;font-weight:700;letter-spacing:-.35px;line-height:1.3}
+.student-class-card .class-card-body>p{min-height:0;margin:5px 0 17px;color:#77717f;font-size:12px;line-height:1.55}
+.student-class-card .class-card-meta{justify-content:flex-start;gap:8px;border:0;padding:0;color:#706675;font-size:11px}
+.student-class-card .class-card-meta>span:first-child{min-height:30px;padding:0 10px;border:1px solid #eee8ec;border-radius:999px;background:#faf8f9}
+.student-class-card .class-card-meta>span:first-child svg{width:14px;height:14px;color:#8b5368}
+.student-class-card .student-enrolled-pill{margin-left:auto;font-size:10px;line-height:1.4}
+.student-class-card .class-open-link{min-height:44px;margin-top:15px;padding:0 14px;border:0;border-radius:11px;background:#791f3d;color:#fff;font-size:12px;transition:background .15s ease,transform .15s ease}
+.student-class-card .class-open-link:hover{background:#641831;color:#fff}
+.student-class-card .class-open-link svg{width:16px;height:16px}
+.student-class-card .class-actions{margin-top:10px;padding-top:10px;border-top:1px solid #f0e9ed}
+.student-class-card .student-leave-class-button{min-height:38px;padding-inline:10px;color:#876b76;font-size:11px}
+.student-class-card .student-leave-class-button:hover{background:#fff2f4;color:#a14455}
+@media(max-width:760px){.student-class-card{border-radius:16px}.student-class-card .class-card-banner{height:66px;padding-inline:15px}.student-class-card .class-card-body{padding:15px}.student-class-card .class-card-body h2{font-size:17px}.student-class-card .class-card-body>p{font-size:12px;margin-bottom:14px}.student-class-card .class-open-link{min-height:46px;font-size:13px}.student-class-card .student-leave-class-button{min-height:42px}}
+@media(prefers-reduced-motion:reduce){.student-class-card,.student-class-card .class-open-link{transition:none}.student-class-card:hover{transform:none}}
