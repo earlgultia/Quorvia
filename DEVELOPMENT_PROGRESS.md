@@ -220,6 +220,7 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher request alerts are automatically marked read when enrollment or missed-exam requests are resolved (SQL steps 86–87); added both steps to the pilot setup and verification checklist.
 - [x] Notification history can load older alerts in stable pages while realtime updates continue at the top of the feed (no SQL change).
 - [x] “Read all” marks every unread notification owned by the current user, including alerts outside the visible history page (uses the existing notification RLS policy; no SQL change).
+- [x] Expanded the Terms and Data Privacy Policy pages with Quorvia’s current assessment/live-class media handling, account and deletion flows, user-request guidance, Philippine privacy resources, and in-page navigation; landing page now lists the current unique features and credits ArkByte Technologies.
 
 - [x] Teachers can edit question-bank entries they authored; published assessments and attempt history remain protected by the existing database lock.
 
