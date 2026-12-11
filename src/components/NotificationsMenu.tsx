@@ -196,11 +196,14 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     if (!item.read_at) void markRead([item.id])
     setOpen(false)
     if (item.event_key.startsWith('enrollment-request:') && item.class_id) {
-      navigate(`/classes/${item.class_id}?tab=people`)
+      const requestId = item.event_key.split(':')[1]
+      navigate(`/classes/${item.class_id}?tab=people&request=${encodeURIComponent(requestId)}`)
       return
     }
     if (item.event_key.startsWith('enrollment:')) {
-      navigate('/classes')
+      const status = item.event_key.split(':')[2]
+      if (status === 'enrolled' && item.class_id) navigate(`/classes/${item.class_id}`)
+      else navigate(item.class_id ? `/classes?tab=requests&focus=${encodeURIComponent(item.class_id)}` : '/classes?tab=requests')
       return
     }
     if (item.event_key.startsWith('post:') && item.class_id) {

@@ -23,6 +23,7 @@ begin
   select caller, p.class_id, 'announcement', left(p.title, 180),
     'New class announcement', 'post:' || p.id::text
   from public.class_posts p
+  join public.classes c on c.id = p.class_id and c.is_active
   join public.class_enrollments e on e.class_id = p.class_id
     and e.student_id = caller and e.status = 'enrolled'
     and e.enrolled_at <= p.published_at

@@ -17,7 +17,7 @@ type Person = {
   requested_at?: string | null
 }
 
-export function PeoplePanel({ classId, canManage = false }: { classId: string; canManage?: boolean }) {
+export function PeoplePanel({ classId, canManage = false, focusEnrollmentId = null }: { classId: string; canManage?: boolean; focusEnrollmentId?: string | null }) {
   const [people, setPeople] = useState<Person[]>([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
@@ -26,6 +26,7 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const loadSequence = useRef(0)
+  const focusedEnrollment = useRef('')
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
@@ -99,6 +100,15 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   const roster = matching.filter(person => person.enrollment_status !== 'pending')
   const studentCount = people.filter(person => person.role === 'student' && person.enrollment_status === 'enrolled').length
 
+  useEffect(() => {
+    if (!focusEnrollmentId || loading || focusedEnrollment.current === focusEnrollmentId) return
+    focusedEnrollment.current = focusEnrollmentId
+    const target = document.getElementById(`enrollment-request-${focusEnrollmentId}`)
+    if (!target) return
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    target.focus({ preventScroll: true })
+  }, [focusEnrollmentId, loading, pending])
+
   const reviewRequest = async (person: Person, approve: boolean) => {
     if (!supabase || !person || !person.enrollment_id) return
     setReviewing(person.enrollment_id)
@@ -150,7 +160,7 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
 
     {canManage && !loading && <section className="people-requests" aria-labelledby="people-requests-title">
       <header><div><span className="section-kicker">ENROLLMENT</span><h3 id="people-requests-title">Requests to join</h3></div><span className="request-count">{pending.length}</span></header>
-      {pending.length === 0 ? <p className="people-requests-empty">No pending requests. Share your class code with students to invite them.</p> : <div className="people-request-list">{pending.map(person => <article className="people-request-row" key={person.enrollment_id ?? person.profile_id}>
+      {pending.length === 0 ? <p className="people-requests-empty">No pending requests. Share your class code with students to invite them.</p> : <div className="people-request-list">{pending.map(person => <article id={person.enrollment_id ? `enrollment-request-${person.enrollment_id}` : undefined} tabIndex={-1} className={`people-request-row ${focusEnrollmentId === person.enrollment_id ? 'people-request-focus' : ''}`} key={person.enrollment_id ?? person.profile_id}>
         <div className="request-avatar"><UserRound size={15} /></div>
         <div className="people-request-copy"><strong>{personName(person)}</strong><span>Student ID: {person.student_number ?? 'Not provided'}</span><small>Requested {person.requested_at ? new Date(person.requested_at).toLocaleDateString() : 'recently'}</small></div>
         <div className="people-request-actions"><Button size="sm" disabled={reviewing !== null} onClick={() => void reviewRequest(person, true)}><Check size={13} /> Approve</Button><Button size="sm" variant="outline" disabled={reviewing !== null} onClick={() => void reviewRequest(person, false)}><X size={13} /> Decline</Button></div>

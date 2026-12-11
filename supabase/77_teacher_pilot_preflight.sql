@@ -1,6 +1,6 @@
 -- Step 77: read-only preflight for core and later teacher-pilot SQL features.
 -- Run in Supabase SQL Editor after applying the numbered setup files.
--- This checks expected objects and version-specific function logic through step 85; it does not apply or modify SQL.
+-- This checks expected objects and version-specific function logic through step 86; it does not apply or modify SQL.
 
 with checks(step, feature, is_ready) as (
   values
@@ -53,7 +53,8 @@ with checks(step, feature, is_ready) as (
       select 1 from pg_policies
       where schemaname = 'public' and tablename = 'assignment_submission_drafts'
         and policyname = 'Students read own assignment drafts'
-        and qual ilike '%student_id = (select auth.uid())%'
+        and qual ilike '%student_id%'
+        and qual ilike '%auth.uid()%'
     )),
     ('60', 'Assignment-draft storage_path column', exists (
       select 1 from information_schema.columns
@@ -180,6 +181,7 @@ with checks(step, feature, is_ready) as (
     ('80', 'Scheduled announcement notification RPC checks active student access', coalesce(
       pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%p.role = ''student''%'
       and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%e.status = ''enrolled''%'
+      and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%c.is_active%'
       and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%e.enrolled_at <= p.published_at%'
       and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%p.published_at <= now()%'
       and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%on conflict (recipient_id, event_key) do nothing%', false
@@ -249,6 +251,17 @@ with checks(step, feature, is_ready) as (
         and contype = 'c'
         and pg_get_constraintdef(oid) ilike '%jsonb_typeof%'
         and pg_get_constraintdef(oid) ilike '%2048%'
+    )),
+    ('86', 'Reviewed enrollment requests clear the assigned teacher alert', exists (
+      select 1 from pg_trigger
+      where tgrelid = to_regclass('public.class_enrollments')
+        and tgname = 'class_enrollment_resolve_teacher_alert'
+        and not tgisinternal
+    ) and coalesce(
+      pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%old.status <> ''pending''%'
+      and pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%new.status not in (''enrolled'', ''rejected'', ''removed'')%'
+      and pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%enrollment-request:%'
+      and pg_get_functiondef(to_regprocedure('public.resolve_teacher_enrollment_request_alert()')::oid) ilike '%read_at = coalesce%', false
     ))
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status

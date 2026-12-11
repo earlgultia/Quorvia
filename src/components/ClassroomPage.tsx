@@ -35,6 +35,7 @@ export function ClassroomPage({ userId, role }: Props) {
   const [searchParams, setSearchParams] = useSearchParams()
   const checkinLink = searchParams.get('attendance')
   const targetPostId = searchParams.get('post')
+  const focusEnrollmentId = searchParams.get('request')
   const [classItem, setClassItem] = useState<ClassItem | null>(null)
   const [topics, setTopics] = useState<Topic[]>([])
   const [posts, setPosts] = useState<Post[]>([])
@@ -72,12 +73,16 @@ export function ClassroomPage({ userId, role }: Props) {
     if (!targetPostId || loading || activeTab !== 'stream') return
     const timer = window.setTimeout(() => {
       const post = document.getElementById(`class-post-${targetPostId}`)
-      if (!post) return
-      post.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      post.focus({ preventScroll: true })
+      if (post) {
+        post.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        post.focus({ preventScroll: true })
+      }
+      const next = new URLSearchParams(searchParams)
+      next.delete('post')
+      setSearchParams(next, { replace: true })
     }, 80)
     return () => window.clearTimeout(timer)
-  }, [activeTab, loading, posts, targetPostId])
+  }, [activeTab, loading, posts, searchParams, setSearchParams, targetPostId])
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
@@ -94,7 +99,11 @@ export function ClassroomPage({ userId, role }: Props) {
       ])
       if (sequence !== loadSequence.current) return
       const { data, error: classError } = classResult
-      if (classError) setError(classError.message)
+      if (classError) {
+        const accessLost = classError.code === 'PGRST116' || classError.code === '42501'
+        setError(accessLost ? 'This class is no longer available to your account.' : classError.message)
+        if (accessLost) { setClassItem(null); setTopics([]); setPosts([]); setComments([]); setProfiles([]) }
+      }
       else setClassItem(data as ClassItem)
       if (topicResult) {
         if (topicResult.error) setError(topicResult.error.message)
@@ -110,7 +119,13 @@ export function ClassroomPage({ userId, role }: Props) {
     ])
     if (sequence !== loadSequence.current) return
     const failure = classResult.error || topicResult.error || postResult.error
-    if (failure) { setError(failure.message); setLoading(false); return }
+    if (failure) {
+      const accessLost = classResult.error?.code === 'PGRST116' || classResult.error?.code === '42501'
+      setError(accessLost ? 'This class is no longer available to your account.' : failure.message)
+      if (accessLost) { setClassItem(null); setTopics([]); setPosts([]); setComments([]); setProfiles([]) }
+      setLoading(false)
+      return
+    }
     const postRows = (postResult.data ?? []) as Post[]
     setClassItem(classResult.data as ClassItem); setTopics((topicResult.data ?? []) as Topic[]); setPosts(postRows)
     setLoading(false)
@@ -142,6 +157,25 @@ export function ClassroomPage({ userId, role }: Props) {
   }, [activeTab, classId])
   useEffect(() => { void load() }, [load])
   const commentPostIds = useMemo(() => posts.map(post => post.id).join(','), [posts])
+  useEffect(() => {
+    if (!supabase || role !== 'student' || !classId) return
+    const client = supabase
+    const channel = client.channel(`class-access-${classId}-${userId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'class_enrollments', filter: `class_id=eq.${classId}` }, payload => {
+        const enrollment = payload.new as { student_id?: string; status?: string }
+        if (enrollment.student_id === userId && enrollment.status !== 'enrolled') void load()
+      })
+      .subscribe()
+    const accessCheck = activeTab !== 'stream'
+      ? window.setInterval(() => {
+        if (document.visibilityState === 'visible') void load()
+      }, 60_000)
+      : undefined
+    return () => {
+      if (accessCheck !== undefined) window.clearInterval(accessCheck)
+      void client.removeChannel(channel)
+    }
+  }, [activeTab, classId, load, role, userId])
   useEffect(() => {
     if (!supabase || !classId || activeTab !== 'stream') return
     let refreshTimer: number | undefined
@@ -264,7 +298,7 @@ export function ClassroomPage({ userId, role }: Props) {
         const scheduled = new Date(post.published_at) > new Date()
         const postLink = findFirstWebUrl(post.content)
         return <article id={`class-post-${post.id}`} tabIndex={-1} className={`panel stream-post ${targetPostId === post.id ? "post-notification-target" : ""}`} key={post.id}><div className="stream-post-top"><div className="post-avatar">{personName(post.author_id).slice(0,1).toUpperCase()}</div><div className="post-author"><strong>{personName(post.author_id)}</strong><span>{scheduled ? `Scheduled · ${new Date(post.published_at).toLocaleString()}` : new Date(post.published_at).toLocaleString()}</span></div>{post.is_pinned && <span className="pinned-tag"><Pin size={12} /> PINNED</span>}{canTeach && <div className="post-actions"><button className="icon-button" aria-label={post.is_pinned ? 'Unpin post' : 'Pin post'} onClick={() => void togglePin(post)}><Pin size={15} /></button>{post.author_id === userId && <button className="icon-button" aria-label="Edit post" onClick={() => startEdit(post)}><Edit3 size={15} /></button>}<button className="icon-button" aria-label="Delete post" onClick={() => void deletePost(post)}><Trash2 size={15} /></button></div>}</div><div className="post-title-row"><h2>{post.title}</h2><span className="post-type-label">{post.post_type}</span></div>{topics.find(t => t.id === post.topic_id) && <span className="post-topic-label">{topics.find(t => t.id === post.topic_id)?.name}</span>}<p className="post-body">{post.content}</p>{postLink && <LinkPreviewCard url={postLink} />}<div className="comment-heading"><MessageCircle size={14} /> {postComments.length} {postComments.length === 1 ? 'comment' : 'comments'}</div><div className="comment-list">{postComments.map(comment => <div className="comment-item" key={comment.id}><div className="comment-avatar">{personName(comment.author_id).slice(0,1).toUpperCase()}</div><div><strong>{personName(comment.author_id)}</strong><p>{comment.content}</p></div><span>{new Date(comment.created_at).toLocaleString()}</span></div>)}</div><div className="comment-compose"><Input value={drafts[post.id] ?? ''} disabled={scheduled} onChange={e => setDrafts(prev => ({ ...prev, [post.id]: e.target.value }))} placeholder={scheduled ? "Comments open when this post is published" : "Add a class comment…"} maxLength={5000} /><Button size="sm" disabled={scheduled || busy || !drafts[post.id]?.trim()} onClick={() => void addComment(post)} aria-label="Send comment"><Send size={14} /></Button></div></article>
-      })}</section></div>}{activeTab === 'classwork' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading classwork...</p></div>}><ClassworkPanel classId={classId} userId={userId} topics={topics} canManage={canTeach} /></Suspense>}{activeTab === 'attendance' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading attendance...</p></div>}><AttendancePanel classId={classId} canManage={canTeach} checkinLink={checkinLink} onCheckinLinkConsumed={clearCheckinLink} /></Suspense>}{activeTab === 'grades' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading grades...</p></div>}><GradebookPanel classId={classId} canManage={canTeach} /></Suspense>}{activeTab === 'people' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading class roster...</p></div>}><PeoplePanel classId={classId} canManage={canTeach} /></Suspense>}{activeTab === 'live' && role !== 'super_admin' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Opening live class…</p></div>}><ClassLiveCall classId={classId} role={role} className={classItem.name} /></Suspense>}</Tabs></div>
+      })}</section></div>}{activeTab === 'classwork' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading classwork...</p></div>}><ClassworkPanel classId={classId} userId={userId} topics={topics} canManage={canTeach} /></Suspense>}{activeTab === 'attendance' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading attendance...</p></div>}><AttendancePanel classId={classId} canManage={canTeach} checkinLink={checkinLink} onCheckinLinkConsumed={clearCheckinLink} /></Suspense>}{activeTab === 'grades' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading grades...</p></div>}><GradebookPanel classId={classId} canManage={canTeach} /></Suspense>}{activeTab === 'people' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading class roster...</p></div>}><PeoplePanel classId={classId} canManage={canTeach} focusEnrollmentId={focusEnrollmentId} /></Suspense>}{activeTab === 'live' && role !== 'super_admin' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Opening live class…</p></div>}><ClassLiveCall classId={classId} role={role} className={classItem.name} /></Suspense>}</Tabs></div>
 }
 
 
