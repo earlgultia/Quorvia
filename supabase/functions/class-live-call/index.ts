@@ -74,9 +74,59 @@ const handleRequest = async (request: Request): Promise<Response> => {
   const mode = input.mode
   const classId = typeof input.classId === 'string' ? input.classId : ''
   const sessionId = typeof input.sessionId === 'string' ? input.sessionId : ''
+  const userId = authData.user.id
+  if (mode === 'quiz_join') {
+    const attemptId = typeof input.attemptId === 'string' ? input.attemptId : ''
+    if (!attemptId || !/^[0-9a-f-]{36}$/i.test(attemptId)) return reply({ error: 'A valid assessment attempt is required.' }, 400)
+    const [{ data: profile, error: profileError }, { data: attempt, error: attemptError }] = await Promise.all([
+      admin.from('profiles').select('role,is_active,first_name,middle_name,last_name').eq('id', userId).maybeSingle(),
+      admin.from('quiz_attempts').select('id,quiz_id,student_id,status').eq('id', attemptId).maybeSingle(),
+    ])
+    if (profileError || attemptError) return reply({ error: 'Could not verify assessment access.' }, 500)
+    if (!profile?.is_active) return reply({ error: 'This account is not active.' }, 403)
+    if (!attempt || attempt.status !== 'in_progress') return reply({ error: 'This assessment attempt is no longer active.' }, 410)
+    const { data: quiz, error: quizError } = await admin.from('quizzes').select('id,class_id,author_id,activity_type,published_at').eq('id', attempt.quiz_id).maybeSingle()
+    if (quizError) return reply({ error: 'Could not verify assessment enrollment.' }, 500)
+    if (!quiz || quiz.published_at === null || !['quiz', 'exam'].includes(quiz.activity_type)) return reply({ error: 'This published assessment is unavailable.' }, 404)
+    const [{ data: classroom, error: classError }, { data: enrollment, error: enrollmentError }] = await Promise.all([
+      admin.from('classes').select('id,teacher_id,is_active,archived_at').eq('id', quiz.class_id).maybeSingle(),
+      profile.role === 'student' && attempt.student_id === userId
+        ? admin.from('class_enrollments').select('id').eq('class_id', quiz.class_id).eq('student_id', userId).eq('status', 'enrolled').maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ])
+    if (enrollmentError) return reply({ error: 'Could not verify assessment enrollment.' }, 500)
+    if (classError) return reply({ error: 'Could not verify the assessment class.' }, 500)
+    if (!classroom?.is_active || classroom.archived_at) return reply({ error: 'This class is not active.' }, 403)
+    const isTeacher = profile.role === 'teacher' && quiz.author_id === userId && classroom.teacher_id === userId
+    const isStudent = profile.role === 'student' && attempt.student_id === userId && Boolean(enrollment)
+    if (!isTeacher && !isStudent) return reply({ error: 'Only the assigned teacher and the student taking this attempt can join its live monitor.' }, 403)
+
+    const roomName = `qv-assessment-${attemptId}`
+    const roomApi = new RoomServiceClient(livekitHttpUrl, livekitKey, livekitSecret)
+    try {
+      const existingRooms = await roomApi.listRooms([roomName])
+      if (!existingRooms.some(room => room.name === roomName)) {
+        try { await roomApi.createRoom({ name: roomName, emptyTimeout: 120, maxParticipants: 2 }) }
+        catch (createError) {
+          const roomsAfterCreate = await roomApi.listRooms([roomName])
+          if (!roomsAfterCreate.some(room => room.name === roomName)) throw createError
+        }
+      }
+    } catch (cause) {
+      console.error('LiveKit assessment room setup failed', { cause: safeErrorChain(cause) })
+      return reply({ error: 'Could not prepare the assessment monitoring room. Check the LiveKit project credentials and function logs.' }, 502)
+    }
+
+    const displayName = [profile.first_name, profile.middle_name, profile.last_name]
+      .filter((part): part is string => typeof part === 'string' && Boolean(part.trim())).join(' ').trim()
+      || authData.user.email?.split('@')[0]
+      || (isTeacher ? 'Teacher' : 'Student')
+    const access = new AccessToken(livekitKey, livekitSecret, { identity: userId, name: displayName, ttl: '6h' })
+    access.addGrant({ roomJoin: true, room: roomName, canPublish: isStudent, canSubscribe: isTeacher, canPublishData: false, canPublishSources: isStudent ? ['camera', 'microphone'] : [] })
+    return reply({ token: await access.toJwt(), serverUrl: livekitUrl, attemptId })
+  }
   if (!['start', 'join', 'end'].includes(String(mode)) || !classId) return reply({ error: 'Choose a valid class action.' }, 400)
 
-  const userId = authData.user.id
   const [{ data: profile, error: profileError }, { data: classroom, error: classError }] = await Promise.all([
     admin.from('profiles').select('role,is_active,first_name,middle_name,last_name').eq('id', userId).maybeSingle(),
     admin.from('classes').select('id,teacher_id,is_active,archived_at').eq('id', classId).maybeSingle(),

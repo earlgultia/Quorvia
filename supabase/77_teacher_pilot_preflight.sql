@@ -1,6 +1,6 @@
 -- Step 77: read-only preflight for core and later teacher-pilot SQL features.
 -- Run in Supabase SQL Editor after applying the numbered setup files.
--- This checks expected objects and version-specific function logic; it does not apply or modify SQL.
+-- This checks expected objects and version-specific function logic through step 85; it does not apply or modify SQL.
 
 with checks(step, feature, is_ready) as (
   values
@@ -45,9 +45,29 @@ with checks(step, feature, is_ready) as (
     )),
     ('58', 'Teacher published-grade report RPC', to_regprocedure('public.get_teacher_published_grade_report(uuid)') is not null),
     ('59', 'Private assignment-draft table', to_regclass('public.assignment_submission_drafts') is not null),
+    ('59', 'Assignment drafts enforce row-level security', exists (
+      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = 'assignment_submission_drafts' and c.relrowsecurity
+    )),
+    ('59', 'Students can read only their own assignment drafts', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'assignment_submission_drafts'
+        and policyname = 'Students read own assignment drafts'
+        and qual ilike '%student_id = (select auth.uid())%'
+    )),
     ('60', 'Assignment-draft storage_path column', exists (
       select 1 from information_schema.columns
       where table_schema = 'public' and table_name = 'assignment_submission_drafts' and column_name = 'storage_path'
+    )),
+    ('60', 'Assignment-draft uploads enforce the 25 MB file limit', exists (
+      select 1 from pg_constraint
+      where conrelid = to_regclass('public.assignment_submission_drafts')
+        and conname = 'assignment_drafts_file_metadata_check'
+    )),
+    ('60', 'Draft file reads require the matching enrolled student', coalesce(
+      pg_get_functiondef(to_regprocedure('public.can_read_assignment_file(text)')::oid) ilike '%d.storage_path = path%'
+      and pg_get_functiondef(to_regprocedure('public.can_read_assignment_file(text)')::oid) ilike '%d.student_id = (select auth.uid())%'
+      and pg_get_functiondef(to_regprocedure('public.can_read_assignment_file(text)')::oid) ilike '%public.is_enrolled_student(a.class_id)%', false
     )),
     ('61', 'Assignment submission-window trigger function', to_regprocedure('public.guard_assignment_submission_window()') is not null),
     ('62', 'Assignment guard rejects unpublished work', coalesce(
@@ -61,12 +81,18 @@ with checks(step, feature, is_ready) as (
       and pg_get_functiondef(to_regprocedure('public.create_class_content_notification()')::oid) ilike '%:reopened:%', false
     )),
     ('65', 'Scheduled assignment notification catch-up RPC', to_regprocedure('public.sync_due_assignment_notifications()') is not null),
+    ('65', 'Assignment alerts respect enrollment at release time', coalesce(
+      pg_get_functiondef(to_regprocedure('public.sync_due_assignment_notifications()')::oid) ilike '%e.enrolled_at <= greatest(a.assigned_at, a.published_at)%', false
+    )),
     ('66/69', 'Attendance result alerts exclude later enrollments', coalesce(
       pg_get_functiondef(to_regprocedure('public.notify_students_attendance_results()')::oid) ilike '%enrolled_at <= new.starts_at%', false
     )),
     ('67', 'Scheduled assessment notification catch-up RPC', to_regprocedure('public.sync_due_assessment_notifications()') is not null),
     ('67', 'Scheduled assessments do not alert before opening', coalesce(
       pg_get_functiondef(to_regprocedure('public.create_class_content_notification()')::oid) ilike '%new.opens_at > now()%', false
+    )),
+    ('67', 'Assessment alerts respect enrollment at availability time', coalesce(
+      pg_get_functiondef(to_regprocedure('public.sync_due_assessment_notifications()')::oid) ilike '%e.enrolled_at <= greatest(q.opens_at, q.published_at)%', false
     )),
     ('68', 'Assignments are in Supabase Realtime publication', exists (
       select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'assignments'
@@ -140,6 +166,89 @@ with checks(step, feature, is_ready) as (
         and p.prosecdef
         and has_function_privilege('authenticated', p.oid, 'execute')
         and not has_function_privilege('anon', p.oid, 'execute')
+    )),
+    ('80', 'Class post notification trigger exists', exists (
+      select 1 from pg_trigger
+      where tgrelid = to_regclass('public.class_posts')
+        and tgname = 'class_posts_notify_students'
+        and not tgisinternal
+    )),
+    ('80', 'Class post trigger suppresses alerts before scheduled release', coalesce(
+      pg_get_functiondef(to_regprocedure('public.create_class_content_notification()')::oid) ilike '%new.published_at > now()%'
+      and pg_get_functiondef(to_regprocedure('public.create_class_content_notification()')::oid) ilike '%tg_table_name = ''class_posts''%', false
+    )),
+    ('80', 'Scheduled announcement notification RPC checks active student access', coalesce(
+      pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%p.role = ''student''%'
+      and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%e.status = ''enrolled''%'
+      and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%e.enrolled_at <= p.published_at%'
+      and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%p.published_at <= now()%'
+      and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%on conflict (recipient_id, event_key) do nothing%', false
+    )),
+    ('81', 'Login profile repair RPC is authenticated-only', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.ensure_own_login_profile()')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+    )),
+    ('81', 'Login profile recovery RPC is installed and authenticated-only', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.load_own_login_profile()')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+    )),
+    ('82', 'Live proctor signaling read policy permits both call participants', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'quiz_proctor_signals'
+        and policyname = 'Quiz participants read live proctor signals'
+        and qual ilike '%q.author_id%'
+    )),
+    ('82', 'Live proctor signaling delete policy permits both call participants', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'quiz_proctor_signals'
+        and policyname = 'Quiz participants clear live proctor signals'
+        and qual ilike '%q.author_id%'
+    )),
+    ('82', 'Live proctor signaling insert policy is present', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'quiz_proctor_signals'
+        and policyname = 'Quiz participants send live proctor signals'
+        and with_check ilike '%recipient_id%'
+    )),
+    ('83', 'Unlocked assessment keeps cumulative flags and relocks on the next flag', coalesce(
+      pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%a.proctor_flag_count < 3%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%proctor_locked_at = now()%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%total_flags := a.proctor_flag_count + 1%', false
+    )),
+    ('84', 'Closed quiz attempts clear transient proctor signals', exists (
+      select 1 from pg_trigger
+      where tgrelid = to_regclass('public.quiz_attempts')
+        and tgname = 'quiz_attempts_clear_closed_proctor_signals'
+        and not tgisinternal
+    ) and exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.clear_quiz_proctor_signals_when_attempt_closes()')
+        and p.prosecdef
+    )),
+    ('85', 'Proctor event table rejects legacy SDP and ICE messages', exists (
+      select 1 from pg_constraint
+      where conrelid = to_regclass('public.quiz_proctor_signals')
+        and conname = 'quiz_proctor_signals_kind_check'
+        and contype = 'c'
+        and pg_get_constraintdef(oid) ilike '%event%'
+        and pg_get_constraintdef(oid) ilike '%end%'
+        and pg_get_constraintdef(oid) not ilike '%offer%'
+        and pg_get_constraintdef(oid) not ilike '%answer%'
+        and pg_get_constraintdef(oid) not ilike '%ice%'
+    )),
+    ('85', 'Proctor event payloads are JSON objects capped at 2 KB', exists (
+      select 1 from pg_constraint
+      where conrelid = to_regclass('public.quiz_proctor_signals')
+        and conname = 'quiz_proctor_signals_payload_size_check'
+        and contype = 'c'
+        and pg_get_constraintdef(oid) ilike '%jsonb_typeof%'
+        and pg_get_constraintdef(oid) ilike '%2048%'
     ))
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status

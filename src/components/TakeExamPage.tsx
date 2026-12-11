@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpenCheck, CalendarClock, ClipboardCheck, KeyRound, LoaderCircle, Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -19,6 +19,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
   const [busyKey, setBusyKey] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const loadSequence = useRef(0)
 
   useEffect(() => {
     const refreshClock = () => setClock(Date.now())
@@ -33,13 +34,18 @@ export function TakeExamPage({ userId }: { userId: string }) {
   }, [])
 
   const load = useCallback(async (quiet = false) => {
-    if (!supabase) { setLoading(false); return }
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     if (!quiet) setLoading(true)
+    try {
     const { data: enrollmentRows, error: enrollmentError } = await supabase.from('class_enrollments').select('class_id').eq('student_id', userId).eq('status', 'enrolled')
+    if (!isLatest()) return
     if (enrollmentError) { setError(enrollmentError.message); setLoading(false); return }
     const classIds = [...new Set((enrollmentRows ?? []).map(row => row.class_id))]
-    if (!classIds.length) { setExams([]); setRequests([]); setAttemptedIds([]); setLoading(false); return }
+    if (!classIds.length) { setExams([]); setRequests([]); setAttemptedIds([]); setError(''); setLoading(false); return }
     const { data: examRows, error: examError } = await supabase.from('quizzes').select('id,class_id,title,opens_at,closes_at,time_limit_minutes,archived_at').in('class_id', classIds).eq('activity_type', 'exam').not('published_at', 'is', null).order('closes_at', { ascending: false })
+    if (!isLatest()) return
     if (examError) setError(examError.message)
     const rows = (examRows ?? []) as Exam[]
     setExams(rows)
@@ -49,12 +55,18 @@ export function TakeExamPage({ userId }: { userId: string }) {
         supabase.from('quiz_attempts').select('quiz_id').eq('student_id', userId).in('quiz_id', ids),
         supabase.from('missed_exam_requests').select('id,quiz_id,reason,status,created_at').eq('student_id', userId).in('quiz_id', ids),
       ])
-      if (attemptError) setError(attemptError.message)
-      if (requestError) setError(`Apply Supabase SQL step 79 to see exam requests. ${requestError.message}`)
+      if (!isLatest()) return
       setAttemptedIds([...new Set((attemptRows ?? []).map(row => row.quiz_id))])
       setRequests((requestRows ?? []) as RequestRow[])
+      const pageError = examError?.message || attemptError?.message || (requestError ? `Apply Supabase SQL step 79 to see exam requests. ${requestError.message}` : '')
+      setError(pageError)
     } else { setAttemptedIds([]); setRequests([]) }
-    setLoading(false)
+    if (!rows.length) setError(examError?.message ?? '')
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load your missed exams.')
+    } finally {
+      if (isLatest()) setLoading(false)
+    }
   }, [userId])
 
   useEffect(() => {
@@ -69,6 +81,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
     window.addEventListener('focus', refreshQuietly)
     document.addEventListener('visibilitychange', refreshQuietly)
     return () => {
+      loadSequence.current += 1
       window.removeEventListener('focus', refreshQuietly)
       document.removeEventListener('visibilitychange', refreshQuietly)
       void client.removeChannel(channel)
@@ -79,22 +92,28 @@ export function TakeExamPage({ userId }: { userId: string }) {
     event.preventDefault()
     if (!supabase) return
     setBusyKey(exam.id); setError(''); setNotice('')
-    const { error: requestError } = await supabase.rpc('request_missed_exam', { target_quiz: exam.id, request_reason: reasons[exam.id] ?? '' })
-    setBusyKey('')
-    if (requestError) setError(requestError.message)
-    else { setNotice(`Your request for ${exam.title} was sent to your teacher.`); setReasons(current => ({ ...current, [exam.id]: '' })); await load() }
+    try {
+      const { error: requestError } = await supabase.rpc('request_missed_exam', { target_quiz: exam.id, request_reason: reasons[exam.id] ?? '' })
+      if (requestError) setError(requestError.message)
+      else { setNotice(`Your request for ${exam.title} was sent to your teacher.`); setReasons(current => ({ ...current, [exam.id]: '' })); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not send your exam request. Please try again.')
+    } finally { setBusyKey('') }
   }
 
   const redeemCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!supabase) return
     setBusyKey('code'); setError(''); setNotice('')
-    const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: code, expected_attempt: null })
-    setBusyKey('')
-    if (redeemError) { setError(redeemError.message); return }
-    const access = data as { quiz_id?: string; class_id?: string; attempt_id?: string }
-    if (!access?.quiz_id || !access.class_id || !access.attempt_id) { setError('The teacher code could not open an exam. Ask your teacher to issue a new code.'); return }
-    navigate(`/classes/${access.class_id}?tab=classwork&focus=assessment-published&quiz=${encodeURIComponent(access.quiz_id)}&resumeAttempt=${encodeURIComponent(access.attempt_id)}`)
+    try {
+      const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: code, expected_attempt: null })
+      if (redeemError) { setError(redeemError.message); return }
+      const access = data as { quiz_id?: string; class_id?: string; attempt_id?: string }
+      if (!access?.quiz_id || !access.class_id || !access.attempt_id) { setError('The teacher code could not open an exam. Ask your teacher to issue a new code.'); return }
+      navigate(`/classes/${access.class_id}?tab=classwork&focus=assessment-published&quiz=${encodeURIComponent(access.quiz_id)}&resumeAttempt=${encodeURIComponent(access.attempt_id)}`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not verify the exam code. Please try again.')
+    } finally { setBusyKey('') }
   }
 
   const examRequest = (quizId: string) => requests.find(row => row.quiz_id === quizId)

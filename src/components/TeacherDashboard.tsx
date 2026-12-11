@@ -12,12 +12,15 @@ type WorkflowPrompt = { title: string; description: string; href: string; action
 export function TeacherDashboard({ userId, name }: { userId: string; name: string }) {
   const [classes, setClasses] = useState<ClassItem[]>([])
   const [upcoming, setUpcoming] = useState<UpcomingAssessment[]>([])
+  const [upcomingAssessmentCount, setUpcomingAssessmentCount] = useState<number | null>(null)
+  const [openAssessmentCount, setOpenAssessmentCount] = useState<number | null>(null)
   const [studentCount, setStudentCount] = useState<number | null>(null)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [pendingClasses, setPendingClasses] = useState<PendingClassRequests[]>([])
   const [reviewClasses, setReviewClasses] = useState<PendingReviewClass[]>([])
   const [workflowPrompt, setWorkflowPrompt] = useState<WorkflowPrompt | null>(null)
   const [loading, setLoading] = useState(true)
+  const [hasSnapshot, setHasSnapshot] = useState(false)
   const [error, setError] = useState('')
   const greeting = useMemo(() => {
     const hour = new Date().getHours()
@@ -31,6 +34,9 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
     let active = true
     let classIdsForRealtime = new Set<string>()
     let refreshTimer: number | undefined
+    let scheduleCheckTimer: number | undefined
+    let refreshing = false
+    let refreshQueued = false
     const load = async (showLoading = false) => {
       if (showLoading) setLoading(true)
       setError('')
@@ -39,29 +45,36 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       if (!active) return
       if (classError) {
         setError(classError.message)
-        setClasses([]); setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setWorkflowPrompt(null); setLoading(false)
+        setLoading(false)
         return
       }
       const classRows = (data ?? []) as ClassItem[]
-      setClasses(classRows)
       const classIds = classRows.map(item => item.id)
-      classIdsForRealtime = new Set(classIds)
       if (!classIds.length) {
-        setUpcoming([]); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setWorkflowPrompt(null); setLoading(false)
+        setClasses(classRows)
+        classIdsForRealtime = new Set()
+        setUpcoming([]); setUpcomingAssessmentCount(0); setOpenAssessmentCount(0); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setWorkflowPrompt(null); setLoading(false)
+        setHasSnapshot(true)
         return
       }
       const now = new Date().toISOString()
-      const [enrolled, pending, assessments, assignmentRows, quizRows] = await Promise.all([
+      const [enrolled, pending, assessments, openAssessments, assignmentRows, quizRows] = await Promise.all([
         client.from('class_enrollments').select('id', { count: 'exact', head: true }).in('class_id', classIds).eq('status', 'enrolled'),
         client.from('class_enrollments').select('class_id').in('class_id', classIds).eq('status', 'pending'),
-        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at').in('class_id', classIds)
-          .not('published_at', 'is', null).gt('closes_at', now).order('opens_at').limit(5),
+        client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at', { count: 'exact' }).in('class_id', classIds)
+          .not('published_at', 'is', null).is('archived_at', null).gt('closes_at', now).order('opens_at').limit(5),
+        client.from('quizzes').select('id', { count: 'exact', head: true }).in('class_id', classIds)
+          .not('published_at', 'is', null).is('archived_at', null).lte('opens_at', now).gt('closes_at', now),
         client.from('assignments').select('id,class_id').in('class_id', classIds),
         client.from('quizzes').select('id,class_id').in('class_id', classIds),
       ])
       if (!active) return
-      const failure = enrolled.error || pending.error || assessments.error || assignmentRows.error || quizRows.error
-      if (failure) { setError(failure.message); setWorkflowPrompt(null) }
+      const failure = enrolled.error || pending.error || assessments.error || openAssessments.error || assignmentRows.error || quizRows.error
+      // Keep the last complete dashboard snapshot if one query failed. Replacing
+      // failed counts with zero makes a temporary network error look like real data.
+      if (failure) { setError(failure.message); setLoading(false); return }
+      setClasses(classRows)
+      classIdsForRealtime = new Set(classIds)
       const requestCounts = new Map<string, number>()
       for (const row of pending.data ?? []) requestCounts.set(row.class_id, (requestCounts.get(row.class_id) ?? 0) + 1)
       const classNames = new Map(classRows.map(item => [item.id, item.name]))
@@ -70,11 +83,12 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       setStudentCount(enrolled.count ?? 0)
       setPendingCount(pending.data?.length ?? 0)
       setPendingClasses(groupedRequests)
+      setUpcomingAssessmentCount(assessments.count ?? 0)
+      setOpenAssessmentCount(openAssessments.count ?? 0)
       const assignmentIds = (assignmentRows.data ?? []).map(row => row.id)
       const quizIds = (quizRows.data ?? []).map(row => row.id)
       const firstActiveClass = classRows.find(item => item.is_active)
-      if (failure) setWorkflowPrompt(null)
-      else if ((pending.data?.length ?? 0) > 0) setWorkflowPrompt(null)
+      if ((pending.data?.length ?? 0) > 0) setWorkflowPrompt(null)
       else if ((enrolled.count ?? 0) === 0 && firstActiveClass) setWorkflowPrompt({
         title: 'Next: invite students to your class',
         description: 'Share the class code so students can request to join. Review requests from the People tab.',
@@ -93,7 +107,11 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
         quizIds.length ? client.from('quiz_attempts').select('quiz_id').in('quiz_id', quizIds).eq('status', 'needs_grading') : Promise.resolve({ data: [], error: null }),
       ])
       if (!active) return
-      if (assignmentSubmissions.error || quizAttempts.error) setError(assignmentSubmissions.error?.message ?? quizAttempts.error?.message ?? 'Could not load pending grading work.')
+      if (assignmentSubmissions.error || quizAttempts.error) {
+        setError(assignmentSubmissions.error?.message ?? quizAttempts.error?.message ?? 'Could not load pending grading work.')
+        setLoading(false)
+        return
+      }
       const assignmentClassById = new Map((assignmentRows.data ?? []).map(row => [row.id, row.class_id]))
       const quizClassById = new Map((quizRows.data ?? []).map(row => [row.id, row.class_id]))
       const reviewCounts = new Map<string, { assignment_count: number; assessment_count: number }>()
@@ -108,28 +126,51 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       setReviewClasses([...reviewCounts].map(([id, counts]) => ({ class_id: id, class_name: classNames.get(id) ?? 'Class', ...counts }))
         .sort((a, b) => (b.assignment_count + b.assessment_count) - (a.assignment_count + a.assessment_count) || a.class_name.localeCompare(b.class_name)))
       setUpcoming((assessments.data ?? []) as UpcomingAssessment[])
+      setHasSnapshot(true)
       setLoading(false)
+    }
+    const refresh = (showLoading = false) => {
+      if (refreshing) { refreshQueued = true; return }
+      refreshing = true
+      void load(showLoading).catch(loadError => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : 'Could not load teacher dashboard updates.')
+          setLoading(false)
+        }
+      }).finally(() => {
+        refreshing = false
+        if (refreshQueued && active) { refreshQueued = false; refresh() }
+      })
     }
     const scheduleRefresh = () => {
       window.clearTimeout(refreshTimer)
-      refreshTimer = window.setTimeout(() => { void load() }, 220)
+      refreshTimer = window.setTimeout(() => refresh(), 220)
     }
     const refreshWhenVisible = () => { if (document.visibilityState === 'visible') scheduleRefresh() }
     const channel = client.channel(`teacher-dashboard-work-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'classes', filter: `teacher_id=eq.${userId}` }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments' }, payload => {
-        const classId = (payload.new as { class_id?: string }).class_id
+        const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
         if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, scheduleRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, payload => {
+        const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
+        if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
+      })
       .subscribe()
+    scheduleCheckTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') scheduleRefresh()
+    }, 60_000)
     window.addEventListener('focus', scheduleRefresh)
     window.addEventListener('pageshow', scheduleRefresh)
     document.addEventListener('visibilitychange', refreshWhenVisible)
-    void load(true)
+    refresh(true)
     return () => {
       active = false
       window.clearTimeout(refreshTimer)
+      window.clearInterval(scheduleCheckTimer)
       window.removeEventListener('focus', scheduleRefresh)
       window.removeEventListener('pageshow', scheduleRefresh)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
@@ -139,7 +180,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
 
   const classNames = new Map(classes.map(item => [item.id, item.name]))
   const activeClasses = classes.filter(item => item.is_active)
-  const openAssessments = upcoming.filter(item => new Date(item.opens_at).getTime() <= Date.now()).length
+  const openAssessments = openAssessmentCount ?? 0
 
   return <div className="page-content teacher-dashboard">
     <section className="teacher-dashboard-hero">
@@ -161,10 +202,10 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
     {!loading && workflowPrompt && <section className="teacher-workflow-prompt" aria-label="Next setup step"><span className="teacher-workflow-prompt-icon"><ArrowRight size={17} /></span><div><span className="section-kicker">YOUR NEXT STEP</span><h2>{workflowPrompt.title}</h2><p>{workflowPrompt.description}</p></div><Link to={workflowPrompt.href}>{workflowPrompt.action}<ArrowRight size={14} /></Link></section>}
 
     <section className="teacher-dashboard-stats" aria-label="Teaching overview">
-      <article className="teacher-dashboard-stat"><span className="teacher-stat-icon maroon"><BookOpen size={17} /></span><div><small>ACTIVE CLASSES</small><strong>{loading ? '—' : activeClasses.length}</strong><span>{classes.length === 1 ? 'class assigned' : 'classes assigned'}</span></div><Link to="/classes" aria-label="View classes"><ArrowUpRight size={16} /></Link></article>
-      <article className="teacher-dashboard-stat"><span className="teacher-stat-icon gold"><UsersRound size={17} /></span><div><small>ENROLLED STUDENTS</small><strong>{loading ? '—' : studentCount}</strong><span>Across your classes</span></div><Link to="/classes" aria-label="View class rosters"><ArrowUpRight size={16} /></Link></article>
-      <article className={`teacher-dashboard-stat ${pendingCount ? 'teacher-stat-attention' : ''}`}><span className="teacher-stat-icon rose"><ClipboardList size={17} /></span><div><small>JOIN REQUESTS</small><strong>{loading ? '—' : pendingCount}</strong><span>{pendingCount ? 'Waiting for your review' : 'All caught up'}</span></div><Link to="/classes" aria-label="Review class requests"><ArrowUpRight size={16} /></Link></article>
-      <article className="teacher-dashboard-stat"><span className="teacher-stat-icon green"><Activity size={17} /></span><div><small>OPEN ASSESSMENTS</small><strong>{loading ? '—' : openAssessments}</strong><span>{upcoming.length} upcoming in total</span></div><Link to="/classes" aria-label="Open classes and assessments"><ArrowUpRight size={16} /></Link></article>
+      <article className="teacher-dashboard-stat"><span className="teacher-stat-icon maroon"><BookOpen size={17} /></span><div><small>ACTIVE CLASSES</small><strong>{loading || !hasSnapshot ? '—' : activeClasses.length}</strong><span>{classes.length === 1 ? 'class assigned' : 'classes assigned'}</span></div><Link to="/classes" aria-label="View classes"><ArrowUpRight size={16} /></Link></article>
+      <article className="teacher-dashboard-stat"><span className="teacher-stat-icon gold"><UsersRound size={17} /></span><div><small>ENROLLED STUDENTS</small><strong>{loading || !hasSnapshot || studentCount === null ? '—' : studentCount}</strong><span>Across your classes</span></div><Link to="/classes" aria-label="View class rosters"><ArrowUpRight size={16} /></Link></article>
+      <article className={`teacher-dashboard-stat ${pendingCount ? 'teacher-stat-attention' : ''}`}><span className="teacher-stat-icon rose"><ClipboardList size={17} /></span><div><small>JOIN REQUESTS</small><strong>{loading || pendingCount === null ? '—' : pendingCount}</strong><span>{pendingCount === null ? 'Temporarily unavailable' : pendingCount ? 'Waiting for your review' : 'All caught up'}</span></div><Link to="/classes" aria-label="Review class requests"><ArrowUpRight size={16} /></Link></article>
+      <article className="teacher-dashboard-stat"><span className="teacher-stat-icon green"><Activity size={17} /></span><div><small>OPEN ASSESSMENTS</small><strong>{loading || !hasSnapshot || openAssessmentCount === null ? '—' : openAssessments}</strong><span>{hasSnapshot ? upcomingAssessmentCount ?? 0 : '—'} upcoming in total</span></div><Link to="/classes" aria-label="Open classes and assessments"><ArrowUpRight size={16} /></Link></article>
     </section>
 
     {pendingClasses.length > 0 && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>NEEDS YOUR ATTENTION</span><h2>Join requests</h2><p>{pendingCount} student {pendingCount === 1 ? 'request' : 'requests'} across {pendingClasses.length} {pendingClasses.length === 1 ? 'class' : 'classes'}.</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header><div className="teacher-dashboard-class-list">{pendingClasses.map(item => <Link to={`/classes/${item.class_id}?tab=people`} className="teacher-dashboard-class" key={item.class_id}><span className="teacher-class-icon"><UsersRound size={17} /></span><span className="teacher-class-copy"><strong>{item.class_name}</strong><small>{item.count} student {item.count === 1 ? 'request' : 'requests'} awaiting review</small></span><span className="teacher-class-status is-active">Review</span><ArrowRight className="teacher-class-arrow" size={16} /></Link>)}</div></section>}
@@ -174,13 +215,13 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
     <div className="teacher-dashboard-content">
       <section className="teacher-dashboard-panel teacher-classes-panel">
         <header className="teacher-dashboard-panel-heading"><div><span>YOUR TEACHING</span><h2>My classes</h2><p>Open a class to manage lessons and student work.</p></div><Link to="/classes" className="teacher-panel-link">All classes <ArrowRight size={14} /></Link></header>
-        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading classes"><i /><i /><i /></div> : classes.length ? <div className="teacher-dashboard-class-list">{classes.slice(0, 4).map(item => <Link to={`/classes/${item.id}`} className="teacher-dashboard-class" key={item.id}><span className="teacher-class-icon"><BookOpen size={17} /></span><span className="teacher-class-copy"><strong>{item.name}</strong><small>{[item.grade_level, item.section && `Section ${item.section}`, item.room && `Room ${item.room}`].filter(Boolean).join(' · ') || 'Class workspace'}</small></span><span className={`teacher-class-status ${item.is_active ? 'is-active' : ''}`}>{item.is_active ? 'Active' : 'Inactive'}</span><ArrowRight className="teacher-class-arrow" size={16} /></Link>)}</div> : <div className="teacher-dashboard-empty"><span><BookOpen size={19} /></span><strong>Set up your teaching space</strong><p>Add a subject, then create a class and share its enrollment code with your students.</p><div className="teacher-dashboard-empty-actions"><Link to="/subjects">Add a subject <ArrowRight size={14} /></Link><Link to="/classes">Create a class <ArrowRight size={14} /></Link></div></div>}
+        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading classes"><i /><i /><i /></div> : !hasSnapshot ? <div className="teacher-dashboard-empty"><span><BookOpen size={19} /></span><strong>Class list unavailable</strong><p>We couldn’t refresh your classes. Your current data will remain visible after a successful retry.</p></div> : classes.length ? <div className="teacher-dashboard-class-list">{classes.slice(0, 4).map(item => <Link to={`/classes/${item.id}`} className="teacher-dashboard-class" key={item.id}><span className="teacher-class-icon"><BookOpen size={17} /></span><span className="teacher-class-copy"><strong>{item.name}</strong><small>{[item.grade_level, item.section && `Section ${item.section}`, item.room && `Room ${item.room}`].filter(Boolean).join(' · ') || 'Class workspace'}</small></span><span className={`teacher-class-status ${item.is_active ? 'is-active' : ''}`}>{item.is_active ? 'Active' : 'Inactive'}</span><ArrowRight className="teacher-class-arrow" size={16} /></Link>)}</div> : <div className="teacher-dashboard-empty"><span><BookOpen size={19} /></span><strong>Set up your teaching space</strong><p>Add a subject, then create a class and share its enrollment code with your students.</p><div className="teacher-dashboard-empty-actions"><Link to="/subjects">Add a subject <ArrowRight size={14} /></Link><Link to="/classes">Create a class <ArrowRight size={14} /></Link></div></div>}
         {classes.length > 4 && <Link to="/classes" className="teacher-dashboard-more">View {classes.length - 4} more classes <ArrowRight size={14} /></Link>}
       </section>
 
       <section className="teacher-dashboard-panel teacher-assessments-panel">
         <header className="teacher-dashboard-panel-heading"><div><span>PLAN AHEAD</span><h2>Upcoming assessments</h2><p>Published quizzes and exams in your classes.</p></div><span className="teacher-assessment-heading-icon"><ChartNoAxesCombined size={18} /></span></header>
-        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading assessments"><i /><i /><i /></div> : upcoming.length ? <div className="teacher-assessment-list">{upcoming.slice(0, 4).map(item => <Link to={`/classes/${item.class_id}`} className="teacher-assessment-item" key={item.id}><span className={`teacher-assessment-type ${item.activity_type}`}>{item.activity_type === 'exam' ? 'EXAM' : 'QUIZ'}</span><span className="teacher-assessment-copy"><strong>{item.title}</strong><small>{classNames.get(item.class_id) ?? 'Class'} · {new Date(item.opens_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small></span><span className="teacher-assessment-close"><Clock3 size={13} /> Closes {new Date(item.closes_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><ArrowRight className="teacher-class-arrow" size={15} /></Link>)}</div> : <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>No upcoming assessments</strong><p>Published quizzes and exams will appear here as their dates approach.</p></div>}
+        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading assessments"><i /><i /><i /></div> : !hasSnapshot ? <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>Assessment list unavailable</strong><p>We couldn’t load the current list. Try again when your connection is stable.</p></div> : upcoming.length ? <div className="teacher-assessment-list">{upcoming.slice(0, 4).map(item => <Link to={`/classes/${item.class_id}`} className="teacher-assessment-item" key={item.id}><span className={`teacher-assessment-type ${item.activity_type}`}>{item.activity_type === 'exam' ? 'EXAM' : 'QUIZ'}</span><span className="teacher-assessment-copy"><strong>{item.title}</strong><small>{classNames.get(item.class_id) ?? 'Class'} · {new Date(item.opens_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small></span><span className="teacher-assessment-close"><Clock3 size={13} /> Closes {new Date(item.closes_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><ArrowRight className="teacher-class-arrow" size={15} /></Link>)}</div> : <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>No upcoming assessments</strong><p>Published quizzes and exams will appear here as their dates approach.</p></div>}
         <Link to="/calendar" className="teacher-dashboard-more">View teaching calendar <ArrowRight size={14} /></Link>
       </section>
     </div>

@@ -1,5 +1,6 @@
 -- Step 80: deliver notifications for class announcements scheduled for a future time.
 -- Apply after steps 8 and 26. The student notification feed calls this catch-up RPC.
+begin;
 
 create or replace function public.sync_due_class_post_notifications()
 returns integer
@@ -24,6 +25,7 @@ begin
   from public.class_posts p
   join public.class_enrollments e on e.class_id = p.class_id
     and e.student_id = caller and e.status = 'enrolled'
+    and e.enrolled_at <= p.published_at
   where p.published_at <= now()
   on conflict (recipient_id, event_key) do nothing;
 
@@ -34,3 +36,5 @@ $$;
 
 revoke all on function public.sync_due_class_post_notifications() from public, anon;
 grant execute on function public.sync_due_class_post_notifications() to authenticated;
+
+commit;

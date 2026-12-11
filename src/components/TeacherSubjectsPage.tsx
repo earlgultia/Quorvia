@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, BookOpen, Pencil, Plus, Trash2, Video } from 'lucide-react'
+import { useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { Link } from 'react-router-dom'
@@ -22,49 +23,68 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Subject | null>(null)
+  const loadSequence = useRef(0)
 
   const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
-    const [subjectResult, classResult] = await Promise.all([
-      supabase.from('subjects').select('id,name,code,description').eq('teacher_id', userId).order('name'),
-      supabase.from('classes').select('id,name,subject_id').eq('teacher_id', userId),
-    ])
-    const failure = subjectResult.error || classResult.error
-    if (failure) setError(failure.message)
-    else {
-      setSubjects((subjectResult.data ?? []) as Subject[])
-      setClasses((classResult.data ?? []) as SubjectClass[])
-      setUsage((classResult.data ?? []).reduce((counts, row) => {
-        if (row.subject_id) counts[row.subject_id] = (counts[row.subject_id] ?? 0) + 1
-        return counts
-      }, {} as Record<string, number>))
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    try {
+      const [subjectResult, classResult] = await Promise.all([
+        supabase.from('subjects').select('id,name,code,description').eq('teacher_id', userId).order('name'),
+        supabase.from('classes').select('id,name,subject_id').eq('teacher_id', userId),
+      ])
+      if (!isLatest()) return
+      const failure = subjectResult.error || classResult.error
+      if (failure) setError(failure.message)
+      else {
+        setError('')
+        setSubjects((subjectResult.data ?? []) as Subject[])
+        setClasses((classResult.data ?? []) as SubjectClass[])
+        setUsage((classResult.data ?? []).reduce((counts, row) => {
+          if (row.subject_id) counts[row.subject_id] = (counts[row.subject_id] ?? 0) + 1
+          return counts
+        }, {} as Record<string, number>))
+      }
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load your subjects.')
+    } finally {
+      if (isLatest()) setLoading(false)
     }
-    setLoading(false)
   }, [userId])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { loadSequence.current += 1 }
+  }, [load])
   const clearForm = () => { setEditing(null); setName(''); setCode(''); setDescription('') }
   const save = async (event: FormEvent) => {
     event.preventDefault()
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
     const values = { name: name.trim(), code: code.trim() || null, description: description.trim() || null }
-    const request = editing
-      ? supabase.from('subjects').update(values).eq('id', editing).eq('teacher_id', userId)
-      : supabase.from('subjects').insert({ ...values, teacher_id: userId })
-    const { error: saveError } = await request
-    setBusy(false)
-    if (saveError) setError(saveError.message)
-    else { setNotice(editing ? 'Subject updated.' : 'Subject added.'); clearForm(); await load() }
+    try {
+      const request = editing
+        ? supabase.from('subjects').update(values).eq('id', editing).eq('teacher_id', userId)
+        : supabase.from('subjects').insert({ ...values, teacher_id: userId })
+      const { error: saveError } = await request
+      if (saveError) setError(saveError.message)
+      else { setNotice(editing ? 'Subject updated.' : 'Subject added.'); clearForm(); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save this subject.')
+    } finally { setBusy(false) }
   }
   const edit = (subject: Subject) => { setEditing(subject.id); setName(subject.name); setCode(subject.code ?? ''); setDescription(subject.description ?? '') }
   const remove = async (subject: Subject) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { error: deleteError } = await supabase.from('subjects').delete().eq('id', subject.id).eq('teacher_id', userId)
-    setBusy(false)
-    if (deleteError) setError(deleteError.message)
-    else { setPendingDelete(null); setNotice('Subject deleted. Existing classes and their records remain.'); await load() }
+    try {
+      const { error: deleteError } = await supabase.from('subjects').delete().eq('id', subject.id).eq('teacher_id', userId)
+      if (deleteError) setError(deleteError.message)
+      else { setPendingDelete(null); setNotice('Subject deleted. Existing classes and their records remain.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete this subject.')
+    } finally { setBusy(false) }
   }
 
   return <div className="page-content teacher-subjects-page">

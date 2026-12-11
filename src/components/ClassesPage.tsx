@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, BookOpen, Clock3, Copy, GraduationCap, LogOut, Plus, RefreshCw, Search, Trash2, Users, X } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
@@ -34,30 +34,44 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmAction, setConfirmAction] = useState<{ kind: 'leave' | 'delete'; item: ClassRow } | { kind: 'cancel'; request: EnrollmentRequest } | null>(null)
+  const loadSequence = useRef(0)
   const createForm = useForm<ClassValues>({ resolver: zodResolver(classSchema), defaultValues: { name: '', section: '', room: '', grade_level: '', description: '', subject_id: '', enrollment_requires_approval: false } })
   const joinForm = useForm<JoinValues>({ resolver: zodResolver(joinSchema), defaultValues: { code: '' } })
   const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     setError(''); setRequestsError('')
-    const [classResult, subjectResult, requestResult] = await Promise.all([
-      supabase.from('classes').select('id,name,section,subject_id,room,enrollment_code,is_active,teacher_id').order('created_at', { ascending: false }),
-      supabase.from('subjects').select('id,name').order('name'),
-      profile.role === 'student'
-        ? supabase.rpc('get_my_class_enrollment_requests')
-        : Promise.resolve(null),
-    ])
-    const failure = classResult.error || subjectResult.error
-    if (failure) setError(failure.message)
-    else {
-      setClasses((classResult.data ?? []) as ClassRow[]); setSubjects((subjectResult.data ?? []) as Option[])
+    try {
+      const [classResult, subjectResult, requestResult] = await Promise.all([
+        supabase.from('classes').select('id,name,section,subject_id,room,enrollment_code,is_active,teacher_id').order('created_at', { ascending: false }),
+        supabase.from('subjects').select('id,name').order('name'),
+        profile.role === 'student'
+          ? supabase.rpc('get_my_class_enrollment_requests')
+          : Promise.resolve(null),
+      ])
+      if (!isLatest()) return
+      const failure = classResult.error || subjectResult.error
+      if (failure) setError(failure.message)
+      else {
+        setClasses((classResult.data ?? []) as ClassRow[]); setSubjects((subjectResult.data ?? []) as Option[])
+      }
+      if (profile.role === 'student') {
+        const requestData = requestResult?.data
+        const requestError = requestResult?.error
+        if (requestError) {
+          const missingHistoryRpc = requestError.code === 'PGRST202' || requestError.code === '42883'
+          setRequestsError(missingHistoryRpc
+            ? 'Could not load previous requests. Apply Supabase SQL step 48 to enable request history.'
+            : `Could not refresh previous requests. ${requestError.message}`)
+        }
+        else setRequests((requestData ?? []) as EnrollmentRequest[])
+      } else setRequests([])
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load your classes.')
+    } finally {
+      if (isLatest()) setLoading(false)
     }
-    if (profile.role === 'student') {
-      const requestData = requestResult?.data
-      const requestError = requestResult?.error
-      if (requestError) { setRequests([]); setRequestsError('Could not load previous requests. Apply Supabase SQL step 48 to enable request history.') }
-      else setRequests((requestData ?? []) as EnrollmentRequest[])
-    } else setRequests([])
-    setLoading(false)
   }, [profile.id, profile.role])
   useEffect(() => {
     void load()
@@ -73,10 +87,12 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     const client = supabase
     const channel = client && profile.role === 'student'
       ? client.channel(`class-enrollments-${profile.id}`)
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'class_enrollments', filter: `student_id=eq.${profile.id}` }, () => void load())
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'class_enrollments', filter: `student_id=eq.${profile.id}` }, () => void load())
         .subscribe()
       : null
     return () => {
+      loadSequence.current += 1
       window.clearTimeout(refreshTimer)
       window.removeEventListener('focus', refreshWhenVisible)
       window.removeEventListener('pageshow', refreshWhenVisible)
@@ -93,43 +109,56 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
   const createClass = createForm.handleSubmit(async values => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { error: createError } = await supabase.from('classes').insert({
-      teacher_id: profile.id, name: values.name, section: values.section || null, room: values.room || null,
-      grade_level: values.grade_level || null, description: values.description || null,
-      subject_id: values.subject_id || null, enrollment_requires_approval: values.enrollment_requires_approval,
-    })
-    setBusy(false)
-    if (createError) setError(createError.message)
-    else { createForm.reset(); setNotice('Class created. Share its enrollment code with students.'); await load() }
+    try {
+      const { error: createError } = await supabase.from('classes').insert({
+        teacher_id: profile.id, name: values.name, section: values.section || null, room: values.room || null,
+        grade_level: values.grade_level || null, description: values.description || null,
+        subject_id: values.subject_id || null, enrollment_requires_approval: values.enrollment_requires_approval,
+      })
+      if (createError) setError(createError.message)
+      else { createForm.reset(); setNotice('Class created. Share its enrollment code with students.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not create this class.')
+    } finally { setBusy(false) }
   })
   const joinClass = joinForm.handleSubmit(async ({ code }) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { data, error: joinError } = await supabase.rpc('join_class_with_code', { class_code: code.trim().toUpperCase() })
-    setBusy(false)
-    if (joinError) setError(joinError.message)
-    else {
-      const state = data?.[0]?.enrollment_status
-      setNotice(state === 'pending' ? 'Request sent. Your teacher must approve your enrollment.' : state === 'enrolled' ? 'You are enrolled in the class.' : `Your enrollment is currently ${state ?? 'updated'}.`)
-      joinForm.reset(); setJoinModalOpen(false); setStudentTab(state === 'pending' ? 'requests' : 'classes'); await load()
-    }
+    try {
+      const { data, error: joinError } = await supabase.rpc('join_class_with_code', { class_code: code.trim().toUpperCase() })
+      if (joinError) setError(joinError.message)
+      else {
+        const state = data?.[0]?.enrollment_status
+        setNotice(state === 'pending' ? 'Request sent. Your teacher must approve your enrollment.' : state === 'enrolled' ? 'You are enrolled in the class.' : `Your enrollment is currently ${state ?? 'updated'}.`)
+        joinForm.reset(); setJoinModalOpen(false); setStudentTab(state === 'pending' ? 'requests' : 'classes'); await load()
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not join this class. Check the code and try again.')
+    } finally { setBusy(false) }
   })
   const cancelEnrollmentRequest = async (request: EnrollmentRequest) => {
     if (!supabase || request.enrollment_status !== 'pending') return
     setBusy(true); setError(''); setNotice('')
-    const { error: cancelError } = await supabase.rpc('leave_class_enrollment', { target_class: request.class_id })
-    setBusy(false)
-    setConfirmAction(null)
-    if (cancelError) setError(cancelError.message)
-    else { setNotice(`Your request to join ${request.class_name} was canceled.`); await load() }
+    try {
+      const { error: cancelError } = await supabase.rpc('leave_class_enrollment', { target_class: request.class_id })
+      setConfirmAction(null)
+      if (cancelError) setError(cancelError.message)
+      else { setNotice(`Your request to join ${request.class_name} was canceled.`); await load() }
+    } catch (cause) {
+      setConfirmAction(null)
+      setError(cause instanceof Error ? cause.message : 'Could not cancel this enrollment request.')
+    } finally { setBusy(false) }
   }
   const regenerate = async (item: ClassRow) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { data, error: regenError } = await supabase.rpc('regenerate_class_enrollment_code', { target_class: item.id })
-    setBusy(false)
-    if (regenError) setError(regenError.message)
-    else { setClasses(prev => prev.map(row => row.id === item.id ? { ...row, enrollment_code: data as string } : row)); setNotice('Enrollment code regenerated.') }
+    try {
+      const { data, error: regenError } = await supabase.rpc('regenerate_class_enrollment_code', { target_class: item.id })
+      if (regenError) setError(regenError.message)
+      else { setClasses(prev => prev.map(row => row.id === item.id ? { ...row, enrollment_code: data as string } : row)); setNotice('Enrollment code regenerated.') }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not regenerate this enrollment code.')
+    } finally { setBusy(false) }
   }
   const copyCode = async (code: string) => {
     try { await navigator.clipboard.writeText(code); setNotice('Enrollment code copied.') }
@@ -138,20 +167,28 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
   const leaveClass = async (item: ClassRow) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { error: leaveError } = await supabase.rpc('leave_class_enrollment', { target_class: item.id })
-    setBusy(false)
-    setConfirmAction(null)
-    if (leaveError) setError(leaveError.message)
-    else { setNotice(`You left ${item.name}.`); await load() }
+    try {
+      const { error: leaveError } = await supabase.rpc('leave_class_enrollment', { target_class: item.id })
+      setConfirmAction(null)
+      if (leaveError) setError(leaveError.message)
+      else { setNotice(`You left ${item.name}.`); await load() }
+    } catch (cause) {
+      setConfirmAction(null)
+      setError(cause instanceof Error ? cause.message : 'Could not leave this class.')
+    } finally { setBusy(false) }
   }
   const deleteClass = async (item: ClassRow) => {
     if (!supabase || !isTeacher) return
     setBusy(true); setError(''); setNotice('')
-    const { error: deleteError } = await supabase.from('classes').delete().eq('id', item.id).eq('teacher_id', profile.id)
-    setBusy(false)
-    setConfirmAction(null)
-    if (deleteError) setError(deleteError.message)
-    else { setNotice(`Class ${item.name} was deleted.`); await load() }
+    try {
+      const { error: deleteError } = await supabase.from('classes').delete().eq('id', item.id).eq('teacher_id', profile.id)
+      setConfirmAction(null)
+      if (deleteError) setError(deleteError.message)
+      else { setNotice(`Class ${item.name} was deleted.`); await load() }
+    } catch (cause) {
+      setConfirmAction(null)
+      setError(cause instanceof Error ? cause.message : 'Could not delete this class.')
+    } finally { setBusy(false) }
   }
   const subjectName = (id: string | null) => subjects.find(s => s.id === id)?.name ?? 'Class workspace'
   const searchedClasses = classes.filter(item => [item.name, subjectName(item.subject_id), item.section ?? '', item.room ?? ''].join(' ').toLowerCase().includes(classSearch.trim().toLowerCase()))

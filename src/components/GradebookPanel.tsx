@@ -32,22 +32,34 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
+  const loadSequence = useRef(0)
 
   const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
-    const gradeRequest = canManage
-      ? supabase.rpc('get_class_gradebook', { target_class: classId, target_period: null })
-      : supabase.rpc('get_student_published_grade', { target_class: classId, target_period: null })
-    const { data: result, error: loadError } = await gradeRequest
-    if (loadError) setError(loadError.message)
-    else if (canManage) {
-      const next = result as GradebookData
-      setData(next); setAssignmentWeight(String(next.assignment_weight)); setAssessmentWeight(String(next.assessment_weight)); setError('')
-    } else { setStudentGrade((result ?? null) as PublishedGrade | null); setError('') }
-    setLoading(false)
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    try {
+      const gradeRequest = canManage
+        ? supabase.rpc('get_class_gradebook', { target_class: classId, target_period: null })
+        : supabase.rpc('get_student_published_grade', { target_class: classId, target_period: null })
+      const { data: result, error: loadError } = await gradeRequest
+      if (!isLatest()) return
+      if (loadError) setError(loadError.message)
+      else if (canManage) {
+        const next = result as GradebookData
+        setData(next); setAssignmentWeight(String(next.assignment_weight)); setAssessmentWeight(String(next.assessment_weight)); setError('')
+      } else { setStudentGrade((result ?? null) as PublishedGrade | null); setError('') }
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load gradebook data.')
+    } finally {
+      if (isLatest()) setLoading(false)
+    }
   }, [canManage, classId])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { loadSequence.current += 1 }
+  }, [load])
   useEffect(() => {
     if (notificationKey === lastNotificationKey.current) return
     lastNotificationKey.current = notificationKey
@@ -147,25 +159,31 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
       setError('Assignment and assessment weights must add up to 100%.'); return
     }
     setBusy(true); setError(''); setNotice('')
-    const { error: saveError } = await supabase.rpc('save_class_gradebook_weights', {
-      target_class: classId, assignments_weight: assignments, assessments_weight: assessments,
-    })
-    setBusy(false)
-    if (saveError) setError(saveError.message); else { setNotice('Grade weights saved.'); await load() }
+    try {
+      const { error: saveError } = await supabase.rpc('save_class_gradebook_weights', {
+        target_class: classId, assignments_weight: assignments, assessments_weight: assessments,
+      })
+      if (saveError) setError(saveError.message); else { setNotice('Grade weights saved.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save the class grade weights.')
+    } finally { setBusy(false) }
   }
 
   const publishGrades = async () => {
     if (!supabase) return
     setConfirmPublishOpen(false)
     setBusy(true); setError(''); setNotice('')
-    const { data: result, error: publishError } = await supabase.rpc('publish_class_gradebook', { target_class: classId, target_period: null })
-    setBusy(false)
-    if (publishError) setError(publishError.message)
-    else {
-      const published = result as { student_count?: number }
-      setNotice(`Grades computed and published for ${published.student_count ?? 0} students.`)
-      await load()
-    }
+    try {
+      const { data: result, error: publishError } = await supabase.rpc('publish_class_gradebook', { target_class: classId, target_period: null })
+      if (publishError) setError(publishError.message)
+      else {
+        const published = result as { student_count?: number }
+        setNotice(`Grades computed and published for ${published.student_count ?? 0} students.`)
+        await load()
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not compute and publish the grades.')
+    } finally { setBusy(false) }
   }
 
   const exportDraft = () => {

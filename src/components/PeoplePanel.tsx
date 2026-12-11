@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Search, UserRound, UserRoundX, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
@@ -25,39 +25,44 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
   const [pendingRemoval, setPendingRemoval] = useState<Person | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const loadSequence = useRef(0)
 
   const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     setError('')
-    const [peopleResult, enrollmentResult] = await Promise.all([
-      supabase.rpc('get_class_people', { target_class: classId }),
-      canManage
-        ? supabase.from('class_enrollments').select('id,student_id,requested_at,status')
-          .eq('class_id', classId).in('status', ['pending', 'enrolled'])
-        : Promise.resolve(null),
-    ])
-    const { data, error: queryError } = peopleResult
-    if (queryError) {
-      setError(queryError.message)
-      setLoading(false)
-      return
-    }
+    try {
+      const [peopleResult, enrollmentResult] = await Promise.all([
+        supabase.rpc('get_class_people', { target_class: classId }),
+        canManage
+          ? supabase.from('class_enrollments').select('id,student_id,requested_at,status')
+            .eq('class_id', classId).in('status', ['pending', 'enrolled'])
+          : Promise.resolve(null),
+      ])
+      if (!isLatest()) return
+      const { data, error: queryError } = peopleResult
+      if (queryError) { setError(queryError.message); return }
 
-    let rows = (data ?? []) as Person[]
-    if (canManage) {
-      const enrollmentRows = enrollmentResult?.data
-      const enrollmentError = enrollmentResult?.error
-      if (enrollmentError) setError(enrollmentError.message)
-      else {
-        const enrollmentByStudent = new Map((enrollmentRows ?? []).map(row => [row.student_id, row]))
-        rows = rows.map(person => {
-          const enrollment = enrollmentByStudent.get(person.profile_id)
-          return enrollment ? { ...person, enrollment_id: enrollment.id, requested_at: enrollment.requested_at } : person
-        })
+      let rows = (data ?? []) as Person[]
+      if (canManage) {
+        const enrollmentRows = enrollmentResult?.data
+        const enrollmentError = enrollmentResult?.error
+        if (enrollmentError) setError(enrollmentError.message)
+        else {
+          const enrollmentByStudent = new Map((enrollmentRows ?? []).map(row => [row.student_id, row]))
+          rows = rows.map(person => {
+            const enrollment = enrollmentByStudent.get(person.profile_id)
+            return enrollment ? { ...person, enrollment_id: enrollment.id, requested_at: enrollment.requested_at } : person
+          })
+        }
       }
+      setPeople(rows)
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load class members.')
+    } finally {
+      if (isLatest()) setLoading(false)
     }
-    setPeople(rows)
-    setLoading(false)
   }, [canManage, classId])
 
   useEffect(() => {
@@ -78,6 +83,7 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
         .subscribe()
       : null
     return () => {
+      loadSequence.current += 1
       window.clearTimeout(refreshTimer)
       window.removeEventListener('focus', refreshWhenVisible)
       window.removeEventListener('pageshow', refreshWhenVisible)
@@ -98,16 +104,19 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
     setReviewing(person.enrollment_id)
     setError('')
     setNotice('')
-    const { error: reviewError } = await supabase.rpc('admin_review_enrollment', {
-      target_enrollment: person.enrollment_id,
-      approve,
-    })
-    setReviewing(null)
-    if (reviewError) setError(reviewError.message)
-    else {
-      setNotice(approve ? `${person.first_name}'s enrollment was approved.` : `${person.first_name}'s request was declined.`)
-      await load()
-    }
+    try {
+      const { error: reviewError } = await supabase.rpc('admin_review_enrollment', {
+        target_enrollment: person.enrollment_id,
+        approve,
+      })
+      if (reviewError) setError(reviewError.message)
+      else {
+        setNotice(approve ? `${person.first_name}'s enrollment was approved.` : `${person.first_name}'s request was declined.`)
+        await load()
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not review this enrollment request.')
+    } finally { setReviewing(null) }
   }
 
   const personName = (person: Person) => [person.first_name, person.middle_name, person.last_name].filter(Boolean).join(' ') || 'Student'
@@ -121,10 +130,13 @@ export function PeoplePanel({ classId, canManage = false }: { classId: string; c
     setReviewing(person.enrollment_id)
     setError('')
     setNotice('')
-    const { error: removeError } = await supabase.rpc('teacher_remove_class_student', { target_enrollment: person.enrollment_id })
-    setReviewing(null)
-    if (removeError) setError(removeError.message)
-    else { setNotice(`${name} was removed from this class.`); setPendingRemoval(null); await load() }
+    try {
+      const { error: removeError } = await supabase.rpc('teacher_remove_class_student', { target_enrollment: person.enrollment_id })
+      if (removeError) setError(removeError.message)
+      else { setNotice(`${name} was removed from this class.`); setPendingRemoval(null); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not remove this student from the class.')
+    } finally { setReviewing(null) }
   }
 
   return <section className="people-panel">

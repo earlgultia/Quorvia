@@ -39,19 +39,31 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
   const [materialDialogOpen, setMaterialDialogOpen] = useState(false)
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { title: '', description: '', topic_id: '', source: 'link', resource_url: '' } })
   const source = form.watch('source')
+  const loadSequence = useRef(0)
   const load = useCallback(async () => {
-    if (!supabase) return
-    const { data, error: queryError } = await supabase.from('class_materials').select('id,class_id,topic_id,uploader_id,title,description,storage_path,resource_url,file_name,mime_type,size_bytes,created_at').eq('class_id', classId).order('created_at', { ascending: false })
-    if (queryError) setError(queryError.message)
-    else {
-      const rows = (data ?? []) as Material[]; setItems(rows)
-      const ids = [...new Set(rows.map(row => row.uploader_id))]
-      if (ids.length) {
-        const result = await supabase.from('profiles').select('id,first_name,middle_name,last_name').in('id', ids)
-        setPeople((result.data ?? []) as Person[])
-      } else setPeople([])
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    try {
+      const { data, error: queryError } = await supabase.from('class_materials').select('id,class_id,topic_id,uploader_id,title,description,storage_path,resource_url,file_name,mime_type,size_bytes,created_at').eq('class_id', classId).order('created_at', { ascending: false })
+      if (!isLatest()) return
+      if (queryError) setError(queryError.message)
+      else {
+        const rows = (data ?? []) as Material[]; setItems(rows)
+        const ids = [...new Set(rows.map(row => row.uploader_id))]
+        if (ids.length) {
+          const result = await supabase.from('profiles').select('id,first_name,middle_name,last_name').in('id', ids)
+          if (!isLatest()) return
+          if (result.error) setError(`Class materials loaded, but teacher details could not be loaded: ${result.error.message}`)
+          else { setPeople((result.data ?? []) as Person[]); setError('') }
+        } else setPeople([])
+        if (!ids.length) setError('')
+      }
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load class materials.')
+    } finally {
+      if (isLatest()) setLoading(false)
     }
-    setLoading(false)
   }, [classId])
   useEffect(() => {
     void load()
@@ -60,7 +72,7 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     const channel = client.channel(`class-materials-${classId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'class_materials', filter: `class_id=eq.${classId}` }, () => void load())
       .subscribe()
-    return () => { void client.removeChannel(channel) }
+    return () => { loadSequence.current += 1; void client.removeChannel(channel) }
   }, [classId, load])
   useEffect(() => {
     if (materialNotificationKey === lastMaterialNotificationKey.current) return
@@ -94,33 +106,56 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     }
     setBusy(true); setError(''); setNotice('')
     let storagePath: string | null = null
-    if (values.source === 'file' && file) {
-      const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
-      storagePath = `${classId}/${crypto.randomUUID()}-${safeName}`
-      const { error: uploadError } = await supabase.storage.from('class-materials').upload(storagePath, file, { contentType: file.type, upsert: false })
-      if (uploadError) { setBusy(false); setError(uploadError.message); return }
-    }
-    const { error: insertError } = await supabase.from('class_materials').insert({ class_id: classId, topic_id: values.topic_id || null, uploader_id: userId, title: values.title, description: values.description, storage_path: storagePath, resource_url: resourceUrl, file_name: file?.name ?? null, mime_type: file?.type ?? null, size_bytes: file?.size ?? null })
-    if (insertError && storagePath) await supabase.storage.from('class-materials').remove([storagePath])
-    setBusy(false)
-    if (insertError) setError(insertError.message)
-    else { setNotice('Material added to classwork.'); form.reset(); setFile(null); setMaterialDialogOpen(false); await load() }
+    try {
+      if (values.source === 'file' && file) {
+        const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
+        storagePath = `${classId}/${crypto.randomUUID()}-${safeName}`
+        const { error: uploadError } = await supabase.storage.from('class-materials').upload(storagePath, file, { contentType: file.type, upsert: false })
+        if (uploadError) { setError(uploadError.message); return }
+      }
+      const { error: insertError } = await supabase.from('class_materials').insert({ class_id: classId, topic_id: values.topic_id || null, uploader_id: userId, title: values.title, description: values.description, storage_path: storagePath, resource_url: resourceUrl, file_name: values.source === 'file' ? file?.name ?? null : null, mime_type: values.source === 'file' ? file?.type ?? null : null, size_bytes: values.source === 'file' ? file?.size ?? null : null })
+      if (insertError) {
+        if (storagePath) { try { await supabase.storage.from('class-materials').remove([storagePath]) } catch { /* Keep the database error visible if file cleanup is unavailable. */ } }
+        setError(insertError.message)
+        return
+      }
+      setNotice('Material added to classwork.'); form.reset(); setFile(null); setMaterialDialogOpen(false); await load()
+    } catch (cause) {
+      if (storagePath) { try { await supabase.storage.from('class-materials').remove([storagePath]) } catch { /* Preserve the upload error if cleanup is unavailable. */ } }
+      setError(cause instanceof Error ? cause.message : 'Could not add this class material.')
+    } finally { setBusy(false) }
   })
   const remove = async (item: Material) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { error: rowError } = await supabase.from('class_materials').delete().eq('id', item.id)
-    if (rowError) { setBusy(false); setError(rowError.message); return }
-    if (item.storage_path) {
-      const { error: storageError } = await supabase.storage.from('class-materials').remove([item.storage_path])
-      if (storageError) setError(`Material removed, but its stored file could not be deleted: ${storageError.message}`)
+    try {
+      const { error: rowError } = await supabase.from('class_materials').delete().eq('id', item.id)
+      if (rowError) { setError(rowError.message); return }
+      let cleanupMessage = ''
+      if (item.storage_path) {
+        try {
+          const { error: storageError } = await supabase.storage.from('class-materials').remove([item.storage_path])
+          if (storageError) cleanupMessage = ` The stored file could not be deleted: ${storageError.message}`
+        } catch (cause) {
+          cleanupMessage = ` The stored file could not be deleted: ${cause instanceof Error ? cause.message : 'storage cleanup failed.'}`
+        }
+      }
+      setNotice(`Material removed.${cleanupMessage}`)
+      await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not remove this material.')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false); setNotice('Material removed.'); await load()
   }
   const openFile = async (item: Material) => {
     if (!supabase || !item.storage_path) return
-    const { data, error: signedError } = await supabase.storage.from('class-materials').createSignedUrl(item.storage_path, 60, { download: item.file_name ?? true })
-    if (signedError) setError(signedError.message); else window.location.assign(data.signedUrl)
+    try {
+      const { data, error: signedError } = await supabase.storage.from('class-materials').createSignedUrl(item.storage_path, 60, { download: item.file_name ?? true })
+      if (signedError) setError(signedError.message); else window.location.assign(data.signedUrl)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open this class material.')
+    }
   }
   const materialCard = (item: Material) => <article id={`class-material-${item.id}`} className="material-card" key={item.id}><div className="material-icon">{item.storage_path ? <FileText size={18} /> : <Link2 size={18} />}</div><div className="material-copy"><strong>{item.title}</strong><span>{item.file_name ?? (item.resource_url ? parsePreviewUrl(item.resource_url)?.host : 'Web link')} · Added by {personName(item.uploader_id)} · {new Date(item.created_at).toLocaleDateString()}</span>{item.description && <p>{item.description}</p>}{item.resource_url && <LinkPreviewCard url={item.resource_url} compact />}</div>{item.storage_path ? <Button variant="outline" size="sm" onClick={() => void openFile(item)}><Download size={13} /> Download</Button> : null}{canManage && <button className="icon-button material-delete" disabled={busy} aria-label={`Delete ${item.title}`} onClick={() => void remove(item)}><Trash2 size={14} /></button>}</article>
   const materialsContent = <>

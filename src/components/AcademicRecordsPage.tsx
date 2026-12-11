@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, Download, GraduationCap, Printer, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
@@ -29,13 +29,21 @@ export function AcademicRecordsPage({ userId }: { userId: string }) {
   const [error, setError] = useState('')
   const [classFilter, setClassFilter] = useState('all')
   const [search, setSearch] = useState('')
+  const loadSequence = useRef(0)
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
     if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
-    const { data, error: loadError } = await supabase.rpc('get_student_academic_records')
-    if (loadError) setError(loadError.message)
-    else { setRecords(((data ?? []) as AcademicRecord[]).filter(record => !record.grading_period_id)); setError('') }
-    setLoading(false)
+    try {
+      const { data, error: loadError } = await supabase.rpc('get_student_academic_records')
+      if (sequence !== loadSequence.current) return
+      if (loadError) setError(loadError.message)
+      else { setRecords(((data ?? []) as AcademicRecord[]).filter(record => !record.grading_period_id)); setError('') }
+    } catch (cause) {
+      if (sequence === loadSequence.current) setError(cause instanceof Error ? cause.message : 'Could not load your academic records.')
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -54,6 +62,7 @@ export function AcademicRecordsPage({ userId }: { userId: string }) {
     window.addEventListener('pageshow', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
+      loadSequence.current += 1
       window.clearTimeout(refreshTimer)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('pageshow', refresh)

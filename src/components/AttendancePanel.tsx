@@ -21,22 +21,34 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const [scanSessionId, setScanSessionId] = useState<string | null>(null)
   const [clock, setClock] = useState(Date.now())
   const handledLink = useRef('')
+  const loadSequence = useRef(0)
 
   const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
-    const [sessionResult, reportResult] = await Promise.all([
-      supabase.rpc('get_class_attendance', { target_class: classId }),
-      canManage ? supabase.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null }) : Promise.resolve({ data: [], error: null }),
-    ])
-    if (sessionResult.error) setError(sessionResult.error.message)
-    else if (reportResult.error) setError(reportResult.error.message)
-    else setError('')
-    setSessions((sessionResult.data ?? []) as AttendanceSession[])
-    setReportRows((reportResult.data ?? []) as AttendanceReportRow[])
-    setLoading(false)
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
+    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    try {
+      const [sessionResult, reportResult] = await Promise.all([
+        supabase.rpc('get_class_attendance', { target_class: classId }),
+        canManage ? supabase.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null }) : Promise.resolve({ data: [], error: null }),
+      ])
+      if (!isLatest()) return
+      if (sessionResult.error) setError(sessionResult.error.message)
+      else if (reportResult.error) setError(reportResult.error.message)
+      else setError('')
+      setSessions((sessionResult.data ?? []) as AttendanceSession[])
+      setReportRows((reportResult.data ?? []) as AttendanceReportRow[])
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load class attendance.')
+    } finally {
+      if (isLatest()) setLoading(false)
+    }
   }, [canManage, classId, fromDate, throughDate])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { loadSequence.current += 1 }
+  }, [load])
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000)
     return () => window.clearInterval(timer)
@@ -58,14 +70,17 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     const formElement = event.currentTarget
     const form = new FormData(formElement)
     setBusy(true); setError(''); setNotice('')
-    const { error: createError } = await supabase.rpc('start_attendance_session', {
-      target_class: classId,
-      session_title: String(form.get('title') ?? '').trim(),
-      duration_minutes: Number(form.get('duration_minutes')),
-    })
-    setBusy(false)
-    if (createError) setError(createError.message)
-    else { formElement.reset(); setNotice('Attendance session started. Share the live code with your class.'); await load() }
+    try {
+      const { error: createError } = await supabase.rpc('start_attendance_session', {
+        target_class: classId,
+        session_title: String(form.get('title') ?? '').trim(),
+        duration_minutes: Number(form.get('duration_minutes')),
+      })
+      if (createError) setError(createError.message)
+      else { formElement.reset(); setNotice('Attendance session started. Share the live code with your class.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not start the attendance session.')
+    } finally { setBusy(false) }
   }
 
   const checkIn = async (event: FormEvent<HTMLFormElement>, session: AttendanceSession) => {
@@ -74,12 +89,15 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     const formElement = event.currentTarget
     const code = String(new FormData(formElement).get('code') ?? '').trim()
     setBusy(true); setError(''); setNotice('')
-    const { data, error: checkError } = await supabase.rpc('check_in_attendance', { target_session: session.id, entered_code: code })
-    setBusy(false)
-    if (checkError) { setError(checkError.message); return }
-    const result = data as { success: boolean; message: string }
-    if (!result.success) { setError(result.message); return }
-    setNotice(result.message); setHistoryRefresh(value => value + 1); formElement.reset(); await load()
+    try {
+      const { data, error: checkError } = await supabase.rpc('check_in_attendance', { target_session: session.id, entered_code: code })
+      if (checkError) { setError(checkError.message); return }
+      const result = data as { success: boolean; message: string }
+      if (!result.success) { setError(result.message); return }
+      setNotice(result.message); setHistoryRefresh(value => value + 1); formElement.reset(); await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not check you in. Please try again.')
+    } finally { setBusy(false) }
   }
 
   const checkInQr = async (session: AttendanceSession, scannedValue: string) => {
@@ -115,16 +133,23 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     const [sessionId, code, extra] = checkinLink.split('.')
     const consume = async () => {
       setBusy(true); setError(''); setNotice('')
-      if (!sessionId || !code || extra) setError('This attendance QR link is invalid.')
-      else {
-        const { data, error: checkError } = await supabase!.rpc('check_in_attendance', { target_session: sessionId, entered_code: code })
-        if (checkError) setError(checkError.message)
+      try {
+        if (!sessionId || !code || extra) setError('This attendance QR link is invalid.')
         else {
-          const result = data as { success: boolean; message: string }
-          if (result.success) { setNotice(result.message); setHistoryRefresh(value => value + 1) } else setError(result.message)
+          const { data, error: checkError } = await supabase!.rpc('check_in_attendance', { target_session: sessionId, entered_code: code })
+          if (checkError) setError(checkError.message)
+          else {
+            const result = data as { success: boolean; message: string }
+            if (result.success) { setNotice(result.message); setHistoryRefresh(value => value + 1) } else setError(result.message)
+          }
         }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not process this attendance QR link.')
+      } finally {
+        setBusy(false)
+        onCheckinLinkConsumed()
+        await load()
       }
-      setBusy(false); onCheckinLinkConsumed(); await load()
     }
     void consume()
   }, [checkinLink, load, onCheckinLinkConsumed])
@@ -132,9 +157,12 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const endSession = async (session: AttendanceSession) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { error: endError } = await supabase.rpc('end_attendance_session', { target_session: session.id })
-    setBusy(false)
-    if (endError) setError(endError.message); else { setNotice('Attendance session ended.'); await load() }
+    try {
+      const { error: endError } = await supabase.rpc('end_attendance_session', { target_session: session.id })
+      if (endError) setError(endError.message); else { setNotice('Attendance session ended.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not end the attendance session.')
+    } finally { setBusy(false) }
   }
 
   const exportReport = () => {
@@ -202,13 +230,23 @@ function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; re
     if (!client) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     let active = true
     setLoading(true)
-    client.rpc('get_student_class_attendance_history', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
-      .then(({ data, error: requestError }) => {
+    setError('')
+    const load = async () => {
+      try {
+        const { data, error: requestError } = await client.rpc('get_student_class_attendance_history', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
         if (!active) return
         if (requestError) { setError(requestError.message); setRows([]) }
         else { setError(''); setRows((data ?? []) as StudentAttendanceRow[]) }
-        setLoading(false)
-      })
+      } catch (cause) {
+        if (active) {
+          setRows([])
+          setError(cause instanceof Error ? cause.message : 'Could not load your attendance history.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
     return () => { active = false }
   }, [classId, refreshKey, notificationRefresh, fromDate, throughDate])
 
@@ -276,8 +314,9 @@ function AttendanceQrScanner({ onScan, onClose }: { onScan: (value: string) => v
           videoRef.current.srcObject = stream
           await videoRef.current.play().catch(() => undefined)
         }
-        const detector = Detector ? new Detector({ formats: ['qr_code'] }) : null
-        const decodeQr = detector ? null : (await import('jsqr')).default
+        let detector: BarcodeDetectorLike | null = null
+        try { if (Detector) detector = new Detector({ formats: ['qr_code'] }) } catch { /* use the bundled decoder below */ }
+        let decodeQr = detector ? null : (await import('jsqr')).default
         const canvas = document.createElement('canvas')
         const context = canvas.getContext('2d', { willReadFrequently: true })
         if (!detector && !context) {
@@ -285,14 +324,32 @@ function AttendanceQrScanner({ onScan, onClose }: { onScan: (value: string) => v
           return
         }
         setMessage('Point your rear camera at the teacher’s QR code.')
+        const nativeScanStartedAt = performance.now()
+        const completeScan = (value: string) => {
+          if (!active) return
+          active = false
+          stream?.getTracks().forEach(track => track.stop())
+          onScanRef.current(value)
+        }
         let lastFallbackScan = 0
         const scan = async () => {
           if (!active || !videoRef.current || videoRef.current.readyState < 2) { if (active) frame = window.requestAnimationFrame(() => void scan()); return }
           try {
             if (detector) {
-              const codes = await detector.detect(videoRef.current)
-              if (codes[0]?.rawValue) { onScanRef.current(codes[0].rawValue); return }
-            } else if (context && canvas && performance.now() - lastFallbackScan >= 120) {
+              try {
+                const codes = await detector.detect(videoRef.current)
+                if (codes[0]?.rawValue) { completeScan(codes[0].rawValue); return }
+                if (performance.now() - nativeScanStartedAt > 4000) {
+                  detector = null
+                  decodeQr ??= (await import('jsqr')).default
+                  setMessage('Switching to compatible QR scanning. Keep the code inside the frame.')
+                }
+              } catch {
+                detector = null
+                decodeQr ??= (await import('jsqr')).default
+              }
+            }
+            if (!detector && context && canvas && performance.now() - lastFallbackScan >= 120) {
               lastFallbackScan = performance.now()
               const video = videoRef.current
               const scale = Math.min(1, 720 / video.videoWidth)
@@ -301,7 +358,7 @@ function AttendanceQrScanner({ onScan, onClose }: { onScan: (value: string) => v
               context.drawImage(video, 0, 0, canvas.width, canvas.height)
               const image = context.getImageData(0, 0, canvas.width, canvas.height)
               const code = decodeQr?.(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' })
-              if (code?.data) { onScanRef.current(code.data); return }
+              if (code?.data) { completeScan(code.data); return }
             }
           } catch { /* keep scanning while the camera adjusts */ }
           if (active) frame = window.requestAnimationFrame(() => void scan())

@@ -2,7 +2,7 @@
 
 ## Current state
 
-- The web app production build passes locally.
+- The web app production build passed in an earlier local run; the current working tree has not been rebuilt in this turn.
 - Dashboard routes and classroom tabs load on demand. Shared React, Supabase, Router, and icon dependencies now build as separate cacheable chunks; the app entry is about 50 KB minified and the classroom route chunk is about 15 KB. A cold load still downloads the required shared runtime chunks.
 - Core teacher and student workflows are implemented.
 - A live Supabase pilot is **not yet verified**. SQL deployment state, invitation email delivery, and camera/microphone behavior must be checked in the target project and on the test devices.
@@ -48,7 +48,14 @@
    - Step 74 after steps 6, 48, and 73 so students can see whether they left or were removed and how to request access again.
    - Step 75 after steps 21, 22, and 36 so enrolled students receive private realtime updates when their teacher publishes grades.
    - Step 76 after steps 21, 22, and 36 so teacher Gradebooks and Reports receive realtime grade-publication updates only for classes they own.
-   - Run `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, and Realtime publication. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Step 80 for scheduled class-announcement notifications.
+   - Step 81 for safe login profile recovery.
+   - Step 82 for two-way proctor warning-event delivery.
+   - Step 83 so a resumed exam locks again after its next new flag.
+   - Step 84 to clear transient proctor event rows when an attempt closes.
+   - Step 85 to remove legacy SDP/ICE messages, restrict proctor event types, and cap temporary event payloads at 2 KB.
+   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, and Realtime publication through step 85. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Deploy the current `class-live-call` Edge Function after the app update so assessment rooms issue separate student-publish and teacher-subscribe tokens.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
 6. Create one test teacher, one class, and a few test student accounts. Use test data until the pilot passes.
@@ -72,7 +79,9 @@
 - [ ] Student assignment list correctly labels open, scheduled, overdue, draft saved, submitted, and returned work. Verify scheduled/open and open/overdue labels change without a reload at the configured times.
 - [ ] Schedule an assignment for later; confirm students can prepare a draft but cannot submit or resubmit before its availability time, including through a direct API request.
 - [ ] Open the student notification feed before a scheduled assignment opens, then load it again after the opening time; confirm the alert appears only after release and opens the assignment.
+- [ ] With step 65 updated, enroll a student after an assignment's release time; confirm notification catch-up does not send that student a retroactive alert for it.
 - [ ] Open the student notification feed before a scheduled quiz/exam opens, then load it again after opening; confirm no early alert appears and the catch-up alert opens the assessment.
+- [ ] With step 67 updated, enroll a student after an assessment became available; confirm notification catch-up does not send that student a retroactive alert for it.
 - [ ] For assignments that reject late work, confirm the student form closes after the due time and a saved draft remains private and clearly marked as not submittable.
 - [ ] Confirm submitted assignments and exhausted assessments disappear from Coming up, and tapping a remaining item opens the exact classwork entry.
 - [ ] Student attaches a supported file, confirms it is saved as a private draft, navigates away and back, then submits; teacher must not see the draft file before submission.
@@ -86,6 +95,9 @@
 - [ ] Keep a student's class attendance history open while the teacher finalizes a session; confirm the present/absent row appears without reloading (SQL steps 43 and 66).
 - [ ] Keep a student's dashboard open while the teacher ends attendance and publishes grades; confirm the attendance and grade summary cards update without a reload (SQL steps 43 and 66).
 - [ ] Teacher publishes a quiz; student grants camera/microphone permission, starts, saves answers, and submits; teacher can view the attempt and grade written answers.
+- [ ] While monitoring, confirm the teacher status reflects incoming camera and microphone tracks separately, updates if either track mutes or ends, and gives a recovery hint if tracks do not arrive; a connected WebRTC transport alone must not be reported as live video and audio.
+- [ ] Apply SQL step 84; submit or expire a monitored attempt and confirm its temporary `quiz_proctor_signals` rows are removed while the attempt result and proctor-flag audit history remain.
+- [ ] On Android Chrome and iOS Safari, deny camera or microphone permission once; confirm the student sees browser-specific recovery guidance, the assessment does not start, and a resumed attempt keeps its saved answers. Re-enable permission and confirm retry works.
 - [ ] Keep the student dashboard open while submitting an assignment or quiz; confirm the completed activity leaves Coming up without refreshing the page (Realtime requires SQL steps 43 and 55).
 - [ ] Keep the calendar open in one tab while creating or publishing an assignment/quiz in another; confirm the agenda updates without a manual reload (SQL step 68).
 - [ ] Keep the student calendar open while completing an assignment or using the final quiz attempt elsewhere; confirm completed events disappear without reloading (SQL steps 55 and 68).
@@ -98,13 +110,20 @@
 - [ ] Teacher and student can export their relevant CSV records; sign-out and sign-in work on each account.
 - [ ] Teacher and student can upload and preview a profile picture; confirm JPEG upload on iOS, compressed output, and the 15-day change limit. Do not use an account whose picture should be retained for this check.
 - [ ] Apply SQL step 79. Trigger three distinct proctor flags during a student attempt; confirm the attempt locks with saved answers intact, the teacher gets an alert, and the teacher-issued code resumes that attempt once.
+- [ ] Apply SQL step 83. After the teacher resumes that attempt, trigger one new proctor flag and confirm it locks again, preserves the student's answers, and notifies the teacher again.
+- [ ] For a missed-exam code, confirm the assigned teacher sees the student's reason, the approval generates a one-use code that expires after 30 minutes, and redemption opens the matching exam attempt. Try the code from another student, reuse it, and retry after expiry; each must fail without creating another attempt.
+- [ ] Apply SQL step 81 on a disposable account with a missing profile row; confirm login restores only that account's eligible student or invited-teacher profile and does not allow a client-selected role.
+- [ ] Apply SQL step 82; keep the student's quiz open while the teacher opens and closes live view, then confirm warning events work in both directions and the teacher receives the student's live media only after camera/microphone permission.
+- [ ] Apply SQL step 80; schedule a class announcement, confirm no notification appears before its `published_at` time, then confirm an enrolled student receives one notification after it becomes available and a non-enrolled student receives none.
+- [ ] With step 80 updated, enroll a student after an older announcement was published; confirm the notification catch-up does not send that student a retroactive alert for the old post.
 - [ ] With an enrolled student, request access to a closed exam from **Take Exam**; confirm the assigned teacher sees the reason, issues a code, and the student can start that exam once with the configured time limit.
 
 ## Device and proctoring check
 
-Run the quiz attempt on desktop Chrome, Android Chrome, and iOS Safari before using a monitored assessment with a real class. The site must be HTTPS, and students must grant camera and microphone access. Live media is peer-to-peer and is not recorded. The current configuration has no TURN relay, so restrictive school or mobile networks may prevent the teacher from receiving the live stream. Browser code cannot block OS screenshots or another phone's camera; the watermark and client-side signals are deterrents and review aids, not guarantees.
+Run the quiz attempt on desktop Chrome, Android Chrome, and iOS Safari before using a monitored assessment with a real class. The site must be HTTPS, students must grant camera and microphone access, and the current `class-live-call` function must be deployed. LiveKit Cloud carries live media and provides TURN relays; media is not recorded. School firewalls can still block the domains or ports needed for WebRTC. Browser code cannot block OS screenshots or another phone's camera; client-side signals are review aids, not guarantees.
 
 - [ ] Student can discard a saved assignment draft before or after an assignment closes and confirm its private file is removed without changing an existing submission.
+- [ ] During a monitored assessment, close and reopen the teacher's live view; confirm it reconnects to the same student attempt without another permission prompt, and confirm the student is told the local camera checks continue while the remote view is closed.
 
 ## Go/no-go
 

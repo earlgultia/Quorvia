@@ -42,7 +42,7 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 38. `38_student_leave_class.sql` — lets students leave and later rejoin a class.
 39. `39_teacher_delete_own_classes.sql` — lets a teacher delete classes they own.
 40. `40_account_deletion.sql` — applies cascading deletion rules used by the authenticated account-deletion function.
-41. `41_quiz_live_proctoring.sql` — creates private, short-lived WebRTC signaling for student camera/microphone streams and teacher-visible proctoring flags. It stores no media recordings.
+41. `41_quiz_live_proctoring.sql` — creates private, short-lived proctor event messages for teacher-visible exam warnings and live view status. Camera and microphone media use the authenticated LiveKit room; media is not recorded.
 42. `42_teacher_submission_notifications.sql` — notifies each assigned teacher when an enrolled student submits or resubmits assignment work or completes a quiz/exam attempt.
 43. `43_realtime_user_notifications.sql` — adds user notifications to Supabase Realtime so unread counts and alerts update immediately, while the app keeps periodic refresh as a fallback.
 44. `44_lock_assignment_details_after_submission.sql` — lets teachers edit a published assignment until its first submission, then locks its details while still allowing archive/reopen.
@@ -66,7 +66,7 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 62. `62_teacher_assignment_drafts.sql` — allows teachers to save unpublished assignment drafts, prevents students submitting them, and avoids early alerts for scheduled work.
 63. `63_quiz_review_explanations.sql` — includes teacher-authored question explanations in student answer reviews only after the teacher releases review (run after step 45).
 64. `64_assignment_change_notifications.sql` — alerts enrolled students when a published assignment changes or reopens; run after steps 26 and 62. Live refresh also needs step 43.
-65. `65_scheduled_assignment_notifications.sql` — catches up student alerts after a scheduled assignment opens, without sending alerts before its release time (run after steps 11 and 26).
+65. `65_scheduled_assignment_notifications.sql` — catches up student alerts after a scheduled assignment opens, without sending alerts before its release time or to students who enrolled afterward (run after steps 11 and 26).
 66. `66_attendance_result_notifications.sql` — sends each enrolled student a private present/absent alert when the teacher ends attendance (run after steps 19 and 26; realtime also needs step 43).
 67. `67_scheduled_assessment_notifications.sql` — prevents early quiz/exam alerts and catches up the alert after the opening time when a student notification feed loads (run after steps 26, 64, and 65).
 68. `68_realtime_class_schedule.sql` — publishes assignments and quizzes to Realtime so open calendars refresh as class schedules change (run after steps 43 and 47).
@@ -78,15 +78,17 @@ Open Supabase Dashboard → SQL Editor. Run one SQL file per query, in order, on
 74. `74_student_removed_class_status.sql` — shows students whether they left a class or were removed by their teacher, with rejoin guidance (run after steps 6, 48, and 73).
 75. `75_realtime_student_published_grades.sql` — lets an enrolled student receive Realtime grade-publication updates for only their own grade rows (run after steps 21, 22, and 36).
 76. `76_realtime_teacher_published_grades.sql` — lets assigned teachers receive Realtime grade-publication updates for their own classes (run after steps 21, 22, and 36).
-77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, grade, live-class, exam-recovery, and scheduled-announcement SQL objects, including security and Realtime publication entries. Run it in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations, verify LiveKit secrets/deployment, or prove account/device behavior.
+77. `77_teacher_pilot_preflight.sql` — read-only check of key signup, session, teacher-owned class, proctoring, notification, avatar, reporting, attendance, grade, live-class, exam-recovery, and scheduled-announcement SQL objects through step 85, including security policies and Realtime publication entries. Run the current file in SQL Editor and review `MISSING` rows before testing matching features. It does not apply migrations, verify LiveKit secrets/deployment, or prove account/device behavior.
 78. `78_live_class_rooms.sql` — creates teacher-started, class-scoped live video room state and notifies enrolled students when a teacher starts a live class.
 79. `79_exam_access_and_proctor_lock.sql` — records proctor flags per attempt, locks rather than auto-submits at three flags, lets the assigned teacher issue a single-use continuation code, and adds student missed-exam requests with teacher-issued single-use exam codes.
 80. `80_scheduled_class_post_notifications.sql` — delivers private student notifications when scheduled class announcements become available (run after steps 8 and 26).
 81. `81_login_profile_recovery.sql` — restores only the signed-in user's missing student or invited-teacher profile from trusted account context, without permitting client-selected roles.
-82. `82_fix_quiz_proctor_signaling.sql` — corrects participant RLS checks so teachers and students can receive each other's live quiz-proctor WebRTC signaling messages (run after step 41).
+82. `82_fix_quiz_proctor_signaling.sql` — corrects participant RLS checks so teachers and students can receive each other's live quiz-proctor warning events (run after step 41).
 83. `83_relock_after_first_flag.sql` — preserves the cumulative proctor flag count so a resumed assessment locks again on its next new flag, and sends the teacher a fresh notification for each lock (run after step 79).
+84. `84_clear_closed_quiz_signals.sql` — purges event-message rows from previously closed attempts and deletes temporary proctor event rows when a future attempt leaves `in_progress` (run after steps 41 and 79).
+85. `85_limit_quiz_proctor_events.sql` — removes legacy SDP/ICE handshake rows, restricts event types, and caps temporary JSON payloads at 2 KB (run after steps 41 and 84). If step 85 was already applied, rerun this updated file to add the payload-size constraint.
 
-For quiz/exam live proctoring, apply SQL step 41 and then step 82 in Supabase before using the updated app. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. Video/audio are peer-to-peer and are not recorded; teachers click **Enable student audio** because browsers block autoplay with sound. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. Network/firewall restrictions may prevent a peer-to-peer connection; this setup does not include a TURN relay.
+For quiz/exam live proctoring, apply SQL steps 41, 82, 84, and 85 in Supabase, and deploy the current `class-live-call` Edge Function. Students must allow camera and microphone access over HTTPS. The teacher opens **Watch live camera and mic** on an in-progress attempt. LiveKit Cloud carries the camera and audio; student tokens can publish camera/microphone only, and teacher tokens can subscribe without publishing. Live media is not recorded. Teachers click **Enable student audio** because browsers block autoplay with sound. Face presence, multiple-face, and rough head/eye-direction checks run in the student's browser; their flags are estimates for teacher review, not proof of misconduct. Face analysis downloads the MediaPipe runtime and model from their public CDNs. LiveKit Cloud provides maintained TURN relays, though school firewalls can still block the domains or ports required for WebRTC.
 
 For student answer review, apply SQL step 45. In each published quiz or exam, the teacher can release answer reviews after at least one attempt is completed and all written responses are graded. Students can then review only their own attempts. Releasing answer review does not expose private written-response grading notes.
 
@@ -102,9 +104,11 @@ Apply SQL step 49 after steps 38 and 47 so a student can retry joining a class a
 
 Apply SQL step 50 after steps 37 and 47 to notify teachers when students request or retry enrollment.
 
-Apply SQL step 80 after steps 8 and 26 so students receive an in-app notification when a teacher announcement scheduled for a future time becomes available. The student notification feed calls the secure catch-up RPC; no scheduled job or additional Edge Function is required.
+Apply SQL step 80 after steps 8 and 26 so students enrolled when a teacher announcement becomes available receive an in-app notification. The catch-up RPC excludes students who joined after the announcement was published; the student notification feed calls it securely, so no scheduled job or additional Edge Function is required. If step 80 was already applied, rerun the updated file to add the enrollment-time cutoff.
 
 Apply SQL step 81 after steps 2 and 9. It adds a login recovery RPC for accounts whose Auth user exists but whose matching profile row is missing. The RPC restores students from their signup identity metadata and invited teachers from Supabase's invitation status; it never restores or grants the super-admin role.
+
+Apply SQL step 82 after step 41 so the assigned teacher and student can both receive and clear each other's live quiz-proctor warning events. Apply SQL step 83 after step 79 so a resumed attempt keeps its cumulative flag count and locks again on its next new proctor flag. Apply SQL step 84 after steps 41 and 79 to remove temporary proctor event rows when an attempt is submitted, expires, or otherwise closes. The table carries warning events only; LiveKit carries the live media, which is not recorded.
 
 Apply SQL step 51 after step 26 to notify students when assignment grades and feedback are returned.
 
@@ -126,7 +130,9 @@ Apply step 59 after step 11 to let students privately save and resume text or li
 
 Apply step 60 after steps 11 and 59 to keep selected assignment files in the same private bucket until submission. The student can read their own draft file; teachers cannot read it until submission. Redeploy `delete-account` after step 60 so account cleanup also removes saved draft files.
 
-Apply SQL step 67 after steps 26, 64, and 65 so scheduled quizzes and exams notify students only after they open. The notification feed runs the catch-up RPC; realtime delivery also requires step 43.
+Apply SQL step 65 after steps 11 and 26 so the notification feed catches up students on assignments that have become available. The RPC checks enrollment against the assignment's actual release time. If step 65 is already applied, rerun the updated file to add the enrollment-time cutoff.
+
+Apply SQL step 67 after steps 26, 64, and 65 so scheduled quizzes and exams notify students only after they open and only if they were enrolled by the time the assessment became available. The notification feed runs the catch-up RPC; realtime delivery also requires step 43. If step 67 is already applied, rerun the updated file to add the enrollment-time cutoff.
 
 Apply SQL step 68 after steps 43 and 47 to refresh calendars immediately when class assignments, quizzes, or enrollment changes arrive. Row-level security limits Realtime rows to the user's classes.
 

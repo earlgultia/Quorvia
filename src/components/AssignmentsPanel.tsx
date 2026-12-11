@@ -55,6 +55,9 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   const draftsRef = useRef<Record<string, AssignmentDraft>>({})
   const draftTimers = useRef(new Map<string, number>())
   const draftSaveQueues = useRef(new Map<string, Promise<boolean>>())
+  const loadSequence = useRef(0)
+  const selectedRef = useRef(selected)
+  useEffect(() => { selectedRef.current = selected }, [selected])
   const selectedAssignment = assignments.find(item => item.id === selected) ?? null
   const displayAssignments = canManage
     ? assignments.filter(assignment => showDraftAssignments ? assignment.published_at === null : assignment.published_at !== null)
@@ -66,13 +69,20 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     setDraftSaveStates(previous => ({ ...previous, [draft.assignment_id]: 'saving' }))
     const previous = draftSaveQueues.current.get(draft.assignment_id) ?? Promise.resolve(true)
     const request = previous.catch(() => false).then(async () => {
-      const { error: saveError } = await client.from('assignment_submission_drafts').upsert({
-        assignment_id: draft.assignment_id, student_id: userId,
-        response_text: draft.response_text, response_url: draft.response_url,
-        storage_path: draft.storage_path, file_name: draft.file_name, mime_type: draft.mime_type, size_bytes: draft.size_bytes,
-      }, { onConflict: 'assignment_id,student_id' })
-      setDraftSaveStates(current => ({ ...current, [draft.assignment_id]: saveError ? 'error' : 'saved' }))
-      return !saveError
+      try {
+        const { error: saveError } = await client.from('assignment_submission_drafts').upsert({
+          assignment_id: draft.assignment_id, student_id: userId,
+          response_text: draft.response_text, response_url: draft.response_url,
+          storage_path: draft.storage_path, file_name: draft.file_name, mime_type: draft.mime_type, size_bytes: draft.size_bytes,
+        }, { onConflict: 'assignment_id,student_id' })
+        setDraftSaveStates(current => ({ ...current, [draft.assignment_id]: saveError ? 'error' : 'saved' }))
+        if (saveError) setError(saveError.message)
+        return !saveError
+      } catch (cause) {
+        setDraftSaveStates(current => ({ ...current, [draft.assignment_id]: 'error' }))
+        setError(cause instanceof Error ? cause.message : 'Could not save your response draft.')
+        return false
+      }
     })
     draftSaveQueues.current.set(draft.assignment_id, request)
     try { return await request }
@@ -101,22 +111,31 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     setDiscardingResponseDraft(true); setError('')
     const timer = draftTimers.current.get(assignmentId)
     if (timer) { window.clearTimeout(timer); draftTimers.current.delete(assignmentId) }
-    const pendingSave = draftSaveQueues.current.get(assignmentId)
-    if (pendingSave) await pendingSave
-    const { error: deleteError } = await supabase.from('assignment_submission_drafts').delete().eq('assignment_id', assignmentId).eq('student_id', userId)
-    if (deleteError) { setDiscardingResponseDraft(false); setError(deleteError.message); return }
-    const nextDrafts = { ...draftsRef.current }
-    delete nextDrafts[assignmentId]
-    draftsRef.current = nextDrafts
-    setDrafts(nextDrafts)
-    setDraftSaveStates(previous => { const next = { ...previous }; delete next[assignmentId]; return next })
-    setResponseDraftToDiscard(null)
-    if (draft.storage_path) {
-      const { error: fileError } = await supabase.storage.from('assignment-submissions').remove([draft.storage_path])
-      if (fileError) setError(`The draft was discarded, but its uploaded file could not be removed: ${fileError.message}`)
+    try {
+      const pendingSave = draftSaveQueues.current.get(assignmentId)
+      if (pendingSave) await pendingSave
+      const { error: deleteError } = await supabase.from('assignment_submission_drafts').delete().eq('assignment_id', assignmentId).eq('student_id', userId)
+      if (deleteError) { setError(deleteError.message); return }
+      const nextDrafts = { ...draftsRef.current }
+      delete nextDrafts[assignmentId]
+      draftsRef.current = nextDrafts
+      setDrafts(nextDrafts)
+      setDraftSaveStates(previous => { const next = { ...previous }; delete next[assignmentId]; return next })
+      setResponseDraftToDiscard(null)
+      if (draft.storage_path) {
+        try {
+          const { error: fileError } = await supabase.storage.from('assignment-submissions').remove([draft.storage_path])
+          if (fileError) setError(`The draft was discarded, but its uploaded file could not be removed: ${fileError.message}`)
+        } catch (cause) {
+          setError(cause instanceof Error ? `The draft was discarded, but its uploaded file could not be removed: ${cause.message}` : 'The draft was discarded, but its uploaded file could not be removed.')
+        }
+      }
+      setNotice('Saved assignment draft discarded.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not discard this saved draft. Please try again.')
+    } finally {
+      setDiscardingResponseDraft(false)
     }
-    setDiscardingResponseDraft(false)
-    setNotice('Saved assignment draft discarded.')
   }
 
   useEffect(() => () => {
@@ -151,22 +170,33 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
     const path = `${classId}/${assignment.id}/${userId}/${crypto.randomUUID()}-${safeName}`
     setDraftSaveStates(state => ({ ...state, [assignment.id]: 'saving' }))
-    const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
-    if (uploadError) { setDraftSaveStates(state => ({ ...state, [assignment.id]: 'error' })); setError(uploadError.message); return }
-    const latest = draftsRef.current[assignment.id] ?? previous
-    const next = { ...latest, storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size, updated_at: new Date().toISOString() }
-    const nextDrafts = { ...draftsRef.current, [assignment.id]: next }
-    draftsRef.current = nextDrafts
-    setDrafts(nextDrafts)
-    if (await saveAssignmentDraft(next)) {
-      if (previous.storage_path) await supabase.storage.from('assignment-submissions').remove([previous.storage_path])
-      setError(current => current.startsWith('Apply Supabase SQL step 60') ? '' : current)
-    } else {
-      await supabase.storage.from('assignment-submissions').remove([path])
+    try {
+      const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
+      if (uploadError) { setDraftSaveStates(state => ({ ...state, [assignment.id]: 'error' })); setError(uploadError.message); return }
+      const latest = draftsRef.current[assignment.id] ?? previous
+      const next = { ...latest, storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size, updated_at: new Date().toISOString() }
+      const nextDrafts = { ...draftsRef.current, [assignment.id]: next }
+      draftsRef.current = nextDrafts
+      setDrafts(nextDrafts)
+      if (await saveAssignmentDraft(next)) {
+        if (previous.storage_path) {
+          try { await supabase.storage.from('assignment-submissions').remove([previous.storage_path]) } catch { /* The replacement is saved; old-file cleanup can be retried. */ }
+        }
+        setError(current => current.startsWith('Apply Supabase SQL step 60') ? '' : current)
+      } else {
+        await supabase.storage.from('assignment-submissions').remove([path])
+        const restored = { ...draftsRef.current, [assignment.id]: previous }
+        draftsRef.current = restored
+        setDrafts(restored)
+        setError('Apply Supabase SQL step 60 to save uploaded files in assignment drafts.')
+      }
+    } catch (cause) {
+      try { await supabase.storage.from('assignment-submissions').remove([path]) } catch { /* Preserve the upload error if cleanup is unavailable. */ }
       const restored = { ...draftsRef.current, [assignment.id]: previous }
       draftsRef.current = restored
       setDrafts(restored)
-      setError('Apply Supabase SQL step 60 to save uploaded files in assignment drafts.')
+      setDraftSaveStates(state => ({ ...state, [assignment.id]: 'error' }))
+      setError(cause instanceof Error ? cause.message : 'Could not save the uploaded draft file. Please try again.')
     }
   }
 
@@ -179,14 +209,26 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const nextDrafts = { ...draftsRef.current, [assignmentId]: next }
     draftsRef.current = nextDrafts
     setDrafts(nextDrafts)
-    if (await saveAssignmentDraft(next)) {
-      const { error: removeError } = await supabase.storage.from('assignment-submissions').remove([current.storage_path])
-      if (removeError) setError(`The file was removed from your draft, but storage cleanup failed: ${removeError.message}`)
-    } else {
+    try {
+      if (await saveAssignmentDraft(next)) {
+        try {
+          const { error: removeError } = await supabase.storage.from('assignment-submissions').remove([current.storage_path])
+          if (removeError) setError(`The file was removed from your draft, but storage cleanup failed: ${removeError.message}`)
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : 'The draft was updated, but its file could not be removed from storage.')
+        }
+      } else {
+        const restored = { ...draftsRef.current, [assignmentId]: current }
+        draftsRef.current = restored
+        setDrafts(restored)
+        setError('Could not update your saved draft. Please try again.')
+      }
+    } catch (cause) {
       const restored = { ...draftsRef.current, [assignmentId]: current }
       draftsRef.current = restored
       setDrafts(restored)
-      setError('Could not update your saved draft. Please try again.')
+      setDraftSaveStates(state => ({ ...state, [assignmentId]: 'error' }))
+      setError(cause instanceof Error ? cause.message : 'Could not update your saved draft. Please try again.')
     }
   }
 
@@ -194,9 +236,13 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     if (!supabase) return
     const draft = draftsRef.current[assignmentId]
     if (!draft?.storage_path) return
-    const { data, error: downloadError } = await supabase.storage.from('assignment-submissions').createSignedUrl(draft.storage_path, 60, { download: draft.file_name ?? true })
-    if (downloadError) setError(downloadError.message)
-    else window.location.assign(data.signedUrl)
+    try {
+      const { data, error: downloadError } = await supabase.storage.from('assignment-submissions').createSignedUrl(draft.storage_path, 60, { download: draft.file_name ?? true })
+      if (downloadError) setError(downloadError.message)
+      else window.location.assign(data.signedUrl)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not download the draft file.')
+    }
   }
 
   const canPreviewAssignmentFile = (fileName: string | null, mimeType: string | null) =>
@@ -204,9 +250,13 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
 
   const previewAssignmentFile = async (path: string | null, fileName: string | null, mimeType: string | null) => {
     if (!supabase || !path) return
-    const { data, error: previewError } = await supabase.storage.from('assignment-submissions').createSignedUrl(path, 60, { download: false })
-    if (previewError) setError(previewError.message)
-    else setFilePreview({ url: data.signedUrl, fileName: fileName ?? 'Submitted file', mimeType: mimeType ?? '' })
+    try {
+      const { data, error: previewError } = await supabase.storage.from('assignment-submissions').createSignedUrl(path, 60, { download: false })
+      if (previewError) setError(previewError.message)
+      else setFilePreview({ url: data.signedUrl, fileName: fileName ?? 'Submitted file', mimeType: mimeType ?? '' })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open this submitted file.')
+    }
   }
 
   useEffect(() => {
@@ -231,23 +281,28 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   }, [])
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
+    const isLatest = () => sequence === loadSequence.current
     if (!supabase) { setLoading(false); return }
     const now = new Date().toISOString()
     const query = supabase.from('assignments').select(fields).eq('class_id', classId)
     const { data, error: queryError } = canManage
       ? await (showArchived ? query.not('archived_at', 'is', null) : query.is('archived_at', null)).order('due_at', { ascending: true })
       : await query.lte('published_at', now).order('due_at', { ascending: true })
+    if (!isLatest()) return
     if (queryError) { setError(queryError.message); setLoading(false); return }
     const rows = (data ?? []) as Assignment[]
     const ids = rows.map(row => row.id)
     let results: Submission[] = []
     if (ids.length) {
       const { data: submissionRows, error: submissionError } = await supabase.from('assignment_submissions').select(submissionFields).in('assignment_id', ids).order('submitted_at', { ascending: false })
+      if (!isLatest()) return
       if (submissionError) setError(submissionError.message)
       results = (submissionRows ?? []) as Submission[]
     }
     if (!canManage && ids.length) {
       const { data: draftRows, error: draftError } = await supabase.from('assignment_submission_drafts').select('assignment_id,response_text,response_url,storage_path,file_name,mime_type,size_bytes,updated_at').in('assignment_id', ids)
+      if (!isLatest()) return
       if (draftError) setError(`Apply Supabase SQL steps 59 and 60 to enable private assignment drafts. ${draftError.message}`)
       else {
         const nextDrafts = Object.fromEntries(((draftRows ?? []) as AssignmentDraft[]).map(draft => [draft.assignment_id, draft]))
@@ -265,15 +320,20 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const preferredRows = canManage
       ? visibleRows.filter(row => showDraftAssignments ? row.published_at === null : row.published_at !== null)
       : visibleRows
-    if (!preferredRows.some(row => row.id === selected)) setSelected(preferredRows[0]?.id ?? '')
+    if (!preferredRows.some(row => row.id === selectedRef.current)) {
+      selectedRef.current = preferredRows[0]?.id ?? ''
+      setSelected(selectedRef.current)
+    }
     setSubmissions(results)
     if (canManage) {
       const { data: enrollmentRows, error: enrollmentError } = await supabase.from('class_enrollments').select('student_id').eq('class_id', classId).eq('status', 'enrolled')
+      if (!isLatest()) return
       if (enrollmentError) setError(enrollmentError.message)
       const enrolledIds = (enrollmentRows ?? []).map(row => row.student_id)
       const studentIds = [...new Set([...enrolledIds, ...results.map(row => row.student_id)])]
       if (studentIds.length) {
         const { data: profileRows, error: profileError } = await supabase.from('profiles').select('id,first_name,middle_name,last_name,student_number').in('id', studentIds)
+        if (!isLatest()) return
         if (profileError) setError(profileError.message)
         const profiles = (profileRows ?? []) as Person[]
         setPeople(profiles)
@@ -281,9 +341,12 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       } else { setPeople([]); setRoster([]) }
     } else { setPeople([]); setRoster([]) }
     setLoading(false)
-  }, [canManage, classId, selected, showArchived, showDraftAssignments])
+  }, [canManage, classId, showArchived, showDraftAssignments])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { loadSequence.current += 1 }
+  }, [load])
   useEffect(() => {
     let refreshTimer: number | undefined
     const refreshWhenVisible = () => {
@@ -387,39 +450,50 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     if (!title || !Number.isFinite(maximum) || maximum <= 0 || !Number.isFinite(assignedDate.getTime()) || !Number.isFinite(dueDate.getTime()) || dueDate <= assignedDate) { setError('Add a title, a valid point value, and a due date after the assigned date.'); return }
     const values = { topic_id: String(form.get('topic_id') ?? '') || null, grading_period_id: null, title, instructions: String(form.get('instructions') ?? ''), description: String(form.get('description') ?? ''), max_points: maximum, assigned_at: assignedDate.toISOString(), due_at: dueDate.toISOString(), submission_type: String(form.get('submission_type')) as Assignment['submission_type'], late_policy: String(form.get('late_policy')) as Assignment['late_policy'], allow_resubmission: form.get('allow_resubmission') === 'on' }
     setBusy(true); setError(''); setNotice('')
-    const existingAssignment = assignments.find(assignment => assignment.id === editingAssignmentId)
-    const publication = publishNow ? new Date().toISOString() : null
-    let savedAssignmentId = editingAssignmentId
-    let saveError: { message: string } | null = null
-    if (editingAssignmentId) {
-      const { error } = await supabase.from('assignments').update({ ...values, ...(existingAssignment?.published_at === null ? { published_at: publication } : {}) }).eq('id', editingAssignmentId).eq('class_id', classId)
-      saveError = error
-    } else {
-      const { data, error } = await supabase.from('assignments').insert({ class_id: classId, author_id: userId, ...values, published_at: publication }).select('id').single()
-      savedAssignmentId = data?.id ?? null
-      saveError = error
+    try {
+      const existingAssignment = assignments.find(assignment => assignment.id === editingAssignmentId)
+      const publication = publishNow ? new Date().toISOString() : null
+      let savedAssignmentId = editingAssignmentId
+      let saveError: { message: string } | null = null
+      if (editingAssignmentId) {
+        const { error } = await supabase.from('assignments').update({ ...values, ...(existingAssignment?.published_at === null ? { published_at: publication } : {}) }).eq('id', editingAssignmentId).eq('class_id', classId)
+        saveError = error
+      } else {
+        const { data, error } = await supabase.from('assignments').insert({ class_id: classId, author_id: userId, ...values, published_at: publication }).select('id').single()
+        savedAssignmentId = data?.id ?? null
+        saveError = error
+      }
+      if (saveError) setError(saveError.message)
+      else { const wasEditing = Boolean(editingAssignmentId); const viewChanges = showDraftAssignments !== !publishNow; formElement.reset(); setEditingAssignmentId(null); setNotice(publishNow ? wasEditing ? 'Assignment saved.' : 'Assignment published.' : 'Assignment draft saved.'); setAssignmentModalOpen(false); setShowDraftAssignments(!publishNow); if (savedAssignmentId) setSelected(savedAssignmentId); if (!viewChanges) await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save the assignment. Please try again.')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
-    if (saveError) setError(saveError.message)
-    else { const wasEditing = Boolean(editingAssignmentId); const viewChanges = showDraftAssignments !== !publishNow; formElement.reset(); setEditingAssignmentId(null); setNotice(publishNow ? wasEditing ? 'Assignment saved.' : 'Assignment published.' : 'Assignment draft saved.'); setAssignmentModalOpen(false); setShowDraftAssignments(!publishNow); if (savedAssignmentId) setSelected(savedAssignmentId); if (!viewChanges) await load() }
   }
 
   const publishAssignmentDraft = async (assignment: Assignment) => {
     if (!supabase || assignment.published_at !== null) return
     setBusy(true); setError(''); setNotice('')
-    const { error: publishError } = await supabase.from('assignments').update({ published_at: new Date().toISOString() }).eq('id', assignment.id).eq('class_id', classId).is('published_at', null)
-    setBusy(false)
-    if (publishError) setError(publishError.message)
-    else { setNotice('Assignment published for enrolled students.'); const leavingDrafts = showDraftAssignments; setShowDraftAssignments(false); if (!leavingDrafts) await load() }
+    try {
+      const { error: publishError } = await supabase.from('assignments').update({ published_at: new Date().toISOString() }).eq('id', assignment.id).eq('class_id', classId).is('published_at', null)
+      if (publishError) setError(publishError.message)
+      else { setNotice('Assignment published for enrolled students.'); const leavingDrafts = showDraftAssignments; setShowDraftAssignments(false); if (!leavingDrafts) await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not publish this assignment.')
+    } finally { setBusy(false) }
   }
 
   const discardAssignmentDraft = async (assignment: Assignment) => {
     if (!supabase || assignment.published_at !== null) return
     setBusy(true); setError(''); setNotice('')
-    const { error: deleteError } = await supabase.from('assignments').delete().eq('id', assignment.id).eq('class_id', classId).is('published_at', null)
-    setBusy(false)
-    if (deleteError) setError(deleteError.message)
-    else { setAssignmentToDiscard(null); setNotice('Assignment draft discarded.'); setSelected(''); await load() }
+    try {
+      const { error: deleteError } = await supabase.from('assignments').delete().eq('id', assignment.id).eq('class_id', classId).is('published_at', null)
+      if (deleteError) setError(deleteError.message)
+      else { setAssignmentToDiscard(null); setNotice('Assignment draft discarded.'); setSelected(''); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not discard this assignment draft.')
+    } finally { setBusy(false) }
   }
 
   const cancelAssignmentEdit = () => {
@@ -542,33 +616,46 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const finalDraft = { ...savedDraft, assignment_id: assignment.id, response_text: text ?? '', response_url: url ?? '', updated_at: new Date().toISOString() }
     draftsRef.current = { ...draftsRef.current, [assignment.id]: finalDraft }
     setDrafts(draftsRef.current)
-    await saveAssignmentDraft(finalDraft)
     setBusy(true); setError(''); setNotice('')
     let path: string | null = finalDraft.storage_path
     let uploadedName = finalDraft.file_name
     let uploadedMime = finalDraft.mime_type
     let uploadedSize = finalDraft.size_bytes
-    if (file && file.size > 0) {
-      const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
-      path = `${classId}/${assignment.id}/${userId}/${crypto.randomUUID()}-${safeName}`
-      const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
-      if (uploadError) { setBusy(false); setError(uploadError.message); return }
-      uploadedName = file.name; uploadedMime = file.type; uploadedSize = file.size
-    }
-    const { error: submitError } = await supabase.rpc('submit_assignment_work', { target_assignment: assignment.id, entered_text: text, entered_url: url, uploaded_path: path, uploaded_name: path ? uploadedName : null, uploaded_mime: path ? uploadedMime : null, uploaded_size: path ? uploadedSize : null })
-    if (submitError && path && path !== finalDraft.storage_path) await supabase.storage.from('assignment-submissions').remove([path])
-    if (!submitError && existing?.storage_path && existing.storage_path !== path) await supabase.storage.from('assignment-submissions').remove([existing.storage_path])
-    setBusy(false)
-    if (submitError) setError(submitError.message)
-    else {
+    try {
+      await saveAssignmentDraft(finalDraft)
+      if (file && file.size > 0) {
+        const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
+        path = `${classId}/${assignment.id}/${userId}/${crypto.randomUUID()}-${safeName}`
+        const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
+        if (uploadError) { setError(uploadError.message); return }
+        uploadedName = file.name; uploadedMime = file.type; uploadedSize = file.size
+      }
+      const { error: submitError } = await supabase.rpc('submit_assignment_work', { target_assignment: assignment.id, entered_text: text, entered_url: url, uploaded_path: path, uploaded_name: path ? uploadedName : null, uploaded_mime: path ? uploadedMime : null, uploaded_size: path ? uploadedSize : null })
+      if (submitError) {
+        if (path && path !== finalDraft.storage_path) await supabase.storage.from('assignment-submissions').remove([path])
+        setError(submitError.message)
+        return
+      }
+      if (existing?.storage_path && existing.storage_path !== path) {
+        try { await supabase.storage.from('assignment-submissions').remove([existing.storage_path]) } catch { /* Submission succeeded; cleanup can be retried separately. */ }
+      }
       const timer = draftTimers.current.get(assignment.id)
       if (timer) { window.clearTimeout(timer); draftTimers.current.delete(assignment.id) }
       const nextDrafts = { ...draftsRef.current }; delete nextDrafts[assignment.id]
       draftsRef.current = nextDrafts; setDrafts(nextDrafts)
       setDraftSaveStates(previous => { const next = { ...previous }; delete next[assignment.id]; return next })
-      await supabase.from('assignment_submission_drafts').delete().eq('assignment_id', assignment.id).eq('student_id', userId)
-      if (finalDraft.storage_path && finalDraft.storage_path !== path) await supabase.storage.from('assignment-submissions').remove([finalDraft.storage_path])
-      setNotice('Your work was submitted.'); await load()
+      try { await supabase.from('assignment_submission_drafts').delete().eq('assignment_id', assignment.id).eq('student_id', userId) } catch { /* Keep the submitted work successful if draft cleanup is offline. */ }
+      if (finalDraft.storage_path && finalDraft.storage_path !== path) {
+        try { await supabase.storage.from('assignment-submissions').remove([finalDraft.storage_path]) } catch { /* Keep the submitted work successful if file cleanup is offline. */ }
+      }
+      setError(''); setNotice('Your work was submitted.'); await load()
+    } catch (cause) {
+      if (path && path !== finalDraft.storage_path) {
+        try { await supabase.storage.from('assignment-submissions').remove([path]) } catch { /* Keep the submission error visible if cleanup is unavailable. */ }
+      }
+      setError(cause instanceof Error ? cause.message : 'Could not submit your assignment. Your draft is still available; please try again.')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -579,24 +666,30 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const score = Number(form.get('score'))
     if (!Number.isFinite(score) || score < 0 || score > assignment.max_points) { setError(`Score must be between 0 and ${assignment.max_points}.`); return }
     setBusy(true); setError(''); setNotice('')
-    const { error: gradeError } = await supabase.rpc('return_assignment_grade', { target_submission: submission.id, awarded_score: score, teacher_feedback: String(form.get('feedback') ?? '') })
-    setBusy(false)
-    if (gradeError) setError(gradeError.message)
-    else { setNotice('Grade returned to student.'); await load() }
+    try {
+      const { error: gradeError } = await supabase.rpc('return_assignment_grade', { target_submission: submission.id, awarded_score: score, teacher_feedback: String(form.get('feedback') ?? '') })
+      if (gradeError) setError(gradeError.message)
+      else { setNotice('Grade returned to student.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not return this grade. Please try again.')
+    } finally { setBusy(false) }
   }
 
   const toggleArchive = async (assignment: Assignment) => {
     if (!supabase) return
     const closing = assignment.archived_at === null
     setBusy(true); setError(''); setNotice('')
-    const { error: updateError } = await supabase.from('assignments').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', assignment.id).eq('class_id', classId)
-    setBusy(false)
-    setAssignmentToToggleArchive(null)
-    if (updateError) setError(updateError.message)
-    else {
-      setNotice(closing ? 'Assignment closed. Existing submissions and grades are preserved.' : 'Assignment reopened for students.')
-      setShowArchived(closing)
-    }
+    try {
+      const { error: updateError } = await supabase.from('assignments').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', assignment.id).eq('class_id', classId)
+      setAssignmentToToggleArchive(null)
+      if (updateError) setError(updateError.message)
+      else {
+        setNotice(closing ? 'Assignment closed. Existing submissions and grades are preserved.' : 'Assignment reopened for students.')
+        setShowArchived(closing)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update this assignment.')
+    } finally { setBusy(false) }
   }
 
   const downloadSubmission = async (submission: Submission) => {

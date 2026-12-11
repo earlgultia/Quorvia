@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Mic, MicOff, Radio, ShieldAlert } from 'lucide-react'
+import { ConnectionState, Room, RoomEvent, Track } from 'livekit-client'
 import { supabase } from '../lib/supabase'
 
-type Signal = { id: string; attempt_id: string; sender_id: string; recipient_id: string; kind: 'offer' | 'answer' | 'ice' | 'event' | 'end'; payload: RTCSessionDescriptionInit | RTCIceCandidateInit | Record<string, unknown> }
+type Signal = { id: string; attempt_id: string; sender_id: string; recipient_id: string; kind: 'event' | 'end'; payload: Record<string, unknown> }
 
 export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag }: {
   mode: 'student' | 'teacher'
@@ -18,10 +19,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
   const [teacherAudioEnabled, setTeacherAudioEnabled] = useState(false)
   const [latestFlag, setLatestFlag] = useState('')
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const pcRef = useRef<RTCPeerConnection | null>(null)
   const sendSignalRef = useRef<((kind: Signal['kind'], payload: Signal['payload']) => Promise<void>) | null>(null)
   const seenSignals = useRef(new Set<string>())
-  const queuedCandidates = useRef<RTCIceCandidateInit[]>([])
   const onFlagRef = useRef(onFlag)
   useEffect(() => { onFlagRef.current = onFlag }, [onFlag])
 
@@ -30,94 +29,180 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
     if (mode === 'student' && !stream) { setStatus('Camera and microphone are not available.'); return }
     const client = supabase
     let alive = true
-    let remoteDescriptionReady = false
-    const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
-    pcRef.current = peer
-    if (mode === 'student' && stream) for (const track of stream.getTracks()) peer.addTrack(track, stream)
-    peer.ontrack = event => { if (alive) setRemoteStream(event.streams[0] ?? null) }
-    peer.onconnectionstatechange = () => {
-      if (!alive) return
-      const state = peer.connectionState
-      setConnected(state === 'connected')
-      if (state === 'connected') setStatus('Live camera and microphone connected')
-      else if (state === 'failed') setStatus('Could not connect across this network. Ask the teacher to retry or use another network.')
-      else if (state === 'disconnected') setStatus('Connection interrupted. Trying to reconnect…')
-    }
+    let room: Room | null = null
+    let mediaWaitTimer: number | undefined
+    const incomingMedia = { audio: false, video: false }
+    const remoteTracks = new Map<string, { track: MediaStreamTrack; listeners: Array<{ type: 'mute' | 'unmute' | 'ended'; handler: EventListener }> }>()
+    seenSignals.current.clear()
+    setRemoteStream(null)
+    setConnected(false)
+    setLatestFlag('')
+    setStatus(mode === 'student' ? 'Connecting securely to your teacher…' : 'Connecting to the secure assessment room…')
 
+    const refreshIncomingMediaStatus = () => {
+      setConnected(room?.state === ConnectionState.Connected && incomingMedia.video && incomingMedia.audio)
+      if (incomingMedia.video && incomingMedia.audio) setStatus(room?.state === ConnectionState.Connected ? 'Student camera and microphone are live.' : 'Student camera and microphone tracks received; reconnecting…')
+      else if (incomingMedia.video) setStatus('Student camera is live; waiting for microphone audio.')
+      else if (incomingMedia.audio) setStatus('Student audio is live; waiting for camera video.')
+      else setStatus(room?.state === ConnectionState.Connected ? 'Secure connection established; waiting for student camera and microphone.' : 'Waiting for student camera and microphone tracks…')
+    }
+    const scheduleMediaWaitMessage = () => {
+      if (mediaWaitTimer !== undefined) window.clearTimeout(mediaWaitTimer)
+      mediaWaitTimer = undefined
+      if (mode !== 'teacher' || room?.state !== ConnectionState.Connected || (incomingMedia.video && incomingMedia.audio)) return
+      mediaWaitTimer = window.setTimeout(() => {
+        if (!alive) return
+        if (!incomingMedia.video && !incomingMedia.audio) setStatus('The secure link is connected, but no student camera or microphone media arrived. Check the student’s browser permissions and network, then reopen live view.')
+        else if (!incomingMedia.video) setStatus('Student audio arrived, but camera video is missing. Ask the student to check camera permission and device access.')
+        else setStatus('Student camera arrived, but microphone audio is missing. Ask the student to check microphone permission and device access.')
+      }, 10_000)
+    }
+    const updateIncomingMedia = (kind: string, available: boolean) => {
+      if (!alive || mode !== 'teacher' || (kind !== 'audio' && kind !== 'video')) return
+      incomingMedia[kind] = available
+      refreshIncomingMediaStatus()
+      scheduleMediaWaitMessage()
+    }
+    const rebuildRemoteStream = () => {
+      const tracks = [...remoteTracks.values()].map(item => item.track).filter(track => track.readyState === 'live')
+      setRemoteStream(tracks.length ? new MediaStream(tracks) : null)
+    }
     const send = async (kind: Signal['kind'], payload: Signal['payload']) => {
-      const { error } = await client.from('quiz_proctor_signals').insert({ attempt_id: attemptId, sender_id: userId, recipient_id: peerId, kind, payload })
-      if (error && alive) setStatus(`Live monitoring setup failed: ${error.message}`)
+      if (!alive) return
+      const payloadBytes = new TextEncoder().encode(JSON.stringify(payload)).byteLength
+      if (payloadBytes > 2048) {
+        if (alive) setStatus('Live monitoring event was too large to send.')
+        return
+      }
+      try {
+        const { error } = await client.from('quiz_proctor_signals').insert({ attempt_id: attemptId, sender_id: userId, recipient_id: peerId, kind, payload })
+        if (error && alive) setStatus(`Live monitoring event could not be sent. Check SQL steps 41, 82, and 85. ${error.message}`)
+      } catch (failure) {
+        if (alive) setStatus(`Live monitoring event could not be sent. Check your connection. ${failure instanceof Error ? failure.message : ''}`)
+      }
     }
     sendSignalRef.current = send
-    const handle = async (signal: Signal) => {
+    const handleSignal = async (signal: Signal) => {
       if (!alive || signal.attempt_id !== attemptId || signal.sender_id !== peerId || seenSignals.current.has(signal.id)) return
       seenSignals.current.add(signal.id)
-      try {
-        if (signal.kind === 'offer' && mode === 'teacher') {
-          await peer.setRemoteDescription(signal.payload as RTCSessionDescriptionInit)
-          remoteDescriptionReady = true
-          for (const candidate of queuedCandidates.current.splice(0)) await peer.addIceCandidate(candidate)
-          const answer = await peer.createAnswer()
-          await peer.setLocalDescription(answer)
-          await send('answer', answer)
-          setStatus('Connecting to the student…')
-        } else if (signal.kind === 'answer' && mode === 'student') {
-          await peer.setRemoteDescription(signal.payload as RTCSessionDescriptionInit)
-          remoteDescriptionReady = true
-          for (const candidate of queuedCandidates.current.splice(0)) await peer.addIceCandidate(candidate)
-        } else if (signal.kind === 'ice') {
-          const candidate = signal.payload as RTCIceCandidateInit
-          if (remoteDescriptionReady) await peer.addIceCandidate(candidate)
-          else queuedCandidates.current.push(candidate)
-        } else if (signal.kind === 'event' && mode === 'teacher') {
-          const eventPayload = signal.payload as Record<string, unknown>
-          const message = typeof eventPayload.message === 'string' ? eventPayload.message : 'Automated proctoring event'
-          setLatestFlag(message)
-        } else if (signal.kind === 'end' && mode === 'student') {
-          setStatus('The teacher ended live monitoring. Your attempt is still active.')
-        }
-        await client.from('quiz_proctor_signals').delete().eq('id', signal.id)
-      } catch (cause) {
-        if (alive) setStatus(`Live monitoring could not connect: ${cause instanceof Error ? cause.message : 'connection error'}`)
+      if (signal.kind === 'event' && mode === 'teacher') {
+        const payload = signal.payload as Record<string, unknown>
+        setLatestFlag(typeof payload.message === 'string' ? payload.message : 'Automated proctoring event')
+      } else if (signal.kind === 'end' && mode === 'student') {
+        setStatus('The teacher closed the live view. Your camera stays active for local exam checks.')
       }
-    }
-
-    peer.onicecandidate = event => {
-      if (event.candidate) void send('ice', event.candidate.toJSON())
+      try { await client.from('quiz_proctor_signals').delete().eq('id', signal.id) }
+      catch { if (alive) setStatus('A live monitoring event could not be cleared. It will retry while this view is open.') }
     }
     const channel = client.channel(`quiz-proctor-${attemptId}-${mode}-${userId}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quiz_proctor_signals', filter: `recipient_id=eq.${userId}` }, event => { void handle(event.new as Signal) })
-      .subscribe(state => { if (state === 'CHANNEL_ERROR' && alive) setStatus('Realtime signaling is unavailable. Apply Supabase SQL steps 41 and 82, then retry.') })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quiz_proctor_signals', filter: `recipient_id=eq.${userId}` }, event => { void handleSignal(event.new as Signal) })
+      .subscribe(state => { if (state === 'CHANNEL_ERROR' && alive) setStatus('Assessment event updates are unavailable. Apply Supabase SQL steps 41 and 82, then retry.') })
 
-    const loadPending = async () => {
-      const { data, error } = await client.from('quiz_proctor_signals').select('*').eq('attempt_id', attemptId).eq('recipient_id', userId).order('created_at')
-      if (error) { if (alive) setStatus(`Live monitoring signaling is unavailable. Check SQL step 82: ${error.message}`); return }
-      for (const signal of (data ?? []) as Signal[]) await handle(signal)
-    }
-    const start = async () => {
-      await new Promise<void>(resolve => { if (channel.state === 'joined') resolve(); else { const check = window.setInterval(() => { if (channel.state === 'joined') { window.clearInterval(check); resolve() } }, 100); window.setTimeout(() => { window.clearInterval(check); resolve() }, 5000) } })
-      if (!alive) return
-      if (mode === 'student') {
-        const offer = await peer.createOffer()
-        await peer.setLocalDescription(offer)
-        await send('offer', offer)
+    const loadPendingSignals = async () => {
+      let data: Signal[] | null = null
+      let error: { message: string } | null = null
+      try {
+        const result = await client.from('quiz_proctor_signals').select('id,attempt_id,sender_id,recipient_id,kind,payload,created_at').eq('attempt_id', attemptId).eq('recipient_id', userId).order('created_at')
+        data = result.data as Signal[] | null
+        error = result.error
+      } catch (failure) {
+        if (alive) setStatus(`Assessment event updates are unavailable. Check your connection. ${failure instanceof Error ? failure.message : ''}`)
+        return
       }
-      await loadPending()
-      const poll = window.setInterval(() => { void loadPending() }, 2500)
-      return () => window.clearInterval(poll)
+      if (error) { if (alive) setStatus(`Assessment event updates are unavailable. Check SQL step 82: ${error.message}`); return }
+      for (const signal of (data ?? []) as Signal[]) await handleSignal(signal)
     }
-    let stopPolling: (() => void) | undefined
-    void start().then(stop => { stopPolling = stop })
+    const connectLiveKit = async () => {
+      await new Promise<void>(resolve => {
+        if (channel.state === 'joined') { resolve(); return }
+        const poll = window.setInterval(() => { if (channel.state === 'joined') { window.clearInterval(poll); window.clearTimeout(timeout); resolve() } }, 100)
+        const timeout = window.setTimeout(() => { window.clearInterval(poll); resolve() }, 5000)
+      })
+      if (!alive) return
+      await loadPendingSignals()
+      const { data, error } = await client.functions.invoke('class-live-call', { body: { mode: 'quiz_join', attemptId } })
+      if (error || !data) {
+        const context = (error as { context?: unknown } | null)?.context
+        const response = typeof Response !== 'undefined' && context instanceof Response ? await context.clone().json().catch(() => null) as { error?: unknown } | null : null
+        const message = typeof response?.error === 'string' ? response.error : error?.message ?? 'The assessment room could not be opened.'
+        if (alive) setStatus(`Live camera and microphone could not connect. ${message}`)
+        return
+      }
+      const connection = data as { token?: string; serverUrl?: string }
+      if (!connection.token || !connection.serverUrl) { if (alive) setStatus('The assessment room returned an incomplete connection. Redeploy class-live-call and retry.'); return }
+      const liveRoom = new Room({ adaptiveStream: true, dynacast: true })
+      room = liveRoom
+      const handleTrackSubscribed = (track: import('livekit-client').RemoteTrack, publication: import('livekit-client').RemoteTrackPublication) => {
+        if (!alive || mode !== 'teacher') return
+        const mediaTrack = track.mediaStreamTrack
+        const id = publication.trackSid || mediaTrack.id
+        const listeners: Array<{ type: 'mute' | 'unmute' | 'ended'; handler: EventListener }> = []
+        const attach = (type: 'mute' | 'unmute' | 'ended', available: boolean) => {
+          const handler: EventListener = () => updateIncomingMedia(mediaTrack.kind, available)
+          mediaTrack.addEventListener(type, handler)
+          listeners.push({ type, handler })
+        }
+        attach('mute', false); attach('unmute', true); attach('ended', false)
+        remoteTracks.set(id, { track: mediaTrack, listeners })
+        updateIncomingMedia(mediaTrack.kind, mediaTrack.readyState === 'live' && !mediaTrack.muted)
+        rebuildRemoteStream()
+      }
+      const handleTrackUnsubscribed = (_track: import('livekit-client').RemoteTrack, publication: import('livekit-client').RemoteTrackPublication) => {
+        const id = publication.trackSid
+        const item = remoteTracks.get(id)
+        if (item) for (const listener of item.listeners) item.track.removeEventListener(listener.type, listener.handler)
+        remoteTracks.delete(id)
+        const remainingKinds = new Set([...remoteTracks.values()].map(item => item.track.kind))
+        if (!remainingKinds.has('video')) incomingMedia.video = false
+        if (!remainingKinds.has('audio')) incomingMedia.audio = false
+        refreshIncomingMediaStatus()
+        scheduleMediaWaitMessage()
+        rebuildRemoteStream()
+      }
+      liveRoom.on(RoomEvent.TrackSubscribed, handleTrackSubscribed)
+      liveRoom.on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed)
+      liveRoom.on(RoomEvent.ConnectionStateChanged, state => {
+        if (!alive) return
+        if (mode === 'teacher') { refreshIncomingMediaStatus(); scheduleMediaWaitMessage() }
+        else {
+          setConnected(state === ConnectionState.Connected)
+          if (state === ConnectionState.Connected) setStatus('Secure assessment room connected. Your camera and microphone are available to your teacher.')
+        }
+        if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting) setStatus('Live monitoring connection interrupted. Reconnecting…')
+        if (state === ConnectionState.Disconnected) { setConnected(false); setStatus('Live monitoring disconnected. Reopen the assessment view to retry.') }
+      })
+      liveRoom.on(RoomEvent.ParticipantConnected, participant => {
+        if (mode === 'student' && alive) setStatus(`${participant.name || 'Your teacher'} opened the live camera and microphone view.`)
+      })
+      try {
+        await liveRoom.connect(connection.serverUrl, connection.token)
+        if (!alive) return
+        if (mode === 'student') setConnected(true)
+        else { refreshIncomingMediaStatus(); scheduleMediaWaitMessage() }
+        if (mode === 'student' && stream) {
+          const videoTrack = stream.getVideoTracks()[0]
+          const audioTrack = stream.getAudioTracks()[0]
+          if (!videoTrack || !audioTrack) throw new Error('Both camera and microphone tracks are required.')
+          await liveRoom.localParticipant.publishTrack(videoTrack, { source: Track.Source.Camera })
+          await liveRoom.localParticipant.publishTrack(audioTrack, { source: Track.Source.Microphone })
+          if (alive) setStatus('Your camera and microphone are connected to the secure assessment room.')
+        }
+      } catch (cause) {
+        if (alive) setStatus(`Could not connect the live camera and microphone. Check your network and retry. ${cause instanceof Error ? cause.message : ''}`)
+      }
+    }
+    void connectLiveKit()
+    const pollSignals = window.setInterval(() => { if (document.visibilityState === 'visible') void loadPendingSignals() }, 2500)
     return () => {
-      alive = false
-      stopPolling?.()
-      void client.removeChannel(channel)
       if (mode === 'teacher') void send('end', {})
+      alive = false
+      window.clearInterval(pollSignals)
+      if (mediaWaitTimer !== undefined) window.clearTimeout(mediaWaitTimer)
+      void client.removeChannel(channel)
       if (sendSignalRef.current === send) sendSignalRef.current = null
-      peer.ontrack = null
-      peer.onicecandidate = null
-      peer.close()
-      pcRef.current = null
+      for (const item of remoteTracks.values()) for (const listener of item.listeners) item.track.removeEventListener(listener.type, listener.handler)
+      if (room) void room.disconnect()
+      remoteTracks.clear()
     }
   }, [attemptId, mode, peerId, stream, userId])
 
@@ -154,6 +239,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
             if (error) { if (alive) setStatus(`Flag could not be recorded. Confirm SQL step 79 is applied. ${error.message}`); return }
             const result = data as { flag_count?: number; locked?: boolean }
             if (typeof result.flag_count === 'number') onFlagRef.current?.(result.flag_count, result.locked === true)
+          }).catch(failure => {
+            if (alive) setStatus(`Flag could not be recorded. Check your connection and SQL step 79. ${failure instanceof Error ? failure.message : ''}`)
           })
       }
     }

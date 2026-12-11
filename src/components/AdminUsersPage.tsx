@@ -18,17 +18,25 @@ export function AdminUsersHome() {
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    Promise.all([
-      supabase!.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
-      supabase!.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
-      supabase!.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'super_admin'),
-    ]).then(([teachers, students, admins]) => {
-      if (!active) return
-      const failed = [teachers, students, admins].find(result => result.error)
-      if (failed?.error) setError(failed.error.message)
-      else setCounts({ teachers: teachers.count ?? 0, students: students.count ?? 0, admins: admins.count ?? 0 })
-      setLoading(false)
-    })
+    const loadCounts = async () => {
+      try {
+        if (!supabase) throw new Error('Quorvia is not connected to the school workspace.')
+        const [teachers, students, admins] = await Promise.all([
+          supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
+          supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
+          supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'super_admin'),
+        ])
+        if (!active) return
+        const failed = [teachers, students, admins].find(result => result.error)
+        if (failed?.error) setError(failed.error.message)
+        else { setCounts({ teachers: teachers.count ?? 0, students: students.count ?? 0, admins: admins.count ?? 0 }); setError('') }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : 'Could not load account totals.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void loadCounts()
     return () => { active = false }
   }, [])
   return <AdminSectionPage title="User accounts" description="Choose a specific account group or manage teacher invitations.">

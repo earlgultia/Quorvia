@@ -28,6 +28,7 @@ begin
     and exists (
       select 1 from public.class_enrollments e
       where e.class_id = a.class_id and e.student_id = caller and e.status = 'enrolled'
+        and e.enrolled_at <= greatest(a.assigned_at, a.published_at)
     )
   on conflict (recipient_id, event_key) do nothing;
 

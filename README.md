@@ -40,7 +40,7 @@ Quorvia uses client-side routes such as `/login` and `/classes`. The included `v
 
 ## Current implementation
 
-Quorvia includes Supabase Auth, student signup with school ID, super-admin teacher invitations, role-protected administration, class creation/enrollment, and class Stream, Classwork, and People views. Classwork supports private file uploads and shared links, teacher submission alerts, and monitored quizzes/exams. Features require their corresponding numbered SQL steps; see `supabase/README.md`. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for scope and next steps.
+Quorvia includes Supabase Auth, student signup with school ID, Google sign-in for configured accounts, super-admin teacher invitations and account administration, and teacher-owned subjects and classes with Stream, Classwork, Attendance, Grades, and People views. Classwork supports private file uploads and shared links, teacher submission alerts, and monitored quizzes/exams. Features require their corresponding numbered SQL steps; see `supabase/README.md`. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for scope and next steps.
 
 ## Current app scope
 
@@ -50,7 +50,7 @@ For password recovery, add the app origin (for local development, `http://localh
 
 ## Phase 2 work now available
 
-The super-admin administration screen manages academic terms, subjects, account roles/status, classes, enrollment requests, and teacher invitations. Sensitive account and class actions use server-side functions with audit records.
+The Super Admin workspace is limited to teacher invitations, account roles and access status, and the audit log. Each teacher manages their own subjects, classes, enrollment requests, classwork, attendance, and grades. School-wide academic years, semesters, and grading-period setup are not part of the active workflow.
 
 
 ## Admin invitations

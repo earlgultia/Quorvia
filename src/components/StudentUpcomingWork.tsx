@@ -18,6 +18,7 @@ const dateLabel = (value: string) => {
 export function StudentUpcomingWork({ userId }: { userId: string }) {
   const [items, setItems] = useState<UpcomingItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [hasSnapshot, setHasSnapshot] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -25,6 +26,8 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
     if (!client) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
     let active = true
     let transitionTimer: number | undefined
+    let retryTimer: number | undefined
+    let retryAttempt = 0
     let refreshing = false
     let refreshQueued = false
 
@@ -32,11 +35,17 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       window.clearTimeout(transitionTimer)
       const now = new Date()
       const horizon = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
-      setError('')
       const { data: classRows, error: classError } = await client.from('classes').select('id,name,section').order('name')
       if (classError) throw classError
       const classes = (classRows ?? []) as ClassRow[]
-      if (!classes.length) { if (active) { setItems([]); setLoading(false) }; return }
+      if (!classes.length) {
+        if (active) {
+          setItems([]); setHasSnapshot(true); setError(''); setLoading(false)
+          retryAttempt = 0
+          window.clearTimeout(retryTimer)
+        }
+        return
+      }
       const classNames = new Map(classes.map(item => [item.id, `${item.name}${item.section ? ` · ${item.section}` : ''}`]))
       const classIds = classes.map(item => item.id)
       const [assignments, assessments] = await Promise.all([
@@ -89,7 +98,11 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
         next.push({ id: `${type}-${assessment.id}`, targetId: assessment.id, classId: assessment.class_id, className: classNames.get(assessment.class_id) ?? 'Class', title: assessment.title, type, action: hasLiveAttempt ? 'In progress' : opening > now ? 'Opens' : 'Closes', at: (opening > now ? opening : closing).toISOString() })
       }
       setItems(next.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 5))
+      setHasSnapshot(true)
+      setError('')
       setLoading(false)
+      retryAttempt = 0
+      window.clearTimeout(retryTimer)
       const transitionTimes = [
         ...(assignments.data ?? []).flatMap(item => [new Date(item.assigned_at).getTime(), new Date(item.due_at).getTime()]),
         ...(assessments.data ?? []).flatMap(item => [new Date(item.opens_at).getTime(), new Date(item.closes_at).getTime()]),
@@ -107,8 +120,10 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       void load().catch(loadError => {
         if (!active) return
         setError(loadError instanceof Error ? loadError.message : 'Could not load upcoming classwork.')
-        setItems([])
         setLoading(false)
+        window.clearTimeout(retryTimer)
+        const retryDelay = Math.min(30_000, 2_000 * (2 ** retryAttempt++))
+        retryTimer = window.setTimeout(refresh, retryDelay)
       }).finally(() => {
         refreshing = false
         if (refreshQueued && active) { refreshQueued = false; refresh() }
@@ -123,15 +138,15 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       .subscribe()
     window.addEventListener('focus', refresh)
     refresh()
-    return () => { active = false; window.clearTimeout(transitionTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
+    return () => { active = false; window.clearTimeout(transitionTimer); window.clearTimeout(retryTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [userId])
 
   return <section className="student-upcoming-panel"><header className="student-upcoming-heading"><div><span className="section-kicker">NEXT 30 DAYS</span><h2>Coming up</h2><p>Release dates, deadlines, and assessment windows from your classes.</p></div><span className="student-upcoming-mark"><CalendarClock size={19} /></span></header>
-    {error ? <div className="student-upcoming-empty" role="alert">Could not load your upcoming work.</div> : loading ? <div className="student-upcoming-empty"><span className="loading-mark" /><span>Checking your class schedule…</span></div> : items.length ? <div className="student-upcoming-list">{items.map(item => {
+    {error && !hasSnapshot ? <div className="student-upcoming-empty" role="alert">Could not load your upcoming work. Check your connection and try again.</div> : loading && !hasSnapshot ? <div className="student-upcoming-empty"><span className="loading-mark" /><span>Checking your class schedule…</span></div> : items.length ? <><div className="student-upcoming-list">{items.map(item => {
       const Icon = item.type === 'assignment' ? FileText : item.type === 'exam' ? ClipboardCheck : BookOpenCheck
       const focus = item.type === 'assignment' ? `focus=assignment-published&assignment=${item.targetId}` : `focus=assessment-published&quiz=${item.targetId}`
       return <Link to={`/classes/${item.classId}?tab=classwork&${focus}`} className={`student-upcoming-item is-${item.type}`} key={item.id}><span className="student-upcoming-icon"><Icon size={16} /></span><span className="student-upcoming-copy"><strong>{item.title}</strong><small>{item.className}</small></span><span className="student-upcoming-date"><b>{item.action}</b><small>{dateLabel(item.at)}</small></span></Link>
-    })}</div> : <div className="student-upcoming-empty"><span>No published deadlines or assessments in the next 30 days.</span></div>}
+    })}</div>{error && <div className="student-upcoming-empty" role="status">Couldn’t refresh your schedule. Showing the last loaded information.</div>}</> : <><div className="student-upcoming-empty"><span>No published deadlines or assessments in the next 30 days.</span></div>{error && <div className="student-upcoming-empty" role="status">Couldn’t refresh your schedule. Showing the last loaded information.</div>}</>}
     <Link to="/calendar" className="student-upcoming-calendar">Open calendar <ArrowRight size={14} /></Link>
   </section>
 }

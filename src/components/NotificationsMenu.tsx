@@ -44,17 +44,21 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
   const dueAssignmentSyncAvailable = useRef(true)
   const dueAssessmentSyncAvailable = useRef(true)
   const dueClassPostSyncAvailable = useRef(true)
+  const loadSequence = useRef(0)
   const root = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
 
   const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
+    const sequence = ++loadSequence.current
+    if (!supabase) { setLoading(false); setLoadError('Quorvia is not connected to the school workspace.'); return }
     const client = supabase
     setLoading(true)
+    try {
     if (role === 'student') {
       let syncFailed = false
       const syncs: Promise<void>[] = []
@@ -80,6 +84,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
         }
       })())
       await Promise.all(syncs)
+      if (sequence !== loadSequence.current) return
       const missingSteps = [
         !dueAssignmentSyncAvailable.current && '65 (assignments)',
         !dueAssessmentSyncAvailable.current && '67 (quizzes and exams)',
@@ -92,9 +97,14 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     const { data, error } = await client.from('user_notifications')
       .select('id,recipient_id,class_id,notification_type,title,message,event_key,created_at,read_at')
       .eq('recipient_id', userId).order('created_at', { ascending: false }).limit(30)
+    if (sequence !== loadSequence.current) return
     if (error) setLoadError('Notifications are unavailable. Confirm SQL step 26 has been applied.')
     else { setItems((data ?? []) as Notification[]); setLoadError('') }
-    setLoading(false)
+    } catch (cause) {
+      if (sequence === loadSequence.current) setLoadError(cause instanceof Error ? cause.message : 'Could not refresh notifications.')
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false)
+    }
   }, [role, userId])
 
   useEffect(() => {
@@ -171,10 +181,15 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   async function markRead(ids: string[]) {
     if (!supabase || ids.length === 0) return
     const now = new Date().toISOString()
-    const { error } = await supabase.from('user_notifications').update({ read_at: now })
-      .in('id', ids).eq('recipient_id', userId).is('read_at', null)
-    if (!error) setItems(current => current.map(item => ids.includes(item.id) ? { ...item, read_at: now } : item))
-    else setLoadError('Could not update notifications. Please try again.')
+    try {
+      const { error } = await supabase.from('user_notifications').update({ read_at: now })
+        .in('id', ids).eq('recipient_id', userId).is('read_at', null)
+      if (error) throw error
+      setItems(current => current.map(item => ids.includes(item.id) ? { ...item, read_at: now } : item))
+      setActionError('')
+    } catch (failure) {
+      setActionError(failure instanceof Error ? failure.message : 'Could not update notifications. Please try again.')
+    }
   }
 
   function openNotification(item: Notification) {
@@ -186,6 +201,11 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     }
     if (item.event_key.startsWith('enrollment:')) {
       navigate('/classes')
+      return
+    }
+    if (item.event_key.startsWith('post:') && item.class_id) {
+      const postId = item.event_key.slice('post:'.length)
+      navigate(`/classes/${item.class_id}?tab=stream&post=${encodeURIComponent(postId)}`)
       return
     }
     if (item.event_key.startsWith('exam-code:') || item.event_key.startsWith('exam-request-declined:')) {
@@ -253,6 +273,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
         {unread > 0 && <button className="notifications-read-all" onClick={() => void markRead(items.filter(item => !item.read_at).map(item => item.id))}><CheckCheck size={15} />Read all</button>}
       </header>
       {syncNotice && <p className="notifications-sync-notice" role="status">{syncNotice}</p>}
+      {actionError && <p className="notifications-sync-notice" role="alert">{actionError}</p>}
       <div className="notifications-list">
         {loadError ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>Could not load notifications</strong><span>{loadError}</span><button className="notifications-read-all" onClick={() => void load()}>Try again</button></div>
           : loading && items.length === 0 ? <div className="notifications-empty"><LoaderCircle className="notifications-spinner" size={19} />Loading notifications…</div>

@@ -118,6 +118,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
   const [expanded, setExpanded] = useState(false)
   const roomShellRef = useRef<HTMLDivElement>(null)
   const nativeFullscreenRef = useRef(false)
+  const refreshSequence = useRef(0)
 
   const toggleExpanded = async () => {
     if (expanded) {
@@ -170,11 +171,19 @@ export function ClassLiveCall({ classId, role, className }: Props) {
   }, [expanded])
 
   const refresh = useCallback(async () => {
-    if (!supabase || !classId) { setLoadComplete(true); return }
-    const { data, error: queryError } = await supabase.from('class_live_sessions').select('id,class_id,teacher_id,started_at,ended_at').eq('class_id', classId).order('started_at', { ascending: false }).limit(1).maybeSingle()
-    if (queryError) setError('Live class status is unavailable. Apply SQL step 78, then refresh this page.')
-    else { setSession(data && !data.ended_at ? data as Session : null); setError('') }
-    setLoadComplete(true)
+    const sequence = ++refreshSequence.current
+    const isLatest = () => sequence === refreshSequence.current
+    if (!supabase || !classId) { setLoadComplete(true); setError('Quorvia is not connected to the school workspace.'); return }
+    try {
+      const { data, error: queryError } = await supabase.from('class_live_sessions').select('id,class_id,teacher_id,started_at,ended_at').eq('class_id', classId).order('started_at', { ascending: false }).limit(1).maybeSingle()
+      if (!isLatest()) return
+      if (queryError) setError('Live class status is unavailable. Apply SQL step 78, then refresh this page.')
+      else { setSession(data && !data.ended_at ? data as Session : null); setError('') }
+    } catch (cause) {
+      if (isLatest()) setError(cause instanceof Error ? `Could not refresh live-class status: ${cause.message}` : 'Could not refresh live-class status.')
+    } finally {
+      if (isLatest()) setLoadComplete(true)
+    }
   }, [classId])
 
   useEffect(() => {
@@ -215,33 +224,44 @@ export function ClassLiveCall({ classId, role, className }: Props) {
       window.removeEventListener('pageshow', refreshWhenVisible)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       void supabase?.removeChannel(channel)
+      refreshSequence.current += 1
     }
   }, [classId, refresh])
 
   const enter = async (mode: 'start' | 'join', currentSession?: Session) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode, classId, ...(currentSession ? { sessionId: currentSession.id } : {}) } })
-    setBusy(false)
-    if (invokeError) {
-      const bodyMessage = typeof data?.error === 'string' ? data.error : ''
-      setError(bodyMessage || await describeFunctionFailure(invokeError))
-      return
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode, classId, ...(currentSession ? { sessionId: currentSession.id } : {}) } })
+      if (invokeError) {
+        const bodyMessage = typeof data?.error === 'string' ? data.error : ''
+        setError(bodyMessage || await describeFunctionFailure(invokeError))
+        return
+      }
+      if (data?.error) { setError(data.error); return }
+      if (!data?.token || !data?.serverUrl || !data?.sessionId) { setError('The live call server returned an incomplete room connection.'); return }
+      setConnection(data as LiveToken)
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not connect to the live class. Check your connection and try again.')
+    } finally {
+      setBusy(false)
     }
-    if (data?.error) { setError(data.error); return }
-    if (!data?.token || !data?.serverUrl || !data?.sessionId) { setError('The live call server returned an incomplete room connection.'); return }
-    setConnection(data as LiveToken)
-    await refresh()
   }
 
   const endForEveryone = async () => {
     if (!supabase || !session) return
     setEnding(true); setError('')
-    const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode: 'end', classId, sessionId: session.id } })
-    setEnding(false)
-    if (invokeError || data?.error) { setError(data?.error || await describeFunctionFailure(invokeError)); return }
-    await exitCallFullscreen()
-    setConnection(null); setSession(null); setNotice('The live class ended. Everyone was disconnected.')
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode: 'end', classId, sessionId: session.id } })
+      if (invokeError || data?.error) { setError(data?.error || await describeFunctionFailure(invokeError)); return }
+      await exitCallFullscreen()
+      setConnection(null); setSession(null); setNotice('The live class ended. Everyone was disconnected.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not end the live class. Please try again.')
+    } finally {
+      setEnding(false)
+    }
   }
 
   useEffect(() => {

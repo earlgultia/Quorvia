@@ -37,12 +37,22 @@ export function AttendancePeriodSummary({ classId, schoolWide = false }: { class
     const request = schoolWide
       ? client.rpc('get_school_attendance_period_summary')
       : client.rpc('get_class_attendance_period_summary', { target_class: classId })
-    request.then(({ data, error: requestError }) => {
-      if (!active) return
-      if (requestError) { setError(requestError.message); setPeriods([]) }
-      else setPeriods((data ?? []) as PeriodSummary[])
-      setLoading(false)
-    })
+    const load = async () => {
+      try {
+        const { data, error: requestError } = await request
+        if (!active) return
+        if (requestError) { setError(requestError.message); setPeriods([]) }
+        else setPeriods((data ?? []) as PeriodSummary[])
+      } catch (cause) {
+        if (active) {
+          setPeriods([])
+          setError(cause instanceof Error ? cause.message : 'Could not load attendance period summaries.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
     return () => { active = false }
   }, [classId, schoolWide])
 

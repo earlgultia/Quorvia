@@ -1,5 +1,6 @@
-﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
+import { useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -33,6 +34,7 @@ export function ClassroomPage({ userId, role }: Props) {
   const { classId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const checkinLink = searchParams.get('attendance')
+  const targetPostId = searchParams.get('post')
   const [classItem, setClassItem] = useState<ClassItem | null>(null)
   const [topics, setTopics] = useState<Topic[]>([])
   const [posts, setPosts] = useState<Post[]>([])
@@ -46,6 +48,7 @@ export function ClassroomPage({ userId, role }: Props) {
   const [notice, setNotice] = useState('')
   const [topicFormOpen, setTopicFormOpen] = useState(false)
   const [topicFilter, setTopicFilter] = useState('')
+  const loadSequence = useRef(0)
   const [activeTab, setActiveTab] = useState<'stream' | 'classwork' | 'attendance' | 'grades' | 'people' | 'live'>(() => {
     const requestedTab = searchParams.get('tab')
     return requestedTab === 'classwork' || requestedTab === 'attendance' || requestedTab === 'grades' || requestedTab === 'people' || requestedTab === 'live' ? requestedTab : 'stream'
@@ -65,9 +68,22 @@ export function ClassroomPage({ userId, role }: Props) {
     if (requestedTab === 'classwork' || requestedTab === 'attendance' || requestedTab === 'grades' || requestedTab === 'people' || requestedTab === 'stream' || requestedTab === 'live') setActiveTab(requestedTab)
   }, [searchParams])
 
+  useEffect(() => {
+    if (!targetPostId || loading || activeTab !== 'stream') return
+    const timer = window.setTimeout(() => {
+      const post = document.getElementById(`class-post-${targetPostId}`)
+      if (!post) return
+      post.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      post.focus({ preventScroll: true })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [activeTab, loading, posts, targetPostId])
+
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
     if (!supabase || !classId) { setLoading(false); return }
     setError('')
+    try {
     if (activeTab !== 'stream') {
       const classQuery = supabase.from('classes').select('id,name,section,room').eq('id', classId).single()
       const [classResult, topicResult] = await Promise.all([
@@ -76,6 +92,7 @@ export function ClassroomPage({ userId, role }: Props) {
           ? supabase.from('class_topics').select('id,name,position').eq('class_id', classId).order('position').order('created_at')
           : Promise.resolve(null),
       ])
+      if (sequence !== loadSequence.current) return
       const { data, error: classError } = classResult
       if (classError) setError(classError.message)
       else setClassItem(data as ClassItem)
@@ -91,6 +108,7 @@ export function ClassroomPage({ userId, role }: Props) {
       supabase.from('class_topics').select('id,name,position').eq('class_id', classId).order('position').order('created_at'),
       supabase.from('class_posts').select('id,class_id,topic_id,author_id,title,content,post_type,is_pinned,published_at,created_at').eq('class_id', classId).order('is_pinned', { ascending: false }).order('published_at', { ascending: false }),
     ])
+    if (sequence !== loadSequence.current) return
     const failure = classResult.error || topicResult.error || postResult.error
     if (failure) { setError(failure.message); setLoading(false); return }
     const postRows = (postResult.data ?? []) as Post[]
@@ -103,6 +121,7 @@ export function ClassroomPage({ userId, role }: Props) {
         supabase.from('post_comments').select('id,post_id,author_id,content,created_at').in('post_id', postIds).order('created_at'),
         supabase.from('profiles').select('id,first_name,last_name').in('id', postAuthorIds),
       ])
+      if (sequence !== loadSequence.current) return
       const commentRows = (commentResult.data ?? []) as Comment[]
       if (commentResult.error) setError(commentResult.error.message)
       else setComments(commentRows)
@@ -112,21 +131,42 @@ export function ClassroomPage({ userId, role }: Props) {
       const commentAuthorResult = missingAuthorIds.length
         ? await supabase.from('profiles').select('id,first_name,last_name').in('id', missingAuthorIds)
         : { data: [] as ProfileRow[] }
+      if (sequence !== loadSequence.current) return
       setProfiles([...knownPeople, ...((commentAuthorResult.data ?? []) as ProfileRow[])])
     } else { setComments([]); setProfiles([]) }
+    } catch (cause) {
+      if (sequence === loadSequence.current) setError(cause instanceof Error ? cause.message : 'Could not load this class.')
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false)
+    }
   }, [activeTab, classId])
   useEffect(() => { void load() }, [load])
   const commentPostIds = useMemo(() => posts.map(post => post.id).join(','), [posts])
   useEffect(() => {
     if (!supabase || !classId || activeTab !== 'stream') return
+    let refreshTimer: number | undefined
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => { void load() }, 180)
+    }
     let channel = supabase.channel(`class-stream-${classId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_posts', filter: `class_id=eq.${classId}` }, () => { void load() })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_posts', filter: `class_id=eq.${classId}` }, refresh)
     if (commentPostIds) {
-      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments', filter: `post_id=in.(${commentPostIds})` }, () => { void load() })
+      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments', filter: `post_id=in.(${commentPostIds})` }, refresh)
     }
     channel.subscribe()
-    return () => { void supabase?.removeChannel(channel) }
-  }, [activeTab, classId, commentPostIds, load])
+    const releaseCheck = role === 'student' ? window.setInterval(refresh, 60_000) : undefined
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearTimeout(refreshTimer)
+      if (releaseCheck !== undefined) window.clearInterval(releaseCheck)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+      void supabase?.removeChannel(channel)
+    }
+  }, [activeTab, classId, commentPostIds, load, role])
   const visiblePosts = useMemo(() => topicFilter ? posts.filter(post => post.topic_id === topicFilter) : posts, [posts, topicFilter])
   const personName = (id: string) => { const p = profiles.find(x => x.id === id); if (id === userId) return 'You'; return p ? [p.first_name,p.last_name].filter(Boolean).join(' ') || 'Class member' : 'Class member' }
 
@@ -135,12 +175,15 @@ export function ClassroomPage({ userId, role }: Props) {
     setBusy(true); setError(''); setNotice('')
     const publishedAt = values.published_at ? new Date(values.published_at).toISOString() : new Date().toISOString()
     const payload = { title: values.title, content: values.content, topic_id: values.topic_id || null, post_type: values.post_type, published_at: publishedAt }
-    const result = editing
-      ? await supabase.from('class_posts').update(payload).eq('id', editing.id)
-      : await supabase.from('class_posts').insert({ ...payload, class_id: classId, author_id: userId })
-    setBusy(false)
-    if (result.error) setError(result.error.message)
-    else { form.reset(); setEditing(null); setNotice(editing ? 'Post updated.' : 'Post published or scheduled.'); await load() }
+    try {
+      const result = editing
+        ? await supabase.from('class_posts').update(payload).eq('id', editing.id)
+        : await supabase.from('class_posts').insert({ ...payload, class_id: classId, author_id: userId })
+      if (result.error) setError(result.error.message)
+      else { form.reset(); setEditing(null); setNotice(editing ? 'Post updated.' : 'Post published or scheduled.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save this class post.')
+    } finally { setBusy(false) }
   })
   const startEdit = (post: Post) => {
     setEditing(post)
@@ -150,33 +193,51 @@ export function ClassroomPage({ userId, role }: Props) {
   const deletePost = async (post: Post) => {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
-    const { error: deleteError } = await supabase.from('class_posts').delete().eq('id', post.id)
-    setBusy(false)
-    if (deleteError) setError(deleteError.message); else { setNotice('Post deleted.'); await load() }
+    try {
+      const { error: deleteError } = await supabase.from('class_posts').delete().eq('id', post.id)
+      if (deleteError) setError(deleteError.message); else { setNotice('Post deleted.'); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not delete this class post.')
+    } finally { setBusy(false) }
   }
   const togglePin = async (post: Post) => {
     if (!supabase) return
-    const { error: updateError } = await supabase.from('class_posts').update({ is_pinned: !post.is_pinned }).eq('id', post.id)
-    if (updateError) setError(updateError.message); else await load()
+    try {
+      const { error: updateError } = await supabase.from('class_posts').update({ is_pinned: !post.is_pinned }).eq('id', post.id)
+      if (updateError) setError(updateError.message); else await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update this post.')
+    }
   }
   const addComment = async (post: Post) => {
     if (!supabase || !drafts[post.id]?.trim()) return
     setBusy(true); setError('')
-    const { error: insertError } = await supabase.from('post_comments').insert({ post_id: post.id, author_id: userId, content: drafts[post.id].trim() })
-    setBusy(false)
-    if (insertError) setError(insertError.message); else { setDrafts(prev => ({ ...prev, [post.id]: '' })); await load() }
+    try {
+      const { error: insertError } = await supabase.from('post_comments').insert({ post_id: post.id, author_id: userId, content: drafts[post.id].trim() })
+      if (insertError) setError(insertError.message); else { setDrafts(prev => ({ ...prev, [post.id]: '' })); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not post your comment.')
+    } finally { setBusy(false) }
   }
   const addTopic = topicForm.handleSubmit(async ({ name }) => {
     if (!supabase || !classId) return
     setBusy(true); setError('')
-    const { error: insertError } = await supabase.from('class_topics').insert({ class_id: classId, name, created_by: userId, position: topics.length })
-    setBusy(false)
-    if (insertError) setError(insertError.message); else { topicForm.reset(); setTopicFormOpen(false); await load() }
+    try {
+      const { error: insertError } = await supabase.from('class_topics').insert({ class_id: classId, name, created_by: userId, position: topics.length })
+      if (insertError) setError(insertError.message); else { topicForm.reset(); setTopicFormOpen(false); await load() }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not add this class topic.')
+    } finally { setBusy(false) }
   })
   const removeTopic = async (topic: Topic) => {
     if (!supabase) return
-    setBusy(true); const { error: deleteError } = await supabase.from('class_topics').delete().eq('id', topic.id); setBusy(false)
-    if (deleteError) setError(deleteError.message); else await load()
+    setBusy(true)
+    try {
+      const { error: deleteError } = await supabase.from('class_topics').delete().eq('id', topic.id)
+      if (deleteError) setError(deleteError.message); else await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not remove this class topic.')
+    } finally { setBusy(false) }
   }
 
   const changeTab = (value: string) => {
@@ -202,7 +263,7 @@ export function ClassroomPage({ userId, role }: Props) {
         const postComments = comments.filter(comment => comment.post_id === post.id)
         const scheduled = new Date(post.published_at) > new Date()
         const postLink = findFirstWebUrl(post.content)
-        return <article className="panel stream-post" key={post.id}><div className="stream-post-top"><div className="post-avatar">{personName(post.author_id).slice(0,1).toUpperCase()}</div><div className="post-author"><strong>{personName(post.author_id)}</strong><span>{scheduled ? `Scheduled · ${new Date(post.published_at).toLocaleString()}` : new Date(post.published_at).toLocaleString()}</span></div>{post.is_pinned && <span className="pinned-tag"><Pin size={12} /> PINNED</span>}{canTeach && <div className="post-actions"><button className="icon-button" aria-label={post.is_pinned ? 'Unpin post' : 'Pin post'} onClick={() => void togglePin(post)}><Pin size={15} /></button>{post.author_id === userId && <button className="icon-button" aria-label="Edit post" onClick={() => startEdit(post)}><Edit3 size={15} /></button>}<button className="icon-button" aria-label="Delete post" onClick={() => void deletePost(post)}><Trash2 size={15} /></button></div>}</div><div className="post-title-row"><h2>{post.title}</h2><span className="post-type-label">{post.post_type}</span></div>{topics.find(t => t.id === post.topic_id) && <span className="post-topic-label">{topics.find(t => t.id === post.topic_id)?.name}</span>}<p className="post-body">{post.content}</p>{postLink && <LinkPreviewCard url={postLink} />}<div className="comment-heading"><MessageCircle size={14} /> {postComments.length} {postComments.length === 1 ? 'comment' : 'comments'}</div><div className="comment-list">{postComments.map(comment => <div className="comment-item" key={comment.id}><div className="comment-avatar">{personName(comment.author_id).slice(0,1).toUpperCase()}</div><div><strong>{personName(comment.author_id)}</strong><p>{comment.content}</p></div><span>{new Date(comment.created_at).toLocaleString()}</span></div>)}</div><div className="comment-compose"><Input value={drafts[post.id] ?? ''} disabled={scheduled} onChange={e => setDrafts(prev => ({ ...prev, [post.id]: e.target.value }))} placeholder={scheduled ? "Comments open when this post is published" : "Add a class comment…"} maxLength={5000} /><Button size="sm" disabled={scheduled || busy || !drafts[post.id]?.trim()} onClick={() => void addComment(post)} aria-label="Send comment"><Send size={14} /></Button></div></article>
+        return <article id={`class-post-${post.id}`} tabIndex={-1} className={`panel stream-post ${targetPostId === post.id ? "post-notification-target" : ""}`} key={post.id}><div className="stream-post-top"><div className="post-avatar">{personName(post.author_id).slice(0,1).toUpperCase()}</div><div className="post-author"><strong>{personName(post.author_id)}</strong><span>{scheduled ? `Scheduled · ${new Date(post.published_at).toLocaleString()}` : new Date(post.published_at).toLocaleString()}</span></div>{post.is_pinned && <span className="pinned-tag"><Pin size={12} /> PINNED</span>}{canTeach && <div className="post-actions"><button className="icon-button" aria-label={post.is_pinned ? 'Unpin post' : 'Pin post'} onClick={() => void togglePin(post)}><Pin size={15} /></button>{post.author_id === userId && <button className="icon-button" aria-label="Edit post" onClick={() => startEdit(post)}><Edit3 size={15} /></button>}<button className="icon-button" aria-label="Delete post" onClick={() => void deletePost(post)}><Trash2 size={15} /></button></div>}</div><div className="post-title-row"><h2>{post.title}</h2><span className="post-type-label">{post.post_type}</span></div>{topics.find(t => t.id === post.topic_id) && <span className="post-topic-label">{topics.find(t => t.id === post.topic_id)?.name}</span>}<p className="post-body">{post.content}</p>{postLink && <LinkPreviewCard url={postLink} />}<div className="comment-heading"><MessageCircle size={14} /> {postComments.length} {postComments.length === 1 ? 'comment' : 'comments'}</div><div className="comment-list">{postComments.map(comment => <div className="comment-item" key={comment.id}><div className="comment-avatar">{personName(comment.author_id).slice(0,1).toUpperCase()}</div><div><strong>{personName(comment.author_id)}</strong><p>{comment.content}</p></div><span>{new Date(comment.created_at).toLocaleString()}</span></div>)}</div><div className="comment-compose"><Input value={drafts[post.id] ?? ''} disabled={scheduled} onChange={e => setDrafts(prev => ({ ...prev, [post.id]: e.target.value }))} placeholder={scheduled ? "Comments open when this post is published" : "Add a class comment…"} maxLength={5000} /><Button size="sm" disabled={scheduled || busy || !drafts[post.id]?.trim()} onClick={() => void addComment(post)} aria-label="Send comment"><Send size={14} /></Button></div></article>
       })}</section></div>}{activeTab === 'classwork' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading classwork...</p></div>}><ClassworkPanel classId={classId} userId={userId} topics={topics} canManage={canTeach} /></Suspense>}{activeTab === 'attendance' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading attendance...</p></div>}><AttendancePanel classId={classId} canManage={canTeach} checkinLink={checkinLink} onCheckinLinkConsumed={clearCheckinLink} /></Suspense>}{activeTab === 'grades' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading grades...</p></div>}><GradebookPanel classId={classId} canManage={canTeach} /></Suspense>}{activeTab === 'people' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Loading class roster...</p></div>}><PeoplePanel classId={classId} canManage={canTeach} /></Suspense>}{activeTab === 'live' && role !== 'super_admin' && <Suspense fallback={<div className="empty-state"><div className="loading-mark" /><p>Opening live class…</p></div>}><ClassLiveCall classId={classId} role={role} className={classItem.name} /></Suspense>}</Tabs></div>
 }
 

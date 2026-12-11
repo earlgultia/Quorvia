@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardCheck, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardCheck, ClipboardList, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, WifiOff, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
@@ -33,6 +33,16 @@ type Profile = { id: string; role: 'super_admin' | 'teacher' | 'student'; first_
 function isStandaloneApp() {
   return window.matchMedia('(display-mode: standalone)').matches
     || (navigator as Navigator & { standalone?: boolean }).standalone === true
+}
+
+function withTimeout<T>(request: PromiseLike<T>, timeoutMs: number): Promise<T> {
+  let timeoutId: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error('The account check is taking longer than expected. Check your connection and try again.')), timeoutMs)
+  })
+  return Promise.race([Promise.resolve(request), timeout]).finally(() => {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+  })
 }
 
 function preloadWorkspaceRoute(path: string, role: Profile['role']) {
@@ -82,9 +92,11 @@ function preloadPrimaryRoutes(role: Profile['role']) {
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [profileRetry, setProfileRetry] = useState(0)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [sessionNotice, setSessionNotice] = useState('')
   const [loading, setLoading] = useState(true)
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -95,6 +107,16 @@ export function App() {
   const location = useLocation()
 
   useEffect(() => { navigateRef.current = navigate }, [navigate])
+
+  useEffect(() => {
+    const updateNetworkStatus = () => setIsOnline(navigator.onLine)
+    window.addEventListener('online', updateNetworkStatus)
+    window.addEventListener('offline', updateNetworkStatus)
+    return () => {
+      window.removeEventListener('online', updateNetworkStatus)
+      window.removeEventListener('offline', updateNetworkStatus)
+    }
+  }, [])
 
   useEffect(() => {
     if (!profile) return
@@ -113,16 +135,25 @@ export function App() {
   }, [profile?.id, profile?.role])
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); return }
+    const client = supabase
+    if (!client) { setLoading(false); return }
     let alive = true
-    supabase.auth.getSession().then(({ data, error: authError }) => {
+    let authEventReceived = false
+    void client.auth.getSession().then(({ data, error: authError }) => {
       if (!alive) return
+      if (authEventReceived) return
       if (authError) setError(authError.message)
       setSession(data.session)
       setLoading(false)
+    }).catch(failure => {
+      if (!alive) return
+      if (authEventReceived) return
+      setSession(null)
+      setError(failure instanceof Error ? failure.message : 'Could not restore your sign-in. Check your connection and try again.')
+      setLoading(false)
     })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (alive) { setSession(nextSession); setError('') }
+    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
+      if (alive) { authEventReceived = true; setSession(nextSession); setError(''); setLoading(false) }
     })
     return () => { alive = false; listener.subscription.unsubscribe() }
   }, [])
@@ -135,47 +166,87 @@ export function App() {
     setProfile(null)
     setActiveSessionId(null)
     const initializeAccount = async () => {
-      const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
-        : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
-      // Keep session registration parallel with the secure profile RPC so
-      // recovery does not add a round trip to healthy logins.
-      const initialClaimRequest = client.rpc('claim_user_session', { target_device_label: deviceLabel })
-      const { data: profileResult, error: profileError } = await client.rpc('load_own_login_profile')
-      if (!alive) return
-      if (profileError || !profileResult || typeof profileResult !== 'object' || Array.isArray(profileResult)) {
-        const missingRpc = profileError?.code === 'PGRST202' || profileError?.code === '42883'
-        setError(missingRpc
-          ? 'Login recovery is not installed in Supabase yet. Run the latest SQL step 81, then try again.'
-          : profileError?.message ?? 'Your account profile could not be loaded. Reload the page to retry.')
-        return
+      try {
+        const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
+          : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
+        // Keep session registration parallel with the secure profile RPC so
+        // recovery does not add a round trip to healthy logins.
+        const initialClaimRequest = client.rpc('claim_user_session', { target_device_label: deviceLabel })
+        // A profile error can return before this parallel request is awaited.
+        // Attach a rejection handler now so that path cannot leak an unhandled rejection.
+        void initialClaimRequest.catch(() => undefined)
+        const { data: profileResult, error: profileError } = await withTimeout(client.rpc('load_own_login_profile'), 15_000)
+        if (!alive) return
+        if (profileError || !profileResult || typeof profileResult !== 'object' || Array.isArray(profileResult)) {
+          const missingRpc = profileError?.code === 'PGRST202' || profileError?.code === '42883'
+          setError(missingRpc
+            ? 'Login recovery is not installed in Supabase yet. Run the latest SQL step 81, then try again.'
+            : profileError?.message ?? 'Your account profile could not be loaded. Reload the page to retry.')
+          return
+        }
+        const candidateProfile = profileResult as Partial<Profile>
+        if (candidateProfile.id !== userId
+          || !['super_admin', 'teacher', 'student'].includes(candidateProfile.role ?? '')
+          || typeof candidateProfile.is_active !== 'boolean') {
+          setError('Supabase returned incomplete account details. Select Try again; if this continues, verify SQL step 81 and your profile record.')
+          return
+        }
+        const profileData = {
+          ...candidateProfile,
+          avatar_url: candidateProfile.avatar_url ?? null,
+          avatar_updated_at: candidateProfile.avatar_updated_at ?? null,
+          middle_name: candidateProfile.middle_name ?? null,
+        } as Profile
+        let claimResult: Awaited<typeof initialClaimRequest>
+        try {
+          claimResult = await withTimeout(initialClaimRequest, 15_000)
+        } catch (cause) {
+          if (!alive) return
+          const detail = cause instanceof Error ? cause.message : 'The active-device check did not finish.'
+          const message = `Single-device login could not be secured. Check your connection and sign in again. ${detail}`
+          setSessionNotice(message)
+          setError(message)
+          navigateRef.current('/login', { replace: true })
+          await client.auth.signOut({ scope: 'local' })
+          return
+        }
+        // The first claim can race a profile repair for an older account.
+        if (claimResult.error) {
+          try {
+            claimResult = await withTimeout(client.rpc('claim_user_session', { target_device_label: deviceLabel }), 15_000)
+          } catch (cause) {
+            if (!alive) return
+            const detail = cause instanceof Error ? cause.message : 'The active-device check did not finish.'
+            const message = `Single-device login could not be secured. Apply Supabase SQL step 36, check your connection, and sign in again. ${detail}`
+            setSessionNotice(message)
+            setError(message)
+            navigateRef.current('/login', { replace: true })
+            await client.auth.signOut({ scope: 'local' })
+            return
+          }
+        }
+        const { data: claimedSession, error: claimError } = claimResult
+        if (!alive) return
+        if (claimError || !claimedSession) {
+          const message = `Single-device login could not be secured. Apply Supabase SQL step 36 and sign in again.${claimError ? ` (${claimError.message})` : ''}`
+          setSessionNotice(message)
+          setError(message)
+          navigateRef.current('/login', { replace: true })
+          await client.auth.signOut({ scope: 'local' })
+          return
+        }
+        setSessionNotice('')
+        setActiveSessionId(String(claimedSession))
+        setProfile(profileData)
+        setError('')
+      } catch (cause) {
+        if (!alive) return
+        setError(cause instanceof Error ? cause.message : 'Your account could not be prepared. Check your connection and try again.')
       }
-      const profileData = {
-        ...(profileResult as Partial<Profile>),
-        avatar_url: (profileResult as Partial<Profile>).avatar_url ?? null,
-        avatar_updated_at: (profileResult as Partial<Profile>).avatar_updated_at ?? null,
-        middle_name: (profileResult as Partial<Profile>).middle_name ?? null,
-      } as Profile
-      let claimResult = await initialClaimRequest
-      // The first claim can race a profile repair for an older account.
-      if (claimResult.error) claimResult = await client.rpc('claim_user_session', { target_device_label: deviceLabel })
-      const { data: claimedSession, error: claimError } = claimResult
-      if (!alive) return
-      if (claimError || !claimedSession) {
-        const message = `Single-device login could not be secured. Apply Supabase SQL step 36 and sign in again.${claimError ? ` (${claimError.message})` : ''}`
-        setSessionNotice(message)
-        setError(message)
-        navigateRef.current('/login', { replace: true })
-        await client.auth.signOut({ scope: 'local' })
-        return
-      }
-      setSessionNotice('')
-      setActiveSessionId(String(claimedSession))
-      setProfile(profileData)
-      setError('')
     }
     void initializeAccount()
     return () => { alive = false }
-  }, [session?.user.id])
+  }, [session?.user.id, profileRetry])
 
   useEffect(() => {
     const userId = session?.user.id
@@ -189,14 +260,24 @@ export function App() {
       displaced = true
       ;(window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut = true
       setSessionNotice('This account signed in on another device, so this device was logged out.')
-      await client.auth.signOut({ scope: 'local' })
-      navigate('/login', { replace: true })
-      ;(window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut = false
+      try {
+        await client.auth.signOut({ scope: 'local' })
+      } catch {
+        // Always leave the protected workspace if clearing local auth rejects.
+      } finally {
+        navigate('/login', { replace: true })
+        ;(window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut = false
+      }
     }
     const checkCurrentSession = async () => {
       if (!alive || displaced || document.visibilityState !== 'visible') return
-      const { data: isCurrent, error: checkError } = await client.rpc('is_current_user_session')
-      if (alive && !checkError && isCurrent === false) void forceLocalLogout()
+      try {
+        const { data: isCurrent, error: checkError } = await client.rpc('is_current_user_session')
+        if (alive && !checkError && isCurrent === false) void forceLocalLogout()
+      } catch {
+        // A transient network failure must not be treated as a displaced session;
+        // the next interval, focus event, or Realtime update will check again.
+      }
     }
     const startFallbackPolling = () => {
       if (fallbackPoll !== undefined) return
@@ -281,10 +362,12 @@ export function App() {
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
   if (!session && (window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut) return <div className="screen-center" role="status"><div className="loading-mark" /><span>Signing out…</span></div>
   if (!session) return <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading Quorvia…</span></div>}><Routes><Route path='/reset-password' element={<ResetPasswordPage hasSession={false} />} /><Route path='/terms' element={<LegalPage kind="terms" />} /><Route path='/privacy' element={<LegalPage kind="privacy" />} /><Route path='/' element={isStandaloneApp() ? <Navigate to={`/login${location.search}`} replace /> : <LandingPage />} /><Route path='/login' element={<AuthScreen onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='/signup' element={<AuthScreen initialMode="signup" onError={setError} error={error} sessionNotice={sessionNotice} onClearSessionNotice={() => setSessionNotice('')} />} /><Route path='*' element={<LandingPage />} /></Routes></Suspense>
-  if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span>{error && <button className="text-button" onClick={() => window.location.reload()}>Try again</button>}<button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
-  if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact your school administrator for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
+  if (!profile || profile.id !== session.user.id) return <div className="screen-center"><div className="loading-mark" /><span>{error || 'Preparing your account…'}</span>{error && <button className="text-button" onClick={() => { setError(''); setProfileRetry(value => value + 1) }}>Try again</button>}<button className="text-button" onClick={() => supabase?.auth.signOut()}>Sign out</button></div>
+  if (!profile.is_active) return <div className="screen-center"><div className="notice-card"><ShieldCheck size={28} /><h1>Account is inactive</h1><p>Please contact the Quorvia Super Admin for access.</p><button className="button button-secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></div>
 
   const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'
+  const authProviders = session.user.app_metadata.providers
+  const hasPasswordAuth = !Array.isArray(authProviders) || authProviders.includes('email')
   const loginQuery = new URLSearchParams(location.search)
   const attendancePayload = loginQuery.get('a')
   const attendanceClass = loginQuery.get('c')
@@ -334,7 +417,8 @@ export function App() {
       </nav>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip"><span className="status-dot" />Connected</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={() => setProfileMenuOpen(false)}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip" role="status" aria-live="polite" aria-label={isOnline ? 'Device is online' : 'Device is offline'}><span className={`status-dot ${isOnline ? '' : 'status-dot-offline'}`} />{isOnline ? 'Online' : 'Offline'}</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={() => setProfileMenuOpen(false)}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
+      {!isOnline && <div className="network-offline-banner" role="status"><WifiOff size={16} /><span><strong>You’re offline.</strong> Reconnect before submitting work or starting a live class.</span></div>}
       <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading workspace…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />
@@ -347,7 +431,7 @@ export function App() {
         <Route path="/calendar" element={profile.role === 'super_admin' ? <Navigate to="/" replace /> : <CalendarPage userId={profile.id} role={profile.role} />} />
         <Route path="/reports" element={profile.role === 'student' ? <AcademicRecordsPage userId={profile.id} /> : profile.role === 'teacher' ? <TeacherReportsPage userId={profile.id} /> : <Navigate to="/" replace />} />
         <Route path="/classes/:classId" element={profile.role === 'super_admin' ? <Navigate to="/admin/users" replace /> : <ClassroomPage userId={profile.id} role={profile.role} />} />
-        <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} onProfileUpdated={setProfile} />} />
+        <Route path="/profile" element={<ProfilePage profile={profile} email={session.user.email ?? ''} hasPasswordAuth={hasPasswordAuth} onProfileUpdated={setProfile} />} />
         <Route path="/settings" element={<ResetPasswordPage hasSession />} />
         <Route path="/admin/users" element={profile.role === 'super_admin' ? <AdminUsersHome /> : <Navigate to="/" replace />} />
         <Route path="/admin/users/:view" element={profile.role === 'super_admin' ? <AdminUsersSection currentUserId={profile.id} /> : <Navigate to="/" replace />} />
@@ -380,6 +464,7 @@ function Avatar({ profile, name, className, onClick }: { profile: Profile; name:
     const [path, cacheKey] = avatar.split('?')
     supabase?.storage.from('profile-avatars').createSignedUrl(path, 60 * 60 * 24)
       .then(({ data, error }) => { if (active) setSrc(error || !data ? null : `${data.signedUrl}${cacheKey ? `&v=${encodeURIComponent(cacheKey)}` : ''}`) })
+      .catch(() => { if (active) setSrc(null) })
     return () => { active = false }
   }, [profile.avatar_url])
   const contents = src ? <img src={src} alt="" loading="lazy" decoding="async" /> : fallback
@@ -388,14 +473,15 @@ function Avatar({ profile, name, className, onClick }: { profile: Profile; name:
     : <div className={className}>{contents}</div>
 }
 
-function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; email: string; onProfileUpdated: (profile: Profile) => void }) {
+function ProfilePage({ profile, email, hasPasswordAuth, onProfileUpdated }: { profile: Profile; email: string; hasPasswordAuth: boolean; onProfileUpdated: (profile: Profile) => void }) {
   const navigate = useNavigate()
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [avatarError, setAvatarError] = useState('')
   const [avatarNotice, setAvatarNotice] = useState('')
   const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false)
-  const [deleteStep, setDeleteStep] = useState<'confirm' | 'password' | null>(null)
+  const [deleteStep, setDeleteStep] = useState<'confirm' | 'password' | 'password-setup' | null>(null)
   const [deletePassword, setDeletePassword] = useState('')
+  const [deleteSetupSent, setDeleteSetupSent] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const fullName = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ')
@@ -487,10 +573,18 @@ function ProfilePage({ profile, email, onProfileUpdated }: { profile: Profile; e
     navigate('/login', { replace: true })
     appWindow.__quorviaSigningOut = false
   }
+  const sendDeletePasswordSetup = async () => {
+    if (!supabase || !email) return
+    setDeleteBusy(true); setDeleteError(''); setDeleteSetupSent(false)
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset-password` })
+    setDeleteBusy(false)
+    if (resetError) setDeleteError(resetError.message)
+    else setDeleteSetupSent(true)
+  }
   return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><Avatar profile={profile} name={initials || fullName} className="profile-page-avatar" onClick={() => setAvatarPreviewOpen(true)} /><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
     {avatarPreviewOpen && profile.avatar_url && <div className="profile-image-preview" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setAvatarPreviewOpen(false) }}><section className="profile-image-preview-card" role="dialog" aria-modal="true" aria-label="Profile picture preview"><button type="button" className="profile-image-preview-close" aria-label="Close image preview" onClick={() => setAvatarPreviewOpen(false)}>×</button><Avatar profile={profile} name={fullName || initials} className="profile-image-preview-avatar" /></section></div>}
     <section className="panel profile-picture-panel"><div className="profile-picture-copy"><span className="section-kicker">PROFILE PHOTO</span><h2>Your profile picture</h2><p>Upload a photo up to 25 MB. Quorvia crops and compresses it to a 512 px WebP image before saving to keep pages quick to load.</p>{changeAvailableAt && <small>{changeAllowed ? 'You may update your picture now.' : `Next change available ${changeAvailableAt.toLocaleDateString()}`}</small>}</div><label className={`profile-picture-upload ${!changeAllowed || avatarBusy ? 'disabled' : ''}`}><Camera size={16} /><span>{avatarBusy ? 'Compressing and uploading…' : profile.avatar_url ? 'Change picture' : 'Upload picture'}</span><input type="file" accept="image/*" disabled={!changeAllowed || avatarBusy} onChange={event => { void uploadAvatar(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{avatarError && <p className="profile-picture-message error" role="alert">{avatarError}</p>}{avatarNotice && <p className="profile-picture-message success" role="status">{avatarNotice}</p>}</section><section className="profile-delete-section"><div><span className="section-kicker">DANGER ZONE</span><h2>Delete account</h2><p>Permanently delete your Quorvia account and associated data. If you teach classes, their classwork, submissions, attendance, and grades will also be deleted.</p></div><button type="button" className="profile-delete-button" onClick={() => { setDeleteError(''); setDeleteStep('confirm') }}><Trash2 size={15} /> Delete account</button></section>
-    {deleteStep && <div className="profile-delete-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) { setDeleteStep(null); setDeletePassword(''); setDeleteError('') } }}><section className="profile-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description"><div className="profile-delete-icon"><ShieldAlert size={22} /></div>{deleteStep === 'confirm' ? <><h2 id="delete-account-title">Are you sure you want to delete your account?</h2><p id="delete-account-description">This action is permanent. Your profile, account files, and personal records will be deleted. Classes you own and their attached records will also be removed.</p><div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" onClick={() => setDeleteStep(null)}>No, keep my account</button><button type="button" className="profile-delete-confirm" onClick={() => { setDeleteError(''); setDeleteStep('password') }}>Yes, continue</button></div></> : <><h2 id="delete-account-title">Confirm your password</h2><p id="delete-account-description">Enter your current account password to permanently delete this account.</p><label className="profile-delete-password"><span>Password</span><span className="profile-delete-password-input"><KeyRound size={16} /><input type="password" autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void deleteAccount() }} autoFocus /></span></label>{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-confirm" disabled={deleteBusy || !deletePassword} onClick={() => void deleteAccount()}>{deleteBusy ? 'Deleting…' : 'Delete my account'}</button></div></>}</section></div>}
+    {deleteStep && <div className="profile-delete-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) { setDeleteStep(null); setDeletePassword(''); setDeleteError('') } }}><section className="profile-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description"><div className="profile-delete-icon"><ShieldAlert size={22} /></div>{deleteStep === 'confirm' ? <><h2 id="delete-account-title">Are you sure you want to delete your account?</h2><p id="delete-account-description">This action is permanent. Your profile, account files, and personal records will be deleted. Classes you own and their attached records will also be removed.</p><div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" onClick={() => setDeleteStep(null)}>No, keep my account</button><button type="button" className="profile-delete-confirm" onClick={() => { setDeleteError(''); setDeleteSetupSent(false); setDeleteStep(hasPasswordAuth ? 'password' : 'password-setup') }}>Yes, continue</button></div></> : deleteStep === 'password-setup' ? <><h2 id="delete-account-title">Set a Quorvia password first</h2><p id="delete-account-description">This account signs in with Google and doesn’t have a Quorvia password yet. Set one using the secure email link, then return here to confirm account deletion.</p>{deleteSetupSent ? <div className="form-success" role="status">Password setup link sent to {email}. Open it, set a password, then return to Profile and start deletion again.</div> : <button type="button" className="profile-delete-confirm profile-delete-send-link" disabled={deleteBusy || !email} onClick={() => void sendDeletePasswordSetup()}><Mail size={16} /> {deleteBusy ? 'Sending link…' : 'Email me a password setup link'}</button>}{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeleteSetupSent(false); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => setDeleteStep(null)}>Close</button></div></> : <><h2 id="delete-account-title">Confirm your password</h2><p id="delete-account-description">Enter your current account password to permanently delete this account.</p><label className="profile-delete-password"><span>Password</span><span className="profile-delete-password-input"><KeyRound size={16} /><input type="password" autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void deleteAccount() }} autoFocus /></span></label>{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeletePassword(''); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-confirm" disabled={deleteBusy || !deletePassword} onClick={() => void deleteAccount()}>{deleteBusy ? 'Deleting…' : 'Delete my account'}</button></div></>}</section></div>}
   </div>
 }
 
@@ -498,11 +592,40 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
   const [classCount, setClassCount] = useState<number | null>(null)
   const [loadError, setLoadError] = useState('')
   useEffect(() => {
-    if (!supabase || profile.role !== 'student') return
-    supabase.from('classes').select('id', { count: 'exact', head: true }).then(({ count, error }) => {
-      if (error) setLoadError(error.message); else setClassCount(count ?? 0)
-    })
-  }, [profile.role])
+    const client = supabase
+    if (!client || profile.role !== 'student') return
+    let active = true
+    let refreshing = false
+    let queued = false
+    let refreshTimer: number | undefined
+    const loadClassCount = async () => {
+      if (refreshing) { queued = true; return }
+      refreshing = true
+      try {
+        const { count, error } = await client.from('classes').select('id', { count: 'exact', head: true })
+        if (!active) return
+        if (error) throw error
+        setClassCount(count ?? 0)
+        setLoadError('')
+      } catch (failure) {
+        if (active) setLoadError(failure instanceof Error ? failure.message : 'Could not load your classes.')
+      } finally {
+        refreshing = false
+        if (active && queued) { queued = false; scheduleRefresh() }
+      }
+    }
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => { void loadClassCount() }, 180)
+    }
+    const channel = client.channel(`student-dashboard-enrollments-${profile.id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'class_enrollments', filter: `student_id=eq.${profile.id}` }, scheduleRefresh)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'class_enrollments', filter: `student_id=eq.${profile.id}` }, scheduleRefresh)
+      .subscribe(status => { if (status === 'SUBSCRIBED') scheduleRefresh() })
+    window.addEventListener('focus', scheduleRefresh)
+    void loadClassCount()
+    return () => { active = false; window.clearTimeout(refreshTimer); window.removeEventListener('focus', scheduleRefresh); void client.removeChannel(channel) }
+  }, [profile.id, profile.role])
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'
   if (profile.role === 'super_admin') return <AdminOverview name={name} email={email} greeting={greeting} />
   if (profile.role === 'teacher') return <TeacherDashboard userId={profile.id} name={name} />
@@ -510,7 +633,7 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
   return <div className="page-content">
     {isStudent ? <section className="student-welcome-hero"><div className="student-welcome-copy"><div className="student-hero-kicker"><span /> STUDENT DASHBOARD</div><h1>{greeting}, <strong>{name.split(' ')[0]}</strong></h1><p>Your learning space is ready. What would you like to work on today?</p><div className="student-hero-actions"><NavLink to="/classes" className="student-hero-button">View my classes <ArrowRight size={16} /></NavLink><span className="student-date-pill"><CalendarDays size={15} />{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span></div></div></section> : <div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR QUORVIA WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}<span className="wave">&#10033;</span></h1><p>Your academic space is ready. Here is a clear view of where things stand.</p></div><div className="date-card"><CalendarDays size={18} /><div><span>TODAY</span><b>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(new Date())}</b></div></div></div>}
     <div className={isStudent ? 'stat-grid student-stat-grid' : 'stat-grid'}>
-      <div className="stat-card"><div className="stat-top"><span>MY CLASSES</span><div className="stat-icon indigo"><BookOpen size={18} /></div></div><strong>{classCount === null ? '...' : classCount}</strong><p>{isStudent ? 'Classes you are enrolled in' : 'Classes in your workspace'}</p><NavLink to="/classes" className="card-link">View classes <ArrowRight size={15} /></NavLink></div>
+      <div className="stat-card"><div className="stat-top"><span>MY CLASSES</span><div className="stat-icon indigo"><BookOpen size={18} /></div></div><strong>{classCount === null ? loadError ? '—' : '...' : classCount}</strong><p>{isStudent ? 'Classes you are enrolled in' : 'Classes in your workspace'}</p><NavLink to="/classes" className="card-link">View classes <ArrowRight size={15} /></NavLink></div>
       <div className="stat-card stat-card-soft"><div className="stat-top"><span>ACCOUNT TYPE</span><div className="stat-icon violet"><Users size={18} /></div></div><strong className="role-value">{profile.role.replace('_', ' ')}</strong><p>Access follows your assigned role</p><div className="card-foot-note"><ShieldCheck size={14} /> Role protected by database policy</div></div>
       {!isStudent && <div className="stat-card stat-card-dark"><div className="stat-top"><span>WORKSPACE STATUS</span><div className="stat-icon dark-icon"><Settings2 size={18} /></div></div><strong className="connected-value"><i /> Connected</strong><p>Secure link to your Supabase project</p><div className="card-foot-note">Your data is up to date</div></div>}
     </div>
@@ -525,24 +648,39 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
 
 function AdminOverview({ name, email, greeting }: { name: string; email: string; greeting: string }) {
   const [stats, setStats] = useState({ teachers: 0, students: 0 })
+  const [hasSnapshot, setHasSnapshot] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
-    if (!supabase) return
+    const client = supabase
+    if (!client) { setError('Quorvia is not connected to the school workspace.'); setLoading(false); return }
     let active = true
-    Promise.all([
-      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
-      supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
-    ]).then(([teachers, students]) => {
-      if (!active) return
-      const failed = [teachers, students].find(result => result.error)
-      if (failed?.error) setError(failed.error.message)
-      else setStats({ teachers: teachers.count ?? 0, students: students.count ?? 0 })
-      setLoading(false)
-    })
-    return () => { active = false }
+    let loadedOnce = false
+    const load = async () => {
+      if (!loadedOnce) setLoading(true)
+      try {
+        const [teachers, students] = await Promise.all([
+          client.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher'),
+          client.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'student'),
+        ])
+        if (!active) return
+        const failed = [teachers, students].find(result => result.error)
+        if (failed?.error) throw failed.error
+        setStats({ teachers: teachers.count ?? 0, students: students.count ?? 0 })
+        setHasSnapshot(true)
+        setError('')
+        loadedOnce = true
+      } catch (failure) {
+        if (active) setError(failure instanceof Error ? failure.message : 'Could not load account totals.')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    window.addEventListener('focus', load)
+    void load()
+    return () => { active = false; window.removeEventListener('focus', load) }
   }, [])
-  const value = (count: number) => loading ? '…' : count
+  const value = (count: number) => loading && !hasSnapshot ? '…' : hasSnapshot ? count : '—'
   return <div className="page-content admin-overview">
     <section className="admin-overview-hero"><div><div className="eyebrow">SYSTEM OWNER WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}</h1><p>Manage Quorvia accounts and review system activity. Teachers manage their own subjects, classes, and grades.</p><span className="admin-overview-email"><ShieldCheck size={14} /> Signed in as {email}</span></div><NavLink to="/admin/users" className="admin-primary-link"><Users size={16} /> Manage accounts <ArrowRight size={15} /></NavLink></section>
     {error && <div className="inline-error" role="alert">Could not load the admin overview: {error}</div>}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, FileUp, Plus, RefreshCw, Search, ShieldCheck, UserRound, UserRoundX } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
@@ -61,12 +61,19 @@ export function UserManagement({ currentUserId, view = 'all' }: { currentUserId:
   const [busyId, setBusyId] = useState('')
   const [bulkRows, setBulkRows] = useState<BulkInviteRow[]>([])
   const [bulkReport, setBulkReport] = useState('')
+  const loadSequence = useRef(0)
   const inviteForm = useForm<InviteValues>({ resolver: zodResolver(inviteSchema), defaultValues: { first_name: '', last_name: '', email: '', role: 'teacher' } })
   const load = useCallback(async () => {
-    if (!supabase) return
+    const sequence = ++loadSequence.current
     setError('')
-    const { data, error: queryError } = await supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active,created_at').order('created_at', { ascending: false })
-    if (queryError) setError(queryError.message); else setUsers((data ?? []) as ProfileRow[])
+    try {
+      if (!supabase) throw new Error('Quorvia is not connected to the school workspace.')
+      const { data, error: queryError } = await supabase.from('profiles').select('id,role,first_name,middle_name,last_name,student_number,is_active,created_at').order('created_at', { ascending: false })
+      if (sequence !== loadSequence.current) return
+      if (queryError) setError(queryError.message); else setUsers((data ?? []) as ProfileRow[])
+    } catch (cause) {
+      if (sequence === loadSequence.current) setError(cause instanceof Error ? cause.message : 'Could not load user accounts.')
+    }
   }, [])
   useEffect(() => { if (view !== 'invitations') void load() }, [load, view])
   const visibleUsers = useMemo(() => users.filter(user => {

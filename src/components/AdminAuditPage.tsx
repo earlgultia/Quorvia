@@ -27,32 +27,44 @@ export function AdminAuditPage() {
   const [hasMore, setHasMore] = useState(true)
   const [error, setError] = useState('')
   const offset = useRef(0)
+  const requestSequence = useRef(0)
+  const loadingMoreRef = useRef(false)
 
   const loadPage = useCallback(async (reset = false) => {
     if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
-    if (reset) { setLoading(true); setError(''); offset.current = 0 }
-    else setLoadingMore(true)
+    if (!reset && loadingMoreRef.current) return
+    const sequence = ++requestSequence.current
+    if (reset) {
+      setLoading(true); setError(''); offset.current = 0
+      loadingMoreRef.current = false; setLoadingMore(false)
+    } else { loadingMoreRef.current = true; setLoadingMore(true) }
     const start = reset ? 0 : offset.current
-    const { data, error: requestError } = await supabase.from('audit_logs')
-      .select('id,actor_id,action,entity_type,entity_id,details,created_at')
-      .order('created_at', { ascending: false }).range(start, start + 99)
-    if (requestError) {
-      setError(requestError.message)
-      setLoading(false); setLoadingMore(false)
-      return
+    try {
+      const { data, error: requestError } = await supabase.from('audit_logs')
+        .select('id,actor_id,action,entity_type,entity_id,details,created_at')
+        .order('created_at', { ascending: false }).range(start, start + 99)
+      if (sequence !== requestSequence.current) return
+      if (requestError) throw requestError
+      const page = (data ?? []) as AuditLog[]
+      const actorIds = [...new Set(page.map(row => row.actor_id).filter((id): id is string => Boolean(id)))]
+      const actors = actorIds.length
+        ? await supabase.from('profiles').select('id,first_name,last_name').in('id', actorIds)
+        : { data: [], error: null }
+      if (sequence !== requestSequence.current) return
+      if (actors.error) setError(actors.error.message)
+      else if (reset) setError('')
+      const names = new Map((actors.data ?? []).map(actor => [actor.id, [actor.first_name, actor.last_name].filter(Boolean).join(' ')]))
+      const enriched = page.map(row => ({ ...row, actor_name: row.actor_id ? names.get(row.actor_id) || 'Account unavailable' : 'System' }))
+      setLogs(current => reset ? enriched : [...current, ...enriched])
+      offset.current = start + page.length
+      setHasMore(page.length === 100)
+    } catch (cause) {
+      if (sequence === requestSequence.current) setError(cause instanceof Error ? cause.message : 'Could not load the audit history.')
+    } finally {
+      if (sequence === requestSequence.current) {
+        setLoading(false); setLoadingMore(false); loadingMoreRef.current = false
+      }
     }
-    const page = (data ?? []) as AuditLog[]
-    const actorIds = [...new Set(page.map(row => row.actor_id).filter((id): id is string => Boolean(id)))]
-    const actors = actorIds.length
-      ? await supabase.from('profiles').select('id,first_name,last_name').in('id', actorIds)
-      : { data: [], error: null }
-    if (actors.error) setError(actors.error.message)
-    const names = new Map((actors.data ?? []).map(actor => [actor.id, [actor.first_name, actor.last_name].filter(Boolean).join(' ')]))
-    const enriched = page.map(row => ({ ...row, actor_name: row.actor_id ? names.get(row.actor_id) || 'Account unavailable' : 'System' }))
-    setLogs(current => reset ? enriched : [...current, ...enriched])
-    offset.current = start + page.length
-    setHasMore(page.length === 100)
-    setLoading(false); setLoadingMore(false)
   }, [])
 
   useEffect(() => { void loadPage(true) }, [loadPage])

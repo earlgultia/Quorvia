@@ -1,11 +1,11 @@
--- Live, teacher-to-student quiz signaling. This stores only short-lived
--- WebRTC setup messages (SDP/ICE), never camera or microphone recordings.
+-- Live quiz proctor event messages. Camera and microphone media are carried
+-- separately by the authenticated LiveKit assessment room.
 create table if not exists public.quiz_proctor_signals (
   id uuid primary key default gen_random_uuid(),
   attempt_id uuid not null references public.quiz_attempts(id) on delete cascade,
   sender_id uuid not null references public.profiles(id) on delete cascade,
   recipient_id uuid not null references public.profiles(id) on delete cascade,
-  kind text not null check (kind in ('offer', 'answer', 'ice', 'event', 'end')),
+  kind text not null check (kind in ('event', 'end')),
   payload jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );

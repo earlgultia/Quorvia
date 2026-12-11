@@ -31,16 +31,23 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     const client = supabase
     if (!client) { setLoadingClasses(false); setError('Quorvia is not connected to the school workspace.'); return }
     let active = true
-    client.from('classes').select('id,name,section').order('name').then(({ data, error: loadError }) => {
-      if (!active) return
-      if (loadError) setError(loadError.message)
-      else {
-        const visible = (data ?? []) as ClassRow[]
-        setClasses(visible)
-        setClassId(current => current && visible.some(item => item.id === current) ? current : visible[0]?.id ?? '')
+    const loadClasses = async () => {
+      try {
+        const { data, error: loadError } = await client.from('classes').select('id,name,section').order('name')
+        if (!active) return
+        if (loadError) setError(loadError.message)
+        else {
+          const visible = (data ?? []) as ClassRow[]
+          setClasses(visible)
+          setClassId(current => current && visible.some(item => item.id === current) ? current : visible[0]?.id ?? '')
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : 'Could not load your classes.')
+      } finally {
+        if (active) setLoadingClasses(false)
       }
-      setLoadingClasses(false)
-    })
+    }
+    void loadClasses()
     return () => { active = false }
   }, [userId])
 
@@ -49,17 +56,24 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     if (!client || !classId || reportView !== 'attendance') { setRows([]); return }
     let active = true
     let pending = false
+    let refreshQueued = false
     const load = async (showLoading: boolean) => {
-      if (pending) return
+      if (pending) { refreshQueued = true; return }
       pending = true
       if (showLoading) { setLoadingRows(true); setError('') }
-      const { data, error: loadError } = await client.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
-      if (active) {
-        if (loadError) setError(loadError.message)
-        else { setRows((data ?? []) as AttendanceRow[]); setError('') }
-        setLoadingRows(false)
+      try {
+        const { data, error: loadError } = await client.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
+        if (active) {
+          if (loadError) setError(loadError.message)
+          else { setRows((data ?? []) as AttendanceRow[]); setError('') }
+          setLoadingRows(false)
+        }
+      } catch (cause) {
+        if (active) { setError(cause instanceof Error ? cause.message : 'Could not load the attendance report.'); setLoadingRows(false) }
+      } finally {
+        pending = false
+        if (refreshQueued && active) { refreshQueued = false; void load(false) }
       }
-      pending = false
     }
     const refresh = () => { if (document.visibilityState === 'visible') void load(false) }
     void load(true)
@@ -77,17 +91,24 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     if (!client || !classId || reportView !== 'grades') { setGradeRows([]); return }
     let active = true
     let pending = false
+    let refreshQueued = false
     const load = async (showLoading: boolean) => {
-      if (pending) return
+      if (pending) { refreshQueued = true; return }
       pending = true
       if (showLoading) { setLoadingGrades(true); setError('') }
-      const { data, error: loadError } = await client.rpc('get_teacher_published_grade_report', { target_class: classId })
-      if (active) {
-        if (loadError) setError(loadError.message)
-        else { setGradeRows((data ?? []) as PublishedGradeRow[]); setError('') }
-        setLoadingGrades(false)
+      try {
+        const { data, error: loadError } = await client.rpc('get_teacher_published_grade_report', { target_class: classId })
+        if (active) {
+          if (loadError) setError(loadError.message)
+          else { setGradeRows((data ?? []) as PublishedGradeRow[]); setError('') }
+          setLoadingGrades(false)
+        }
+      } catch (cause) {
+        if (active) { setError(cause instanceof Error ? cause.message : 'Could not load the published grade report.'); setLoadingGrades(false) }
+      } finally {
+        pending = false
+        if (refreshQueued && active) { refreshQueued = false; void load(false) }
       }
-      pending = false
     }
     const refresh = () => { if (document.visibilityState === 'visible') void load(false) }
     void load(true)

@@ -20,13 +20,22 @@ export function AdminReportsPage() {
     let active = true
     setLoading(true)
     setError('')
-    client.rpc('get_school_attendance_report', { from_date: fromDate || null, through_date: throughDate || null })
-      .then(({ data, error: loadError }) => {
+    const load = async () => {
+      try {
+        const { data, error: loadError } = await client.rpc('get_school_attendance_report', { from_date: fromDate || null, through_date: throughDate || null })
         if (!active) return
         if (loadError) { setRows([]); setError(loadError.message) }
         else setRows((data ?? []) as SchoolAttendanceRow[])
-        setLoading(false)
-      })
+      } catch (cause) {
+        if (active) {
+          setRows([])
+          setError(cause instanceof Error ? cause.message : 'Could not load the school attendance report.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
     return () => { active = false }
   }, [fromDate, throughDate])
 

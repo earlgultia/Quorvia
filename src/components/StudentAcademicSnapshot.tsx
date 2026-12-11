@@ -22,7 +22,9 @@ type ReturnedWork = { id: string; assignment_id: string; class_id: string; class
 
 export function StudentAcademicSnapshot({ userId }: { userId: string }) {
   const [records, setRecords] = useState<GradeRecord[]>([])
+  const [hasGradeSnapshot, setHasGradeSnapshot] = useState(false)
   const [returnedWork, setReturnedWork] = useState<ReturnedWork[]>([])
+  const [hasReturnedSnapshot, setHasReturnedSnapshot] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [returnedError, setReturnedError] = useState('')
@@ -31,9 +33,12 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
     const client = supabase
     if (!client) { setLoading(false); setError('The school workspace is not connected.'); return }
     let active = true
+    let retryTimer: number | undefined
+    let retryAttempt = 0
     let refreshing = false
     let queuedRefresh = false
     const load = async () => {
+      let failed = false
       setError('')
       setReturnedError('')
       const [gradeResult, submissionResult] = await Promise.all([
@@ -41,21 +46,24 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
         client.from('assignment_submissions').select('id,assignment_id,score,returned_at').eq('student_id', userId).eq('status', 'returned').not('returned_at', 'is', null).order('returned_at', { ascending: false }).limit(5),
       ])
       if (!active) return
-      if (gradeResult.error) setError(gradeResult.error.message)
-      else setRecords(((gradeResult.data ?? []) as GradeRecord[]).filter(record => !record.grading_period_id))
+      if (gradeResult.error) { failed = true; setError(gradeResult.error.message) }
+      else {
+        setRecords(((gradeResult.data ?? []) as GradeRecord[]).filter(record => !record.grading_period_id))
+        setHasGradeSnapshot(true)
+      }
       if (submissionResult.error) {
+        failed = true
         setReturnedError(submissionResult.error.message)
-        setReturnedWork([])
       } else {
         const submissions = (submissionResult.data ?? []) as ReturnedSubmission[]
-        if (!submissions.length) setReturnedWork([])
+        if (!submissions.length) { setReturnedWork([]); setHasReturnedSnapshot(true) }
         else {
           const assignmentIds = [...new Set(submissions.map(row => row.assignment_id))]
           const { data: assignmentData, error: assignmentError } = await client.from('assignments').select('id,class_id,title,max_points').in('id', assignmentIds)
           if (!active) return
           if (assignmentError) {
+            failed = true
             setReturnedError(assignmentError.message)
-            setReturnedWork([])
           } else {
             const assignments = (assignmentData ?? []) as AssignmentSummary[]
             const classIds = [...new Set(assignments.map(row => row.class_id))]
@@ -64,8 +72,8 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
               : { data: [], error: null }
             if (!active) return
             if (classError) {
+              failed = true
               setReturnedError(classError.message)
-              setReturnedWork([])
             } else {
               const assignmentById = new Map(assignments.map(row => [row.id, row]))
               const classById = new Map(((classData ?? []) as ClassSummary[]).map(row => [row.id, `${row.name}${row.section ? ` · ${row.section}` : ''}`]))
@@ -73,9 +81,17 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
                 const assignment = assignmentById.get(submission.assignment_id)
                 return assignment ? [{ id: submission.id, assignment_id: assignment.id, class_id: assignment.class_id, class_name: classById.get(assignment.class_id) ?? 'Class', title: assignment.title, score: submission.score, max_points: assignment.max_points, returned_at: submission.returned_at }] : []
               }))
+              setHasReturnedSnapshot(true)
             }
           }
         }
+      }
+      if (failed) {
+        window.clearTimeout(retryTimer)
+        retryTimer = window.setTimeout(refresh, Math.min(30_000, 2_000 * (2 ** retryAttempt++)))
+      } else {
+        retryAttempt = 0
+        window.clearTimeout(retryTimer)
       }
       setLoading(false)
     }
@@ -83,7 +99,14 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
       if (refreshing) { queuedRefresh = true; return }
       refreshing = true
       void load().catch(loadError => {
-        if (active) { setError(loadError instanceof Error ? loadError.message : 'Could not load grade updates.'); setLoading(false) }
+        if (active) {
+          const message = loadError instanceof Error ? loadError.message : 'Could not load grade updates.'
+          setError(message)
+          setReturnedError(message)
+          setLoading(false)
+          window.clearTimeout(retryTimer)
+          retryTimer = window.setTimeout(refresh, Math.min(30_000, 2_000 * (2 ** retryAttempt++)))
+        }
       }).finally(() => {
         refreshing = false
         if (queuedRefresh && active) { queuedRefresh = false; refresh() }
@@ -97,7 +120,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
       .subscribe()
     window.addEventListener('focus', refresh)
     refresh()
-    return () => { active = false; window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
+    return () => { active = false; window.clearTimeout(retryTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [userId])
 
   const latestByClass = useMemo(() => {
@@ -116,8 +139,9 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
 
   return <section className="student-academic-snapshot">
     <header className="student-snapshot-heading"><div><span className="section-kicker">ACADEMIC PROGRESS</span><h2>Your grade snapshot</h2><p>Latest published overall result for each class.</p></div><Link to="/reports" className="student-snapshot-link">Full records <ArrowRight size={15} /></Link></header>
-    {error ? <div className="student-snapshot-message student-snapshot-error">Couldn’t load your grade summary. {error.includes('get_student_academic_records') ? 'Apply SQL step 24 to enable academic records.' : 'Please try again later.'}</div>
-      : loading ? <div className="student-snapshot-loading"><span className="loading-mark" />Loading your grades…</div>
+    {error && hasGradeSnapshot && <div className="student-snapshot-message student-snapshot-error" role="status">Couldn’t refresh your grade summary. Showing your last loaded results.</div>}
+    {loading && !hasGradeSnapshot ? <div className="student-snapshot-loading"><span className="loading-mark" />Loading your grades…</div>
+      : !hasGradeSnapshot && error ? <div className="student-snapshot-message student-snapshot-error">Couldn’t load your grade summary. {error.includes('get_student_academic_records') ? 'Apply SQL step 24 to enable academic records.' : 'Please try again later.'}</div>
         : latestByClass.length === 0 ? <div className="student-snapshot-message"><span className="student-snapshot-empty-icon"><BookOpenCheck size={19} /></span><div><strong>No published grades yet</strong><p>Your class results will appear here after your teacher publishes them.</p></div><Link to="/classes">View classes <ArrowRight size={14} /></Link></div>
           : <>
             <div className="student-snapshot-stats"><article><span><TrendingUp size={14} /> CLASS AVERAGE</span><strong>{average?.toFixed(1)}%</strong><small>Across {latestByClass.length} {latestByClass.length === 1 ? 'class' : 'classes'}</small></article><article><span><Award size={14} /> PASSING RESULTS</span><strong>{passing}<small> / {latestByClass.length}</small></strong><small>Latest published class grades</small></article><article><span><BookOpenCheck size={14} /> MOST RECENT</span><strong className="student-snapshot-date">{latestDate ? new Date(latestDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'}</strong><small>{latestDate ? new Date(latestDate).toLocaleDateString(undefined, { year: 'numeric' }) : 'No publication date'}</small></article></div>
@@ -127,7 +151,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
             </Link>)}</div>
             {latestByClass.length > 4 && <Link to="/reports" className="student-snapshot-more">See all {latestByClass.length} class results <ArrowRight size={14} /></Link>}
           </>}
-    {!loading && returnedError && <div className="student-snapshot-message student-snapshot-error">Couldn’t load returned assignment grades. Please try again later.</div>}
+    {!loading && returnedError && <div className="student-snapshot-message student-snapshot-error" role={hasReturnedSnapshot ? 'status' : 'alert'}>{hasReturnedSnapshot ? 'Couldn’t refresh returned assignment grades. Showing the last loaded results.' : 'Couldn’t load returned assignment grades. Please try again later.'}</div>}
     {!loading && returnedWork.length > 0 && <div className="student-returned-work"><header><div><span className="section-kicker">ASSIGNMENT FEEDBACK</span><h3>Recently returned</h3></div><span>{returnedWork.length} {returnedWork.length === 1 ? 'result' : 'results'}</span></header><div className="student-returned-work-list">{returnedWork.map(work => <Link key={work.id} to={`/classes/${work.class_id}?tab=classwork&focus=assignment-return&submission=${encodeURIComponent(work.id)}`} className="student-returned-work-row"><span className="student-returned-work-icon"><ClipboardCheck size={16} /></span><span className="student-returned-work-copy"><strong>{work.title}</strong><small>{work.class_name} · Returned {new Date(work.returned_at).toLocaleDateString()}</small></span><span className="student-returned-work-score">{work.score ?? '—'}<small> / {work.max_points}</small></span><ArrowRight className="student-snapshot-arrow" size={15} /></Link>)}</div></div>}
   </section>
 }
