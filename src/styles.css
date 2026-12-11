@@ -956,3 +956,7 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .student-class-card .student-leave-class-button:hover{background:#fff2f4;color:#a14455}
 @media(max-width:760px){.student-class-card{border-radius:16px}.student-class-card .class-card-banner{height:66px;padding-inline:15px}.student-class-card .class-card-body{padding:15px}.student-class-card .class-card-body h2{font-size:17px}.student-class-card .class-card-body>p{font-size:12px;margin-bottom:14px}.student-class-card .class-open-link{min-height:46px;font-size:13px}.student-class-card .student-leave-class-button{min-height:42px}}
 @media(prefers-reduced-motion:reduce){.student-class-card,.student-class-card .class-open-link{transition:none}.student-class-card:hover{transform:none}}
+
+/* Keep the primary class action compact instead of filling the card width. */
+.student-class-card .class-open-link{display:inline-flex;width:fit-content;max-width:100%;min-width:0;align-self:flex-start;justify-content:center;gap:9px;padding-inline:16px}
+@media(max-width:760px){.student-class-card .class-open-link{width:fit-content;min-width:132px;min-height:44px;padding-inline:15px}}
