@@ -82,9 +82,9 @@ function preloadWorkspaceRoute(path: string, role: Profile['role']) {
 
 function preloadPrimaryRoutes(role: Profile['role']) {
   const paths = role === 'student'
-    ? ['/classes', '/calendar', '/reports', '/take-exam']
+    ? ['/', '/classes', '/calendar', '/reports', '/take-exam']
     : role === 'teacher'
-      ? ['/classes', '/calendar', '/reports', '/subjects']
+      ? ['/', '/classes', '/calendar', '/reports', '/subjects']
       : ['/admin/users', '/admin/audit']
   paths.forEach(path => preloadWorkspaceRoute(path, role))
 }
@@ -126,8 +126,8 @@ export function App() {
       requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number
       cancelIdleCallback?: (handle: number) => void
     }
-    if (idleWindow.requestIdleCallback) idleId = idleWindow.requestIdleCallback(() => preloadPrimaryRoutes(profile.role), { timeout: 2500 })
-    else timer = window.setTimeout(() => preloadPrimaryRoutes(profile.role), 1400)
+    if (idleWindow.requestIdleCallback) idleId = idleWindow.requestIdleCallback(() => preloadPrimaryRoutes(profile.role), { timeout: 900 })
+    else timer = window.setTimeout(() => preloadPrimaryRoutes(profile.role), 450)
     return () => {
       if (timer !== undefined) window.clearTimeout(timer)
       if (idleId !== undefined) idleWindow.cancelIdleCallback?.(idleId)
@@ -197,6 +197,9 @@ export function App() {
           avatar_updated_at: candidateProfile.avatar_updated_at ?? null,
           middle_name: candidateProfile.middle_name ?? null,
         } as Profile
+        // Start loading the first protected page while the single-device claim
+        // completes. The account stays gated until that security check succeeds.
+        preloadWorkspaceRoute('/', profileData.role)
         let claimResult: Awaited<typeof initialClaimRequest>
         try {
           claimResult = await withTimeout(initialClaimRequest, 15_000)
@@ -419,7 +422,7 @@ export function App() {
     <main className="main-area">
       <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip" role="status" aria-live="polite" aria-label={isOnline ? 'Device is online' : 'Device is offline'}><span className={`status-dot ${isOnline ? '' : 'status-dot-offline'}`} />{isOnline ? 'Online' : 'Offline'}</div><NotificationsMenu userId={profile.id} role={profile.role} /><div className="profile-menu-root" ref={profileMenuRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={profileMenuOpen} aria-haspopup="true" onClick={() => setProfileMenuOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{profileMenuOpen && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={() => setProfileMenuOpen(false)}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{session.user.email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={() => setProfileMenuOpen(false)}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={() => setProfileMenuOpen(false)}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={() => setProfileMenuOpen(false)}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { setProfileMenuOpen(false); setLogoutOpen(true) }}><LogOut size={18} />Sign out</button></nav></section>}</div></div></header>
       {!isOnline && <div className="network-offline-banner" role="status"><WifiOff size={16} /><span><strong>You’re offline.</strong> Reconnect before submitting work or starting a live class.</span></div>}
-      <Suspense fallback={<div className="screen-center"><div className="loading-mark" /><span>Loading workspace…</span></div>}><Routes>
+      <Suspense fallback={<div className="route-loading-state" role="status" aria-live="polite"><div className="loading-mark" /><span>Opening page…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />

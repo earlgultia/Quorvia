@@ -915,3 +915,7 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .stream-post.post-notification-target{outline:3px solid #9b526b;outline-offset:4px;scroll-margin-top:96px}
 
 .quiz-missed-request-focus{outline:2px solid #9b526b;outline-offset:3px;scroll-margin-block:100px;background:#fbf1f5}
+
+.route-loading-state{min-height:calc(100vh - 64px);display:flex;align-items:center;justify-content:center;gap:10px;padding:24px;color:#777f99;font-size:12px}
+.route-loading-state .loading-mark{width:18px;height:18px;flex:none}
+.quorvia-app-icon{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
