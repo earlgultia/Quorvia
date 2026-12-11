@@ -25,6 +25,15 @@ Quorvia is a responsive learning and assessment platform. This repository is bei
 
 5. Open the local URL printed by Vite. Supabase Auth email confirmation settings determine whether signup signs in immediately or asks the user to confirm by email.
 
+### Google sign-in
+The login page supports Google OAuth for students who already have a Quorvia account. Configure it once in Supabase and Google Cloud:
+
+1. In Supabase Dashboard, open **Authentication → Providers → Google** and enable Google.
+2. In Google Cloud Console, create a Web OAuth client. Add the callback URL shown by Supabase (usually `https://<project-ref>.supabase.co/auth/v1/callback`) as an authorized redirect URI.
+3. Paste the Google client ID and client secret into the Supabase Google provider settings and save.
+4. In Supabase **Authentication → URL Configuration**, add the deployed Quorvia origin and `http://localhost:5173/` to the allowed redirect URLs.
+5. Use **Continue with Google** on Quorvia’s login page. Google’s verified email can link to an existing matching account; new students must first create an account with their school Student ID.
+
 ### Production hosting and page refreshes
 
 Quorvia uses client-side routes such as `/login` and `/classes`. The included `vercel.json` and `public/_redirects` make Vercel and Netlify serve the app entry page for those routes, so opening a saved route or refreshing it does not return a host-level 404. When using another hosting provider, configure its SPA rewrite so unknown page paths serve `/index.html` while asset requests remain unchanged. Add the deployed `/reset-password` URL to Supabase Auth redirect settings as well.

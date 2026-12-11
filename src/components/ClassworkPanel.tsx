@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { ClipboardList, Clock3, Download, FileText, Link2, Plus, CircleHelp, Trash2, Upload } from 'lucide-react'
+import { ClipboardList, Clock3, Download, FileText, Link2, Plus, Trash2, Upload, X } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { Tabs } from './ui/tabs'
+import { Dialog } from './ui/dialog'
 import { AssignmentsPanel } from './AssignmentsPanel'
 import { QuizzesPanel } from './QuizzesPanel'
 import { LinkPreviewCard, parsePreviewUrl } from './LinkPreviewCard'
@@ -33,6 +35,8 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [studentSection, setStudentSection] = useState<'materials' | 'assignments' | 'assessments'>('materials')
+  const [materialDialogOpen, setMaterialDialogOpen] = useState(false)
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { title: '', description: '', topic_id: '', source: 'link', resource_url: '' } })
   const source = form.watch('source')
   const load = useCallback(async () => {
@@ -64,10 +68,15 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     if (materialNotificationKey) void load()
   }, [load, materialNotificationKey])
   useEffect(() => {
+    if (materialFocus === 'assignment-published' || materialFocus === 'assignment-submission' || materialFocus === 'assignment-return') setStudentSection('assignments')
+    else if (materialFocus === 'quiz-published' || materialFocus === 'quiz-results') setStudentSection('assessments')
+    else if (materialFocus === 'material-published') setStudentSection('materials')
+  }, [materialFocus, location.search])
+  useEffect(() => {
     if (materialFocus !== 'material-published' || !materialId || loading) return
     const frame = window.requestAnimationFrame(() => document.getElementById(`class-material-${materialId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     return () => window.cancelAnimationFrame(frame)
-  }, [items, loading, location.search, materialFocus, materialId])
+  }, [items, loading, location.search, materialFocus, materialId, studentSection])
   const groups = useMemo(() => topics.map(topic => ({ topic, items: items.filter(item => item.topic_id === topic.id) })).filter(group => group.items.length), [topics, items])
   const ungrouped = items.filter(item => !item.topic_id)
   const personName = (id: string) => { const p = people.find(row => row.id === id); return p ? [p.first_name,p.middle_name,p.last_name].filter(Boolean).join(' ') || 'Teacher' : id === userId ? 'You' : 'Class teacher' }
@@ -95,7 +104,7 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     if (insertError && storagePath) await supabase.storage.from('class-materials').remove([storagePath])
     setBusy(false)
     if (insertError) setError(insertError.message)
-    else { setNotice('Material added to classwork.'); form.reset(); setFile(null); await load() }
+    else { setNotice('Material added to classwork.'); form.reset(); setFile(null); setMaterialDialogOpen(false); await load() }
   })
   const remove = async (item: Material) => {
     if (!supabase) return
@@ -114,5 +123,34 @@ export function ClassworkPanel({ classId, userId, topics, canManage }: { classId
     if (signedError) setError(signedError.message); else window.location.assign(data.signedUrl)
   }
   const materialCard = (item: Material) => <article id={`class-material-${item.id}`} className="material-card" key={item.id}><div className="material-icon">{item.storage_path ? <FileText size={18} /> : <Link2 size={18} />}</div><div className="material-copy"><strong>{item.title}</strong><span>{item.file_name ?? (item.resource_url ? parsePreviewUrl(item.resource_url)?.host : 'Web link')} · Added by {personName(item.uploader_id)} · {new Date(item.created_at).toLocaleDateString()}</span>{item.description && <p>{item.description}</p>}{item.resource_url && <LinkPreviewCard url={item.resource_url} compact />}</div>{item.storage_path ? <Button variant="outline" size="sm" onClick={() => void openFile(item)}><Download size={13} /> Download</Button> : null}{canManage && <button className="icon-button material-delete" disabled={busy} aria-label={`Delete ${item.title}`} onClick={() => void remove(item)}><Trash2 size={14} /></button>}</article>
-  return <section className="classwork-panel"><div className="classwork-header"><div><div className="eyebrow eyebrow-dark">CLASSWORK</div><h2>Learning materials</h2><p>Files and links shared with this class, organized by topic.</p></div>{canManage && <div className="classwork-count">{items.length} {items.length === 1 ? 'item' : 'items'}</div>}</div>{canManage && <div className="classwork-action-launcher" aria-label="Classwork actions"><Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent('quorvia:classwork-action', { detail: 'assignment' }))}><ClipboardList size={15} /> New assignment</Button><Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent('quorvia:classwork-action', { detail: 'question' }))}><CircleHelp size={15} /> Add question</Button><Button type="button" variant="outline" onClick={() => window.dispatchEvent(new CustomEvent('quorvia:classwork-action', { detail: 'quiz' }))}><Clock3 size={15} /> New quiz or exam</Button></div>}{error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}{canManage && <form className="panel material-form" onSubmit={save}><div className="admin-heading"><div className="panel-mark"><Plus size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>Add a material</h2></div></div><div className="material-form-grid"><label>Title<Input placeholder="Chapter 1 notes" {...form.register('title')} />{form.formState.errors.title && <span className="field-error">{form.formState.errors.title.message}</span>}</label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Material type<select {...form.register('source')}><option value="file">Upload a file</option><option value="link">Share a link</option></select></label>{source === 'file' ? <label className="material-file-label">Choose file<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx" onChange={event => setFile(event.target.files?.[0] ?? null)} />{file && <small>{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</small>}</label> : <label>Web link<Input type="url" placeholder="https://school.edu/resource" {...form.register('resource_url')} /></label>}</div><label className="material-description-label">Description<textarea rows={2} placeholder="Optional context for students" {...form.register('description')} /></label><div className="material-form-actions"><Button disabled={busy}><Upload size={14} /> {busy ? 'Adding…' : 'Add to classwork'}</Button><span>Private class storage · Max 25 MB</span></div></form>}{loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading classwork…</p></div> : items.length === 0 ? <div className="empty-state"><div className="empty-icon"><FileText size={20} /></div><h2>No learning materials yet</h2><p>Materials shared by the teacher will appear here.</p></div> : <div className="materials-list">{groups.map(group => <section className="material-group" key={group.topic.id}><h3>{group.topic.name}</h3>{group.items.map(materialCard)}</section>)}{ungrouped.length > 0 && <section className="material-group"><h3>General materials</h3>{ungrouped.map(materialCard)}</section>}</div>}<AssignmentsPanel classId={classId} userId={userId} topics={topics} canManage={canManage} /><QuizzesPanel classId={classId} userId={userId} topics={topics} canManage={canManage} /></section>
+  const materialsContent = <>
+    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading classwork…</p></div> : items.length === 0 ? <div className="empty-state"><div className="empty-icon"><FileText size={20} /></div><h2>No learning materials yet</h2><p>Materials shared by the teacher will appear here.</p></div> : <div className="materials-list">{groups.map(group => <section className="material-group" key={group.topic.id}><h3>{group.topic.name}</h3>{group.items.map(materialCard)}</section>)}{ungrouped.length > 0 && <section className="material-group"><h3>General materials</h3>{ungrouped.map(materialCard)}</section>}</div>}
+  </>
+
+  const classworkSections = [
+    { value: 'materials', label: 'Materials', icon: <FileText size={16} /> },
+    { value: 'assignments', label: 'Assignments', icon: <ClipboardList size={16} /> },
+    { value: 'assessments', label: 'Quizzes & exams', icon: <Clock3 size={16} /> },
+  ]
+
+  return <section className={`classwork-panel ${canManage ? '' : 'student-classwork-panel'}`}>
+    {canManage ? <>
+      <header className="student-classwork-heading teacher-classwork-heading"><span className="section-kicker">TEACHER CLASSWORK</span><h2>Learning activities</h2><p>Manage learning materials, assignments, and assessments in separate work areas.</p></header>
+      {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
+      <Tabs className="student-classwork-tabs" ariaLabel="Teacher classwork sections" value={studentSection} onValueChange={value => { if (value === 'materials' || value === 'assignments' || value === 'assessments') setStudentSection(value) }} items={classworkSections}>
+        {studentSection === 'materials' ? <><div className="teacher-material-toolbar"><span className="classwork-count">{items.length} {items.length === 1 ? 'material' : 'materials'}</span><Button type="button" onClick={() => { setError(''); setNotice(''); form.reset(); setFile(null); setMaterialDialogOpen(true) }}><Plus size={15} /> Add material</Button></div>{materialsContent}</> : studentSection === 'assignments' ? <AssignmentsPanel classId={classId} userId={userId} topics={topics} canManage /> : <QuizzesPanel classId={classId} userId={userId} topics={topics} canManage />}
+      </Tabs>
+      <Dialog open={materialDialogOpen} onOpenChange={open => { if (!busy) setMaterialDialogOpen(open) }} className="teacher-material-dialog" closeOnBackdrop={!busy} ariaLabelledBy="teacher-material-title">
+        <div className="teacher-material-dialog-heading"><div><span className="section-kicker">CLASS MATERIALS</span><h2 id="teacher-material-title">Add a material</h2><p>Share a file or a useful web link with this class.</p></div><button type="button" className="student-join-close" aria-label="Close material dialog" disabled={busy} onClick={() => setMaterialDialogOpen(false)}><X size={19} /></button></div>
+        {error && <div className="inline-error" role="alert">{error}</div>}
+        <form className="material-form" onSubmit={save}><div className="material-form-grid"><label>Title<Input placeholder="Chapter 1 notes" {...form.register('title')} />{form.formState.errors.title && <span className="field-error">{form.formState.errors.title.message}</span>}</label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Material type<select {...form.register('source')}><option value="file">Upload a file</option><option value="link">Share a link</option></select></label>{source === 'file' ? <label className="material-file-label">Choose file<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx" onChange={event => setFile(event.target.files?.[0] ?? null)} />{file && <small>{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</small>}</label> : <label>Web link<Input type="url" placeholder="https://school.edu/resource" {...form.register('resource_url')} /></label>}</div><label className="material-description-label">Description<textarea rows={3} placeholder="Optional context for students" {...form.register('description')} /></label><div className="material-form-actions"><Button type="submit" disabled={busy}><Upload size={14} /> {busy ? 'Adding…' : 'Add to classwork'}</Button><span>Private class storage · Max 25 MB</span></div></form>
+      </Dialog>
+    </> : <>
+      <header className="student-classwork-heading"><span className="section-kicker">CLASSWORK</span><h2>Learning activities</h2><p>Browse class materials, submit assignments, and take quizzes.</p></header>
+      {error && <div className="inline-error" role="alert">{error}</div>}
+      <Tabs className="student-classwork-tabs" ariaLabel="Classwork sections" value={studentSection} onValueChange={value => { if (value === 'materials' || value === 'assignments' || value === 'assessments') setStudentSection(value) }} items={classworkSections}>
+        {studentSection === 'materials' ? materialsContent : studentSection === 'assignments' ? <AssignmentsPanel classId={classId} userId={userId} topics={topics} canManage={false} /> : <QuizzesPanel classId={classId} userId={userId} topics={topics} canManage={false} />}
+      </Tabs>
+    </>}
+  </section>
 }
