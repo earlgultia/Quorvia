@@ -931,4 +931,6 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .legal-document .legal-resource-links{margin-top:12px}
 .landing-developer-credit{color:#755b66;font-size:9px}
 .landing-developer-credit strong{color:#4f1027}
+.quiz-proctor-disclosure>div{min-width:0;overflow-wrap:anywhere;word-break:normal}
+.quiz-proctor-disclosure p{white-space:normal;overflow-wrap:anywhere;word-break:normal}
 @media(max-width:600px){.legal-toc{padding:14px}.legal-toc>div{grid-template-columns:minmax(0,1fr);gap:9px}.legal-toc a,.legal-resource-links a{font-size:12px}}
