@@ -70,6 +70,7 @@
 - [ ] In Teacher Reports, change attendance dates/status or grade result filters, clear them, and confirm the default report view returns. Print or save each report as PDF and check the class name, date range, summary, and table appear without app navigation or controls.
 - [ ] Keep Teacher Reports open while renaming a class in another tab; confirm its class selector and report heading update without a page reload (requires SQL step 88).
 - [ ] Open both Teacher Reports views on a narrow Android or iOS screen; confirm each row displays its field labels and values without needing sideways scrolling, then verify print output remains a table.
+- [ ] On Android Chrome and iOS Safari, confirm the Class Reports title, **Print / Save PDF**, and **Refresh** buttons remain readable and do not overlap at narrow screen widths.
 - [ ] From the teacher dashboard, open an upcoming quiz or exam and confirm Classwork selects and scrolls to that exact assessment.
 - [ ] From the teacher dashboard, open an upcoming assignment and confirm Classwork selects and scrolls to that assignment; confirm drafts and archived work are not listed.
 - [ ] From the teacher dashboard review queue, open a pending assignment and quiz/exam; confirm each destination selects the matching work item, assignment submissions are filtered to **To grade**, and archived items open in their archived views.

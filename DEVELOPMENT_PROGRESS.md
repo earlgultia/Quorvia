@@ -1,6 +1,7 @@
 # Development progress
 
 - [x] Teacher Class Reports supports a print-ready landscape PDF view and a one-tap filter reset for attendance and published-grade reports (no SQL change).
+- [x] Teacher Class Reports header actions reflow into full-width, equal mobile buttons with a narrow-screen stacked fallback so Print/Save PDF and Refresh do not collide with the heading or each other (no SQL change).
 - [x] Teacher Class Reports quietly refreshes the owned class selector when class details change through Realtime; SQL step 88 is required (manual refresh remains available).
 - [x] Teacher attendance and grade report rows become labeled cards on narrow mobile screens, while desktop/tablet and print layouts retain their report tables (no SQL change).
 - [x] Teacher dashboard upcoming assessments open the matching quiz or exam in the classwork list and scroll it into view (no SQL change).
