@@ -1,4 +1,4 @@
-﻿# Quorvia
+# Quorvia
 
 Quorvia is a responsive learning and assessment platform. This repository is being built in the phases described in the project brief.
 
@@ -32,7 +32,7 @@ The login page supports Google OAuth for students who already have a Quorvia acc
 2. In Google Cloud Console, create a Web OAuth client. Add the callback URL shown by Supabase (usually `https://<project-ref>.supabase.co/auth/v1/callback`) as an authorized redirect URI.
 3. Paste the Google client ID and client secret into the Supabase Google provider settings and save.
 4. In Supabase **Authentication → URL Configuration**, add the deployed Quorvia origin and `http://localhost:5173/` to the allowed redirect URLs.
-5. Use **Continue with Google** on Quorvia’s login page. Google’s verified email can link to an existing matching account; new students must first create an account with their school Student ID.
+5. Use **Continue with Google** on Quorvia’s login page. Sign in with a Google account already linked to a Quorvia student profile. An unrelated Google account is returned to login with guidance to create a student account or request a teacher invitation.
 
 ### Production hosting and page refreshes
 

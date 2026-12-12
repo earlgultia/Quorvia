@@ -165,6 +165,16 @@ export function App() {
     setActiveSessionId(null)
     const initializeAccount = async () => {
       try {
+        const authProviders = session?.user.app_metadata.providers
+        const signedInWithGoogle = session?.user.app_metadata.provider === 'google'
+          || (Array.isArray(authProviders) && authProviders.includes('google'))
+        const rejectUnregisteredGoogle = async () => {
+          const message = 'This Google account is not registered with Quorvia. Choose the Google account linked to your student profile, create a student account first, or ask your Super Admin for a teacher invitation.'
+          setSessionNotice(message)
+          setError(message)
+          navigateRef.current('/login', { replace: true })
+          await client.auth.signOut({ scope: 'local' })
+        }
         const deviceLabel = /ipad|iphone|ipod/i.test(navigator.userAgent) ? 'iPhone or iPad'
           : /android/i.test(navigator.userAgent) ? 'Android device' : 'Web browser'
         // Keep session registration parallel with the secure profile RPC so
@@ -176,6 +186,10 @@ export function App() {
         const { data: profileResult, error: profileError } = await withTimeout(client.rpc('load_own_login_profile'), 15_000)
         if (!alive) return
         if (profileError || !profileResult || typeof profileResult !== 'object' || Array.isArray(profileResult)) {
+          if (signedInWithGoogle && (profileError?.code === '23514' || profileError?.code === 'P0002')) {
+            await rejectUnregisteredGoogle()
+            return
+          }
           const missingRpc = profileError?.code === 'PGRST202' || profileError?.code === '42883'
           setError(missingRpc
             ? 'Login recovery is not installed in Supabase yet. Run the latest SQL step 81, then try again.'
@@ -189,17 +203,10 @@ export function App() {
           setError('Supabase returned incomplete account details. Select Try again; if this continues, verify SQL step 81 and your profile record.')
           return
         }
-        const authProviders = session?.user.app_metadata.providers
-        const signedInWithGoogle = session?.user.app_metadata.provider === 'google'
-          || (Array.isArray(authProviders) && authProviders.includes('google'))
         const hasRegisteredName = Boolean(candidateProfile.first_name?.trim() && candidateProfile.last_name?.trim())
         const hasRegisteredStudentId = candidateProfile.role !== 'student' || Boolean(candidateProfile.student_number?.trim())
         if (signedInWithGoogle && (!hasRegisteredName || !hasRegisteredStudentId)) {
-          const message = 'This Google account is not registered with Quorvia. Choose the Google account linked to your student profile, create a student account first, or ask your Super Admin for a teacher invitation.'
-          setSessionNotice(message)
-          setError(message)
-          navigateRef.current('/login', { replace: true })
-          await client.auth.signOut({ scope: 'local' })
+          await rejectUnregisteredGoogle()
           return
         }
         const profileData = {

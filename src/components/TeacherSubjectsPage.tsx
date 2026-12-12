@@ -57,6 +57,27 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
     void load()
     return () => { loadSequence.current += 1 }
   }, [load])
+  useEffect(() => {
+    if (!supabase) return
+    let refreshTimer: number | undefined
+    const refresh = () => {
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => { refreshTimer = undefined; void load() }, 180)
+    }
+    const channel = supabase.channel(`teacher-subject-library-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'subjects', filter: `teacher_id=eq.${userId}` }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'classes', filter: `teacher_id=eq.${userId}` }, refresh)
+      .subscribe()
+    const onFocus = () => { if (document.visibilityState === 'visible') refresh() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+      void supabase?.removeChannel(channel)
+    }
+  }, [load, userId])
   const clearForm = () => { setEditing(null); setName(''); setCode(''); setDescription('') }
   const save = async (event: FormEvent) => {
     event.preventDefault()

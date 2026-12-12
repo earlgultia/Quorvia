@@ -56,6 +56,8 @@ export function ClassroomPage({ userId, role }: Props) {
   })
   const form = useForm<PostValues>({ resolver: zodResolver(postSchema), defaultValues: { title: '', content: '', topic_id: '', post_type: 'announcement', published_at: '' } })
   const topicForm = useForm<TopicValues>({ resolver: zodResolver(topicSchema), defaultValues: { name: '' } })
+  const publishTimeValue = form.watch('published_at')
+  const postIsScheduled = Boolean(publishTimeValue && new Date(publishTimeValue).getTime() > Date.now())
   const canTeach = role === 'super_admin' || role === 'teacher'
   const clearCheckinLink = useCallback(() => {
     const next = new URLSearchParams(searchParams)
@@ -156,6 +158,22 @@ export function ClassroomPage({ userId, role }: Props) {
     }
   }, [activeTab, classId])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!supabase || !classId) return
+    const client = supabase
+    const channel = client.channel(`class-details-${classId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'classes', filter: `id=eq.${classId}` }, payload => {
+        const updated = payload.new as Partial<ClassItem>
+        setClassItem(current => current ? {
+          ...current,
+          name: updated.name ?? current.name,
+          section: updated.section === undefined ? current.section : updated.section,
+          room: updated.room === undefined ? current.room : updated.room,
+        } : current)
+      })
+      .subscribe()
+    return () => { void client.removeChannel(channel) }
+  }, [classId])
   const commentPostIds = useMemo(() => posts.map(post => post.id).join(','), [posts])
   useEffect(() => {
     if (!supabase || role !== 'student' || !classId) return
@@ -190,17 +208,42 @@ export function ClassroomPage({ userId, role }: Props) {
       channel = channel.on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments', filter: `post_id=in.(${commentPostIds})` }, refresh)
     }
     channel.subscribe()
-    const releaseCheck = role === 'student' ? window.setInterval(refresh, 60_000) : undefined
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       window.clearTimeout(refreshTimer)
-      if (releaseCheck !== undefined) window.clearInterval(releaseCheck)
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
       void supabase?.removeChannel(channel)
     }
   }, [activeTab, classId, commentPostIds, load, role])
+  useEffect(() => {
+    if (!supabase || !classId || activeTab !== 'stream' || role !== 'student') return
+    const client = supabase
+    let active = true
+    let releaseTimer: number | undefined
+    const checkNextRelease = async () => {
+      const { data, error: releaseError } = await client.rpc('get_next_class_post_release', { target_class: classId })
+      if (!active || releaseError) return
+      if (releaseTimer !== undefined) window.clearTimeout(releaseTimer)
+      releaseTimer = undefined
+      if (typeof data !== 'string') return
+      const remaining = new Date(data).getTime() - Date.now()
+      releaseTimer = window.setTimeout(() => {
+        releaseTimer = undefined
+        void load()
+        void checkNextRelease()
+      }, Math.min(Math.max(remaining + 150, 0), 2_147_483_000))
+    }
+    const discoverSchedule = () => { void load(); void checkNextRelease() }
+    void checkNextRelease()
+    const fallback = window.setInterval(discoverSchedule, 60_000)
+    return () => {
+      active = false
+      window.clearInterval(fallback)
+      if (releaseTimer !== undefined) window.clearTimeout(releaseTimer)
+    }
+  }, [activeTab, classId, load, role])
   const visiblePosts = useMemo(() => topicFilter ? posts.filter(post => post.topic_id === topicFilter) : posts, [posts, topicFilter])
   const personName = (id: string) => { const p = profiles.find(x => x.id === id); if (id === userId) return 'You'; return p ? [p.first_name,p.last_name].filter(Boolean).join(' ') || 'Class member' : 'Class member' }
 
@@ -292,7 +335,7 @@ export function ClassroomPage({ userId, role }: Props) {
   if (loading) return <div className="page-content"><div className="empty-state"><div className="loading-mark" /><p>Loading classroom…</p></div></div>
   if (!classItem) return <div className="page-content"><div className="inline-error">{error || 'This class is unavailable to your account.'}</div><a className="button button-secondary" href="/classes"><ArrowLeft size={15} /> Back to classes</a></div>
   return <div className="page-content classroom-page"><a className="back-link" href="/classes"><ArrowLeft size={15} /> My classes</a><div className="classroom-heading"><div className="eyebrow eyebrow-dark">CLASS STREAM</div><h1>{classItem.name}</h1><p>{[classItem.section && `Section ${classItem.section}`, classItem.room && `Room ${classItem.room}`].filter(Boolean).join(' · ') || 'Class learning space'}</p></div>{error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}<Tabs className="classroom-tabs" ariaLabel="Class sections" value={activeTab} onValueChange={changeTab} items={classTabItems}>
-    {activeTab === 'stream' && <div className="classroom-layout"><aside className="panel topic-panel"><div className="topic-panel-heading"><div><span className="section-kicker">CLASSWORK</span><h2>Topics</h2></div>{canTeach && <button className="icon-button" aria-label="Add topic" onClick={() => setTopicFormOpen(v => !v)}><Plus size={16} /></button>}</div>{topicFormOpen && <form className="topic-add-form" onSubmit={addTopic}><Input placeholder="Topic name" {...topicForm.register('name')} /><Button size="sm" disabled={busy}>Add</Button></form>}<button className="topic-link topic-active" onClick={() => setTopicFilter('')}>All posts</button>{topics.map(topic => <div className={`topic-item ${topicFilter === topic.id ? 'topic-selected' : ''}`} key={topic.id}><button className="topic-select" onClick={() => setTopicFilter(topic.id)}>{topic.name}</button>{canTeach && <button className="icon-button" aria-label={`Delete ${topic.name}`} onClick={() => void removeTopic(topic)}><Trash2 size={13} /></button>}</div>)}</aside><section className="stream-column">{canTeach && <form className="panel post-composer" onSubmit={savePost}><div className="admin-heading"><div className="panel-mark"><Plus size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editing ? 'Edit post' : 'Share with your class'}</h2></div></div><div className="post-form-grid"><label>Post title<Input placeholder="A new announcement" {...form.register('title')} /></label><label>Post type<select {...form.register('post_type')}><option value="announcement">Announcement</option><option value="reminder">Reminder</option></select></label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Publish time <span className="optional-label">LEAVE EMPTY TO PUBLISH NOW</span><Input type="datetime-local" {...form.register('published_at')} /></label></div>{form.formState.errors.title && <div className="field-error">{form.formState.errors.title.message}</div>}<label className="post-content-label">Message<textarea rows={4} placeholder="Write an update for your class…" {...form.register('content')} /></label>{form.formState.errors.content && <div className="field-error">{form.formState.errors.content.message}</div>}<div className="post-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editing ? 'Save changes' : 'Publish post'}</Button>{editing && <Button type="button" variant="outline" onClick={() => { setEditing(null); form.reset() }}>Cancel</Button>}</div></form>}
+    {activeTab === 'stream' && <div className="classroom-layout"><aside className="panel topic-panel"><div className="topic-panel-heading"><div><span className="section-kicker">CLASSWORK</span><h2>Topics</h2></div>{canTeach && <button className="icon-button" aria-label="Add topic" onClick={() => setTopicFormOpen(v => !v)}><Plus size={16} /></button>}</div>{topicFormOpen && <form className="topic-add-form" onSubmit={addTopic}><Input placeholder="Topic name" {...topicForm.register('name')} /><Button size="sm" disabled={busy}>Add</Button></form>}<button className="topic-link topic-active" onClick={() => setTopicFilter('')}>All posts</button>{topics.map(topic => <div className={`topic-item ${topicFilter === topic.id ? 'topic-selected' : ''}`} key={topic.id}><button className="topic-select" onClick={() => setTopicFilter(topic.id)}>{topic.name}</button>{canTeach && <button className="icon-button" aria-label={`Delete ${topic.name}`} onClick={() => void removeTopic(topic)}><Trash2 size={13} /></button>}</div>)}</aside><section className="stream-column">{canTeach && <form className="panel post-composer" onSubmit={savePost}><div className="admin-heading"><div className="panel-mark"><Plus size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editing ? 'Edit post' : 'Share with your class'}</h2></div></div><div className="post-form-grid"><label>Post title<Input placeholder="A new announcement" {...form.register('title')} /></label><label>Post type<select {...form.register('post_type')}><option value="announcement">Announcement</option><option value="reminder">Reminder</option></select></label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Publish time <span className="optional-label">LEAVE EMPTY TO PUBLISH NOW</span><Input type="datetime-local" {...form.register('published_at')} /></label></div>{form.formState.errors.title && <div className="field-error">{form.formState.errors.title.message}</div>}<label className="post-content-label">Message<textarea rows={4} placeholder="Write an update for your class…" {...form.register('content')} /></label>{form.formState.errors.content && <div className="field-error">{form.formState.errors.content.message}</div>}<div className="post-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editing ? postIsScheduled ? 'Save schedule' : 'Save changes' : postIsScheduled ? 'Schedule post' : 'Publish post'}</Button>{editing && <Button type="button" variant="outline" onClick={() => { setEditing(null); form.reset() }}>Cancel</Button>}</div></form>}
       {visiblePosts.length === 0 ? <div className="empty-state"><div className="empty-icon"><MessageCircle size={21} /></div><h2>No posts yet</h2><p>Class announcements and reminders will appear here.</p></div> : visiblePosts.map(post => {
         const postComments = comments.filter(comment => comment.post_id === post.id)
         const scheduled = new Date(post.published_at) > new Date()

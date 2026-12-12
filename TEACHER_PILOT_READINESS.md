@@ -56,7 +56,10 @@
    - Step 85 to remove legacy SDP/ICE messages, restrict proctor event types, and cap temporary event payloads at 2 KB.
    - Step 86 after steps 47 and 50 so enrollment-request alerts clear when a teacher approves, declines, or a student cancels a request.
    - Step 87 after steps 47 and 79 so missed-exam request alerts clear when a teacher issues/declines a code or the student redeems it.
-   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, and Realtime publication through step 87. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Step 88 after step 47 so enrolled students receive live class-detail updates when a teacher edits a class.
+   - Step 89 after step 88 so enrolled students receive live subject-name updates when a teacher renames a subject.
+   - Step 90 after steps 4 and 8 so an open student Stream can refresh at the exact scheduled-post release time without exposing scheduled post content.
+   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, and Realtime publication through step 90. It is read-only and does not replace checking each feature with test teacher/student accounts.
    - Deploy the current `class-live-call` Edge Function after the app update so assessment rooms issue separate student-publish and teacher-subscribe tokens.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
@@ -65,11 +68,19 @@
 ## Pilot workflow
 
 - [ ] Teacher accepts invitation, sets a password, signs in, and remains signed in after refreshing the page.
+- [ ] Test Google sign-in with an already registered student account and an unrelated Google account; the registered account enters its workspace, while the unrelated account is returned to login with registration guidance.
 - [ ] On a fresh teacher account, confirm the dashboard directs the teacher to share a class code, then directs them to publish classwork once students are enrolled.
 - [ ] Sign the same disposable account in on a second device and confirm the earlier session is signed out; then sign back in on the intended device.
 - [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code. If approval is required, verify teacher alert, approval/decline, student status, cancel, and retry flows.
+- [ ] On a phone, use **Share invite** on a teacher class card and confirm the share sheet includes the class code and the `/classes` link; on a browser without native sharing, confirm the invitation is copied and can be pasted.
+- [ ] Teacher edits a class name, section, room, subject, and approval rule; confirm the selected subject belongs to that teacher and saved changes appear in teacher/student views. Verify pending requests and existing enrollments remain unchanged when the approval rule changes.
+- [ ] Teacher archives and reopens a class; confirm students lose and regain access, class records remain, the class code stops and resumes accepting joins, and each change is audited.
+- [ ] Teacher regenerates a class code after confirmation; verify the old code can no longer enroll a new student and already enrolled students keep class access.
+- [ ] Keep a student or teacher inside a class while another tab edits its name, section, or room; confirm the open classroom heading updates immediately (requires SQL step 88).
+- [ ] Keep the teacher subject library open while changing a class's subject in another tab; confirm the usage count and class live-call link update (requires SQL steps 88–89), also confirm changes made in another tab appear when the subject page regains focus.
 - [ ] With steps 86 and 87 applied, confirm the teacher's pending enrollment alert clears when the request is approved or declined, and the missed-exam alert clears when a code is issued, declined, or redeemed.
 - [ ] Teacher removes a test student from their class; confirm the student loses class access and receives the alert while their account remains.
+- [ ] In the class People tab, export the roster and confirm it contains only enrolled students, Student IDs, and enrollment dates; open it in a spreadsheet and verify names with commas/quotes display correctly.
 - [ ] Confirm the student My Classes page explains that the teacher removed access and how to request to rejoin; repeat after a student leaves voluntarily and confirm the wording differs.
 - [ ] Teacher shares a class material, posts a class update, and publishes an assignment; student receives the material alert, can read and submit work, then receives a returned-grade alert and opens the returned submission.
 - [ ] Confirm each returned assignment also appears in the student dashboard’s Recently returned list and opens the matching submission.
@@ -118,6 +129,8 @@
 - [ ] Apply SQL step 81 on a disposable account with a missing profile row; confirm login restores only that account's eligible student or invited-teacher profile and does not allow a client-selected role.
 - [ ] Apply SQL step 82; keep the student's quiz open while the teacher opens and closes live view, then confirm warning events work in both directions and the teacher receives the student's live media only after camera/microphone permission.
 - [ ] Apply SQL step 80; schedule a class announcement, confirm no notification appears before its `published_at` time, then confirm an enrolled student receives one notification after it becomes available and a non-enrolled student receives none.
+- [ ] In the Stream composer, choose a future publish time and confirm the action changes to **Schedule post**; clear the time and confirm it returns to **Publish post**.
+- [ ] Apply SQL step 90; keep a student's Stream open before a scheduled post releases and confirm it appears at its scheduled time without navigating away. Confirm the release lookup returns no title or message content.
 - [ ] With step 80 updated, enroll a student after an older announcement was published; confirm the notification catch-up does not send that student a retroactive alert for the old post.
 - [ ] With an enrolled student, request access to a closed exam from **Take Exam**; confirm the assigned teacher sees the reason, issues a code, and the student can start that exam once with the configured time limit.
 

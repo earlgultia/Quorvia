@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Search, UserRound, UserRoundX, X } from 'lucide-react'
+import { Check, Download, Search, UserRound, UserRoundX, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
@@ -100,6 +100,35 @@ export function PeoplePanel({ classId, canManage = false, focusEnrollmentId = nu
   const roster = matching.filter(person => person.enrollment_status !== 'pending')
   const studentCount = people.filter(person => person.role === 'student' && person.enrollment_status === 'enrolled').length
 
+  const exportRoster = () => {
+    const enrolledStudents = people.filter(person => person.role === 'student' && person.enrollment_status === 'enrolled')
+    if (enrolledStudents.length === 0) return
+    const csvCell = (value: string | null) => {
+      let safeValue = value ?? ''
+      if (/^[\t\r ]*[=+\-@]/.test(safeValue)) safeValue = `'${safeValue}`
+      return `"${safeValue.replace(/"/g, '""')}"`
+    }
+    const rows = [
+      ['Student ID', 'First name', 'Middle name', 'Last name', 'Status', 'Enrolled date'],
+      ...enrolledStudents.map(person => [
+        person.student_number,
+        person.first_name,
+        person.middle_name,
+        person.last_name,
+        'Enrolled',
+        person.enrolled_at ? new Date(person.enrolled_at).toISOString().slice(0, 10) : '',
+      ]),
+    ]
+    const csv = `\uFEFF${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}`
+    const objectUrl = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const downloadLink = document.createElement('a')
+    downloadLink.href = objectUrl
+    downloadLink.download = `quorvia-class-roster-${classId.slice(0, 8)}-${new Date().toISOString().slice(0, 10)}.csv`
+    downloadLink.click()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+    setNotice(`${enrolledStudents.length} ${enrolledStudents.length === 1 ? 'student' : 'students'} exported.`)
+  }
+
   useEffect(() => {
     if (!focusEnrollmentId || loading || focusedEnrollment.current === focusEnrollmentId) return
     focusedEnrollment.current = focusEnrollmentId
@@ -152,7 +181,7 @@ export function PeoplePanel({ classId, canManage = false, focusEnrollmentId = nu
   return <section className="people-panel">
     <div className="classwork-header">
       <div><div className="eyebrow eyebrow-dark">PEOPLE</div><h2>Class members</h2><p>Look students up by the Student ID on their school ID.</p></div>
-      <div className="classwork-count">{studentCount} students</div>
+      <div className="people-header-actions">{canManage && <Button type="button" size="sm" variant="outline" className="people-export-button" disabled={loading || studentCount === 0} onClick={exportRoster}><Download size={14} /> Export roster</Button>}<div className="classwork-count">{studentCount} students</div></div>
     </div>
     {error && <div className="inline-error" role="alert">{error}</div>}
     {notice && <div className="form-success admin-notice" role="status">{notice}</div>}

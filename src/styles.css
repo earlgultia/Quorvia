@@ -960,3 +960,30 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 /* Keep the primary class action compact instead of filling the card width. */
 .student-class-card .class-open-link{display:inline-flex;width:fit-content;max-width:100%;min-width:0;align-self:flex-start;justify-content:center;gap:9px;padding-inline:16px}
 @media(max-width:760px){.student-class-card .class-open-link{width:fit-content;min-width:132px;min-height:44px;padding-inline:15px}}
+
+.student-no-classes{min-height:300px;padding:28px 20px;border-color:#ead6df;border-radius:20px;background:radial-gradient(ellipse at 50% 0%,#fbf0f4,transparent 56%),#fff}
+.student-no-classes .empty-icon{width:54px;height:54px;margin:0;border:1px solid #eedde4;border-radius:17px;background:#fbf2f5;color:#791f3d}
+.student-no-classes h2{margin:16px 0 7px;color:#351723;font-size:20px;letter-spacing:-.35px}
+.student-no-classes p{max-width:480px;margin:0;color:#766b72;font-size:13px;line-height:1.65}
+.student-no-classes>.button{min-height:44px;margin-top:19px;padding-inline:17px;border-radius:11px}
+@media(max-width:760px){.student-no-classes{min-height:270px;padding:24px 17px;border-radius:17px}.student-no-classes h2{font-size:18px}.student-no-classes p{font-size:12px}}
+.student-classes-empty>.button{min-height:38px;margin-top:10px;padding-inline:14px;border-radius:10px;font-size:12px}
+
+.class-edit-modal .class-edit-form{display:grid;gap:13px;margin-top:8px}
+.class-edit-modal .class-edit-form>label{display:grid;gap:7px;width:100%;color:#49323c;font-size:12px;font-weight:650}
+.class-edit-modal .class-edit-form input{width:100%;min-width:0;height:46px;padding:0 12px;border:1px solid #e5d9df;border-radius:11px;background:#fff;color:#39232d;font-size:14px}
+.class-edit-modal .class-edit-form input:focus{border-color:#9e5870;outline:0;box-shadow:0 0 0 3px #791f3d12}
+.class-edit-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:6px}
+.class-edit-actions .button{min-height:44px}
+.class-edit-modal .inline-error{margin:10px 0;padding:10px 12px;font-size:12px}
+@media(max-width:640px){.class-edit-modal .class-edit-form input{height:48px;font-size:16px}.class-edit-actions{display:grid;grid-template-columns:1fr 1.4fr}.class-edit-actions .button{min-height:48px}}
+.class-edit-modal .class-edit-form>.class-edit-approval{display:flex;align-items:flex-start;gap:11px;padding:12px;border:1px solid #eadfe4;border-radius:12px;background:#fcf8fa;cursor:pointer}
+.class-edit-modal .class-edit-approval input{width:18px;height:18px;flex:none;margin:1px 0 0;accent-color:#791f3d}
+.class-edit-approval>span{display:grid;gap:4px;min-width:0}
+.class-edit-approval strong{color:#49323c;font-size:12px}
+.class-edit-approval small{color:#81727a;font-size:11px;line-height:1.45}
+.class-edit-modal .class-edit-form>.class-edit-subject{width:100%;height:46px;padding:0 12px;border:1px solid #e5d9df;border-radius:11px;background:#fff;color:#39232d;font:inherit;font-size:14px}
+.class-edit-modal .class-edit-form>.class-edit-subject:focus{border-color:#9e5870;outline:0;box-shadow:0 0 0 3px #791f3d12}
+@media(max-width:640px){.class-edit-modal .class-edit-form>.class-edit-subject{height:48px;font-size:16px}}
+.people-header-actions{display:flex;align-items:center;gap:8px;flex:none}.people-export-button{min-height:36px;gap:7px;border-radius:10px}.people-export-button svg{flex:none}
+@media(max-width:560px){.people-panel .classwork-header{align-items:flex-start;gap:10px}.people-header-actions{flex-direction:column-reverse;align-items:flex-end;gap:7px}.people-export-button{min-height:40px}}

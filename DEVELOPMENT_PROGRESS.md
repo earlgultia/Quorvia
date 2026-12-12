@@ -1,4 +1,10 @@
-﻿# Development progress
+# Development progress
+
+- [x] Teachers can share a ready-to-send class invitation from the class card. Supported mobile browsers open the system share sheet; other browsers copy the invite text and class URL (no SQL change).
+- [x] Teacher subject library refreshes its class counts and live-class links when owned subjects/classes change in another tab, and quietly catches up when returning to the page (Realtime needs SQL steps 88–89).
+- [x] Teachers can export the enrolled class roster with Student IDs and enrollment dates as an Excel-friendly CSV; formula-like cell values are escaped (no SQL change).
+- [x] Stream post composer labels future-dated posts as **Schedule post** / **Save schedule**, and immediate posts as **Publish post** / **Save changes** so the action matches the selected publish time.
+- [x] Student Stream can refresh at the scheduled announcement time using a permission-checked RPC that returns only the next release timestamp; one-minute polling discovers posts scheduled while the page is open (SQL step 90; Realtime and focus refresh remain fallbacks).
 
 ## Current teacher pilot flow
 
@@ -186,10 +192,16 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher gradebook CSV includes pending/graded counts and compares current draft results against each student's published snapshot (no SQL change).
 - [x] Teacher first-use dashboard guides new teachers through adding a subject, creating a class, and sharing the enrollment code; mobile actions stack cleanly (no SQL change).
 - [x] Teacher subject library offers a responsive next-step link to class creation after the first subject is saved, and loading labels render cleanly.
+- [x] Teachers can edit a class name, section, room, subject, and future-enrollment approval rule from a responsive dialog; subject choices are teacher-owned and class updates are ownership-scoped. Enrolled students receive live class and subject-name refreshes after applying SQL steps 88–89.
+- [x] Assigned teachers can archive and reopen their classes through the audited class-status RPC; student access and code joins follow the archived status (existing SQL step 37).
+- [x] Regenerating a class enrollment code requires confirmation; students already enrolled retain access, and the prior code is replaced (existing SQL step 37).
 - [x] Teachers can approve or decline pending student enrollment requests from the class People tab; requests show Student ID and adapt to narrow screens.
 - [x] Assigned teachers can remove an enrolled student from their class; the action preserves the account/work, is audited, and notifies the student (SQL step 73).
 - [ ] Apply SQL step 73 after steps 6, 26, and 37 to enable teacher roster removals.
 - [x] Student My Classes retains a private status entry after leaving or being removed and explains how to request access again (SQL step 74).
+- [x] Students with no active classes see the enrollment steps and a direct class-code action from the empty state, with mobile-friendly layout (no SQL change).
+- [x] Student and teacher class lists can be searched by class name, subject, section, or room; no-results states provide a one-tap Clear search action (no SQL change).
+- [x] Class-code enrollment maps invalid, inactive, and expired-session errors to student guidance; malformed RPC results keep the join dialog and entered code intact (no SQL change).
 - [ ] Apply SQL step 74 after steps 6, 48, and 73 to enable removed-enrollment status history.
 - [x] Open student class grade views and Academic Records refresh published grades from Realtime, with a quiet foreground refresh fallback (SQL step 75).
 - [ ] Apply SQL step 75 after steps 21, 22, and 36 to enable private student grade Realtime access.
