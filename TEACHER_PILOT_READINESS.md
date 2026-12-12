@@ -67,6 +67,17 @@
 
 ## Pilot workflow
 
+- [ ] In Teacher Reports, change attendance dates/status or grade result filters, clear them, and confirm the default report view returns. Print or save each report as PDF and check the class name, date range, summary, and table appear without app navigation or controls.
+- [ ] Keep Teacher Reports open while renaming a class in another tab; confirm its class selector and report heading update without a page reload (requires SQL step 88).
+- [ ] Open both Teacher Reports views on a narrow Android or iOS screen; confirm each row displays its field labels and values without needing sideways scrolling, then verify print output remains a table.
+- [ ] From the teacher dashboard, open an upcoming quiz or exam and confirm Classwork selects and scrolls to that exact assessment.
+- [ ] From the teacher dashboard, open an upcoming assignment and confirm Classwork selects and scrolls to that assignment; confirm drafts and archived work are not listed.
+- [ ] From the teacher dashboard review queue, open a pending assignment and quiz/exam; confirm each destination selects the matching work item, assignment submissions are filtered to **To grade**, and archived items open in their archived views.
+- [ ] Keep the teacher dashboard open while publishing an assignment, receiving a submission, and grading a quiz attempt; confirm the due-work and review counts update without a page reload (requires Realtime publication for those tables).
+- [ ] Keep quiz Classwork open for one class while a student submits an attempt in that class and another class; confirm current-class work refreshes and the unrelated attempt does not trigger a reload (requires Realtime publication for quiz tables).
+- [ ] Simulate a failed pending-grading query while the dashboard has existing data; confirm the previous complete summary and review queue remain together rather than showing a mixed snapshot.
+- [ ] After grading all pending work, confirm the dashboard shows **All caught up**; simulate a refresh error and confirm it does not claim the queue is empty.
+
 - [ ] Teacher accepts invitation, sets a password, signs in, and remains signed in after refreshing the page.
 - [ ] Test Google sign-in with an already registered student account and an unrelated Google account; the registered account enters its workspace, while the unrelated account is returned to login with registration guidance.
 - [ ] On a fresh teacher account, confirm the dashboard directs the teacher to share a class code, then directs them to publish classwork once students are enrolled.

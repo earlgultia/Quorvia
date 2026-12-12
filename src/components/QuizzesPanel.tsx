@@ -63,9 +63,10 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const notificationFocus = new URLSearchParams(location.search).get('focus')
   const notificationAttempt = new URLSearchParams(location.search).get('attempt')
   const notificationQuiz = new URLSearchParams(location.search).get('quiz')
+  const notificationArchived = new URLSearchParams(location.search).get('archived') === 'true'
   const notificationRequest = new URLSearchParams(location.search).get('request')
   const notificationResumeAttempt = new URLSearchParams(location.search).get('resumeAttempt')
-  const notificationTarget = notificationFocus === 'assessment-published' ? notificationQuiz : notificationFocus === 'exam-request' ? notificationRequest : notificationAttempt
+  const notificationTarget = notificationFocus === 'assessment-published' || notificationFocus === 'quiz-review' ? notificationQuiz : notificationFocus === 'exam-request' ? notificationRequest : notificationAttempt
   const notificationKey = notificationFocus === 'quiz-submission' || notificationFocus === 'quiz-review' || notificationFocus === 'assessment-published' || notificationFocus === 'exam-request'
     ? `${notificationFocus}:${notificationTarget ?? ''}` : null
   const lastNotificationKey = useRef(notificationKey)
@@ -127,6 +128,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const quizFormRef = useRef<HTMLFormElement | null>(null)
   const questionFormRef = useRef<HTMLFormElement | null>(null)
   const loadSequence = useRef(0)
+  const quizIdsForRealtime = useRef(new Set<string>())
 
   useEffect(() => {
     const openAction = (event: Event) => {
@@ -157,6 +159,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     if (quizResult.error) setError(quizResult.error.message)
     if (questionResult.error) setError(questionResult.error.message)
     const quizRows = (quizResult.data ?? []) as Quiz[]
+    quizIdsForRealtime.current = new Set(quizRows.map(quiz => quiz.id))
     setQuestions((questionResult.data ?? []) as Question[])
     if (quizRows.length) {
       const { error: expiryError } = await client.rpc('finalize_expired_quiz_attempts', { target_class: classId })
@@ -274,8 +277,12 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         if (!eventKey.startsWith('assessment-submission:')) return
         scheduleRefresh()
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, scheduleRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'missed_exam_requests' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes', filter: `class_id=eq.${classId}` }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, payload => {
+        const quizId = ((payload.new as { quiz_id?: string }).quiz_id ?? (payload.old as { quiz_id?: string }).quiz_id)
+        if (quizId && quizIdsForRealtime.current.has(quizId)) scheduleRefresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'missed_exam_requests', filter: `class_id=eq.${classId}` }, scheduleRefresh)
       .subscribe()
     return () => { window.clearTimeout(refreshTimer); void client.removeChannel(channel) }
   }, [canManage, classId, load, userId])
@@ -288,12 +295,17 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     const focus = notificationFocus
     if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission' && focus !== 'assessment-published' && focus !== 'exam-request')) return
     const attemptId = focus === 'quiz-submission' ? new URLSearchParams(location.search).get('attempt') : null
-    const targetQuiz = focus === 'assessment-published' ? new URLSearchParams(location.search).get('quiz') : null
+    const targetQuiz = focus === 'assessment-published' || focus === 'quiz-review' ? new URLSearchParams(location.search).get('quiz') : null
     const requestId = focus === 'exam-request' ? new URLSearchParams(location.search).get('request') : null
+    if (focus === 'quiz-review' && targetQuiz && notificationArchived && !showArchived) {
+      setShowArchived(true)
+      return
+    }
+    if (targetQuiz && !quizzes.some(quiz => quiz.id === targetQuiz)) return
     const targetId = requestId ? `quiz-missed-request-${requestId}` : attemptId ? `quiz-attempt-${attemptId}` : targetQuiz ? `quiz-${targetQuiz}` : 'quizzes-panel'
     const frame = window.requestAnimationFrame(() => (document.getElementById(targetId) ?? document.getElementById('quizzes-panel'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     return () => window.cancelAnimationFrame(frame)
-  }, [loading, location.search, notificationFocus])
+  }, [loading, location.search, notificationArchived, notificationFocus, quizzes, showArchived])
   useEffect(() => {
     if (loading || !notificationResumeAttempt) return
     const target = new URLSearchParams(location.search).get('quiz')

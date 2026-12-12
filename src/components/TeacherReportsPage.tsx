@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Download, FileBarChart2, UsersRound } from 'lucide-react'
+import { Download, FileBarChart2, Printer, RefreshCw, RotateCcw, UsersRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { Button } from './ui/button'
 
 type ClassRow = { id: string; name: string; section: string | null }
 type AttendanceRow = { session_id: string; session_title: string; session_started_at: string; student_id: string; student_number: string | null; first_name: string; middle_name: string | null; last_name: string; attendance_status: 'present' | 'absent'; checked_in_at: string | null }
@@ -15,45 +16,59 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
   const [studentSearch, setStudentSearch] = useState('')
   const [gradeStatus, setGradeStatus] = useState<'all' | 'passing' | 'not-passing'>('all')
   const [gradeStudentSearch, setGradeStudentSearch] = useState('')
-  const [fromDate, setFromDate] = useState(() => {
-    const date = new Date(); date.setDate(date.getDate() - 30)
-    return localDate(date)
+  const [defaultDateRange] = useState(() => {
+    const today = new Date()
+    const start = new Date(today); start.setDate(start.getDate() - 30)
+    return { from: localDate(start), through: localDate(today) }
   })
-  const [throughDate, setThroughDate] = useState(() => localDate(new Date()))
+  const [fromDate, setFromDate] = useState(defaultDateRange.from)
+  const [throughDate, setThroughDate] = useState(defaultDateRange.through)
   const [rows, setRows] = useState<AttendanceRow[]>([])
   const [gradeRows, setGradeRows] = useState<PublishedGradeRow[]>([])
   const [loadingClasses, setLoadingClasses] = useState(true)
   const [loadingRows, setLoadingRows] = useState(false)
   const [loadingGrades, setLoadingGrades] = useState(false)
   const [error, setError] = useState('')
+  const [classesError, setClassesError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshVersion, setRefreshVersion] = useState(0)
 
   useEffect(() => {
     const client = supabase
     if (!client) { setLoadingClasses(false); setError('Quorvia is not connected to the school workspace.'); return }
     let active = true
+    setLoadingClasses(true)
     const loadClasses = async () => {
       try {
         const { data, error: loadError } = await client.from('classes').select('id,name,section').order('name')
         if (!active) return
-        if (loadError) setError(loadError.message)
+        if (loadError) { setClasses([]); setClassId(''); setClassesError(loadError.message); setError(loadError.message) }
         else {
           const visible = (data ?? []) as ClassRow[]
+          setClassesError('')
           setClasses(visible)
           setClassId(current => current && visible.some(item => item.id === current) ? current : visible[0]?.id ?? '')
         }
       } catch (cause) {
-        if (active) setError(cause instanceof Error ? cause.message : 'Could not load your classes.')
+        if (active) {
+          setClasses([]); setClassId('')
+          const message = cause instanceof Error ? cause.message : 'Could not load your classes.'
+          setClassesError(message); setError(message)
+        }
       } finally {
         if (active) setLoadingClasses(false)
       }
     }
     void loadClasses()
-    return () => { active = false }
-  }, [userId])
+    const channel = client.channel(`teacher-report-classes-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'classes', filter: `teacher_id=eq.${userId}` }, () => void loadClasses())
+      .subscribe()
+    return () => { active = false; void client.removeChannel(channel) }
+  }, [refreshVersion, userId])
 
   useEffect(() => {
     const client = supabase
-    if (!client || !classId || reportView !== 'attendance') { setRows([]); return }
+    if (!client || !classId || reportView !== 'attendance') { setRows([]); setLoadingRows(false); return }
     let active = true
     let pending = false
     let refreshQueued = false
@@ -64,12 +79,12 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       try {
         const { data, error: loadError } = await client.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
         if (active) {
-          if (loadError) setError(loadError.message)
+          if (loadError) { setRows([]); setError(loadError.message) }
           else { setRows((data ?? []) as AttendanceRow[]); setError('') }
           setLoadingRows(false)
         }
       } catch (cause) {
-        if (active) { setError(cause instanceof Error ? cause.message : 'Could not load the attendance report.'); setLoadingRows(false) }
+        if (active) { setRows([]); setError(cause instanceof Error ? cause.message : 'Could not load the attendance report.'); setLoadingRows(false) }
       } finally {
         pending = false
         if (refreshQueued && active) { refreshQueued = false; void load(false) }
@@ -84,11 +99,11 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); void client.removeChannel(channel) }
-  }, [classId, fromDate, throughDate, reportView])
+  }, [classId, fromDate, refreshVersion, throughDate, reportView])
 
   useEffect(() => {
     const client = supabase
-    if (!client || !classId || reportView !== 'grades') { setGradeRows([]); return }
+    if (!client || !classId || reportView !== 'grades') { setGradeRows([]); setLoadingGrades(false); return }
     let active = true
     let pending = false
     let refreshQueued = false
@@ -99,12 +114,12 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       try {
         const { data, error: loadError } = await client.rpc('get_teacher_published_grade_report', { target_class: classId })
         if (active) {
-          if (loadError) setError(loadError.message)
+          if (loadError) { setGradeRows([]); setError(loadError.message) }
           else { setGradeRows((data ?? []) as PublishedGradeRow[]); setError('') }
           setLoadingGrades(false)
         }
       } catch (cause) {
-        if (active) { setError(cause instanceof Error ? cause.message : 'Could not load the published grade report.'); setLoadingGrades(false) }
+        if (active) { setGradeRows([]); setError(cause instanceof Error ? cause.message : 'Could not load the published grade report.'); setLoadingGrades(false) }
       } finally {
         pending = false
         if (refreshQueued && active) { refreshQueued = false; void load(false) }
@@ -119,7 +134,32 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); void client.removeChannel(channel) }
-  }, [classId, reportView])
+  }, [classId, refreshVersion, reportView])
+
+  const refreshReports = () => {
+    setRefreshing(true)
+    setError('')
+    setClassesError('')
+    setLoadingClasses(true)
+    if (reportView === 'attendance') setLoadingRows(true)
+    else setLoadingGrades(true)
+    setRefreshVersion(version => version + 1)
+    window.setTimeout(() => setRefreshing(false), 450)
+  }
+  const resetReportFilters = () => {
+    if (reportView === 'attendance') {
+      setFromDate(defaultDateRange.from)
+      setThroughDate(defaultDateRange.through)
+      setStudentSearch('')
+      setAttendanceStatus('all')
+    } else {
+      setGradeStudentSearch('')
+      setGradeStatus('all')
+    }
+  }
+  const hasActiveFilters = reportView === 'attendance'
+    ? fromDate !== defaultDateRange.from || throughDate !== defaultDateRange.through || attendanceStatus !== 'all' || studentSearch.trim() !== ''
+    : gradeStatus !== 'all' || gradeStudentSearch.trim() !== ''
 
   const sessionCount = useMemo(() => new Set(rows.map(row => row.session_id)).size, [rows])
   const presentCount = rows.filter(row => row.attendance_status === 'present').length
@@ -153,7 +193,7 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     const values = [['Class', 'Date', 'Session', 'Student ID', 'Student name', 'Status', 'Checked in'],
       ...visibleAttendanceRows.map(row => [selectedClass?.name ?? '', new Date(row.session_started_at).toLocaleDateString(), row.session_title, row.student_number ?? '', [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '), row.attendance_status, row.checked_in_at ? new Date(row.checked_in_at).toLocaleString() : ''])]
     const blobUrl = URL.createObjectURL(new Blob([`\uFEFF${values.map(row => row.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a'); link.href = blobUrl; link.download = `quorvia-attendance-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(blobUrl)
+    const link = document.createElement('a'); link.href = blobUrl; link.download = `quorvia-attendance-${classId.slice(0, 8)}.csv`; link.click(); window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
   }
 
   const exportGradesCsv = () => {
@@ -165,14 +205,14 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     const values = [['Class', 'Student ID', 'Student name', 'Published percentage', 'Grade', 'Result', 'Published at'],
       ...visibleGradeRows.map(row => [selectedClass?.name ?? '', row.student_number ?? '', [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '), row.published_percentage ?? '', row.published_grade_label ?? '', row.is_passing ? 'Passing' : 'Not passing', row.student_published_at ? new Date(row.student_published_at).toLocaleString() : ''])]
     const blobUrl = URL.createObjectURL(new Blob([`\uFEFF${values.map(row => row.map(cell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a'); link.href = blobUrl; link.download = `quorvia-published-grades-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(blobUrl)
+    const link = document.createElement('a'); link.href = blobUrl; link.download = `quorvia-published-grades-${classId.slice(0, 8)}.csv`; link.click(); window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
   }
 
   const passingGrades = gradeRows.filter(row => row.is_passing).length
   const averageGrade = gradeRows.length ? gradeRows.reduce((total, row) => total + Number(row.published_percentage ?? 0), 0) / gradeRows.length : null
 
   return <div className="page-content teacher-reports-page">
-    <header className="teacher-reports-heading"><div><span className="section-kicker">TEACHER WORKSPACE</span><h1>Class reports</h1><p>Review published grades and attendance records for your classes.</p></div><span className="teacher-reports-mark"><FileBarChart2 size={21} /></span></header>
+    <header className="teacher-reports-heading"><div><span className="section-kicker">TEACHER WORKSPACE</span><h1>Class reports</h1><p>Review published grades and attendance records for your classes.</p></div><div className="teacher-reports-heading-actions"><Button type="button" variant="outline" onClick={() => window.print()} disabled={loadingClasses || loadingRows || loadingGrades || !classId}><Printer size={15} /> Print / Save PDF</Button><Button type="button" variant="outline" onClick={refreshReports} disabled={loadingClasses || loadingRows || loadingGrades}><RefreshCw size={15} className={refreshing ? 'teacher-report-refreshing' : ''} /> Refresh</Button><span className="teacher-reports-mark"><FileBarChart2 size={21} /></span></div></header>
     <div className="teacher-report-tabs" role="tablist" aria-label="Report type">
       <button type="button" role="tab" aria-selected={reportView === 'attendance'} className={reportView === 'attendance' ? 'active' : ''} onClick={() => setReportView('attendance')}>Attendance</button>
       <button type="button" role="tab" aria-selected={reportView === 'grades'} className={reportView === 'grades' ? 'active' : ''} onClick={() => setReportView('grades')}>Published grades</button>
@@ -184,14 +224,15 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
         {reportView === 'attendance' && <><label>From<input type="date" value={fromDate} onChange={event => { const nextFrom = event.target.value; setFromDate(nextFrom); if (throughDate && throughDate < nextFrom) setThroughDate(nextFrom) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><label>Status<select value={attendanceStatus} onChange={event => setAttendanceStatus(event.target.value as 'all' | 'present' | 'absent')}><option value="all">All statuses</option><option value="present">Present</option><option value="absent">Absent</option></select></label><label>Find student<input type="search" value={studentSearch} onChange={event => setStudentSearch(event.target.value)} placeholder="Name or Student ID" /></label><button type="button" className="teacher-report-export" onClick={exportCsv} disabled={!visibleAttendanceRows.length || loadingRows}><Download size={15} /> Export CSV</button></>}
         {reportView === 'grades' && <><label>Find student<input type="search" value={gradeStudentSearch} onChange={event => setGradeStudentSearch(event.target.value)} placeholder="Name or Student ID" /></label><label>Result<select value={gradeStatus} onChange={event => setGradeStatus(event.target.value as 'all' | 'passing' | 'not-passing')}><option value="all">All results</option><option value="passing">Passing</option><option value="not-passing">Not passing</option></select></label><button type="button" className="teacher-report-export" onClick={exportGradesCsv} disabled={!visibleGradeRows.length || loadingGrades}><Download size={15} /> Export grades CSV</button></>}
       </div>
+      {hasActiveFilters && <div className="teacher-report-filter-status"><span>Filtered results are shown below.</span><Button type="button" size="sm" variant="ghost" onClick={resetReportFilters}><RotateCcw size={14} /> Clear filters</Button></div>}
       {reportView === 'attendance' ? <>
         <div className="teacher-report-summary"><article><span>COMPLETED SESSIONS</span><strong>{loadingRows || loadingClasses ? '…' : sessionCount}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PRESENT CHECK-INS</span><strong>{loadingRows ? '…' : presentCount}</strong><small>Recorded attendance</small></article><article><span>ABSENCES</span><strong>{loadingRows ? '…' : absentCount}</strong><small>Across completed sessions</small></article><article><span>ATTENDANCE RATE</span><strong>{loadingRows ? '…' : attendanceRate === null ? '—' : `${attendanceRate}%`}</strong><small>Present / recorded status</small></article></div>
-        <div className="teacher-report-table-heading"><div><span className="section-kicker">ATTENDANCE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleAttendanceRows.length}{visibleAttendanceRows.length !== rows.length ? ` of ${rows.length}` : ''} records</span></div>
-        {loadingRows || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : visibleAttendanceRows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{visibleAttendanceRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td>{new Date(row.session_started_at).toLocaleDateString()}</td><td>{row.session_title}</td><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td>{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No attendance records match these filters</strong><p>Clear the student search, choose All statuses, or try a wider date range.</p></div>}
+        <div className="teacher-report-table-heading"><div><span className="section-kicker">ATTENDANCE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2><small className="teacher-report-period">{fromDate || throughDate ? `${fromDate || 'All dates'} to ${throughDate || 'Today'}` : 'All dates'}</small></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleAttendanceRows.length}{visibleAttendanceRows.length !== rows.length ? ` of ${rows.length}` : ''} records</span></div>
+        {loadingRows || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>{classesError ? 'Could not load your classes' : 'No classes yet'}</strong><p>{classesError ? 'Check your connection, then use Refresh to try again.' : 'Classes assigned to you will appear here.'}</p></div> : visibleAttendanceRows.length ? <div className="teacher-report-table-wrap" role="region" tabIndex={0} aria-label="Attendance report records"><table className="teacher-report-table teacher-attendance-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{visibleAttendanceRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td data-label="Date">{new Date(row.session_started_at).toLocaleDateString()}</td><td data-label="Session">{row.session_title}</td><td data-label="Student">{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td data-label="Student ID">{row.student_number ?? '—'}</td><td data-label="Status"><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td data-label="Check-in">{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No attendance records match these filters</strong><p>Clear the student search, choose All statuses, or try a wider date range.</p></div>}
       </> : <>
         <div className="teacher-report-summary"><article><span>STUDENTS WITH PUBLISHED GRADES</span><strong>{loadingGrades || loadingClasses ? '…' : gradeRows.length}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PASSING</span><strong>{loadingGrades ? '…' : passingGrades}</strong><small>Published result</small></article><article><span>NOT PASSING</span><strong>{loadingGrades ? '…' : gradeRows.length - passingGrades}</strong><small>Published result</small></article><article><span>CLASS AVERAGE</span><strong>{loadingGrades ? '…' : averageGrade === null ? '—' : `${averageGrade.toFixed(1)}%`}</strong><small>Published grades</small></article></div>
-        <div className="teacher-report-table-heading"><div><span className="section-kicker">PUBLISHED GRADE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleGradeRows.length}{visibleGradeRows.length !== gradeRows.length ? ` of ${gradeRows.length}` : ''} students</span></div>
-        {loadingGrades || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>No classes yet</strong><p>Classes assigned to you will appear here.</p></div> : visibleGradeRows.length ? <div className="teacher-report-table-wrap"><table className="teacher-report-table"><thead><tr><th>Student</th><th>Student ID</th><th>Published %</th><th>Grade</th><th>Result</th><th>Published</th></tr></thead><tbody>{visibleGradeRows.map(row => <tr key={row.student_id}><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td>{row.published_percentage === null ? '—' : `${Number(row.published_percentage).toFixed(1)}%`}</td><td>{row.published_grade_label ?? '—'}</td><td><span className={`teacher-report-status ${row.is_passing ? 'present' : 'absent'}`}>{row.is_passing ? 'Passing' : 'Not passing'}</span></td><td>{row.student_published_at ? new Date(row.student_published_at).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div> : gradeRows.length ? <div className="teacher-report-empty"><strong>No grades match these filters</strong><p>Clear the student search or choose All results to view published grades.</p></div> : <div className="teacher-report-empty"><strong>No grades have been published yet</strong><p>Published class grades will appear here after you compute and release them.</p></div>}
+        <div className="teacher-report-table-heading"><div><span className="section-kicker">PUBLISHED GRADE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2><small className="teacher-report-period">Published overall class grades</small></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleGradeRows.length}{visibleGradeRows.length !== gradeRows.length ? ` of ${gradeRows.length}` : ''} students</span></div>
+        {loadingGrades || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>{classesError ? 'Could not load your classes' : 'No classes yet'}</strong><p>{classesError ? 'Check your connection, then use Refresh to try again.' : 'Classes assigned to you will appear here.'}</p></div> : visibleGradeRows.length ? <div className="teacher-report-table-wrap" role="region" tabIndex={0} aria-label="Published grade report records"><table className="teacher-report-table teacher-grades-table"><thead><tr><th>Student</th><th>Student ID</th><th>Published %</th><th>Grade</th><th>Result</th><th>Published</th></tr></thead><tbody>{visibleGradeRows.map(row => <tr key={row.student_id}><td data-label="Student">{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td data-label="Student ID">{row.student_number ?? '—'}</td><td data-label="Published %">{row.published_percentage === null ? '—' : `${Number(row.published_percentage).toFixed(1)}%`}</td><td data-label="Grade">{row.published_grade_label ?? '—'}</td><td data-label="Result"><span className={`teacher-report-status ${row.is_passing ? 'present' : 'absent'}`}>{row.is_passing ? 'Passing' : 'Not passing'}</span></td><td data-label="Published">{row.student_published_at ? new Date(row.student_published_at).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div> : gradeRows.length ? <div className="teacher-report-empty"><strong>No grades match these filters</strong><p>Clear the student search or choose All results to view published grades.</p></div> : <div className="teacher-report-empty"><strong>No grades have been published yet</strong><p>Published class grades will appear here after you compute and release them.</p></div>}
       </>}
     </section>
   </div>

@@ -1,5 +1,17 @@
 # Development progress
 
+- [x] Teacher Class Reports supports a print-ready landscape PDF view and a one-tap filter reset for attendance and published-grade reports (no SQL change).
+- [x] Teacher Class Reports quietly refreshes the owned class selector when class details change through Realtime; SQL step 88 is required (manual refresh remains available).
+- [x] Teacher attendance and grade report rows become labeled cards on narrow mobile screens, while desktop/tablet and print layouts retain their report tables (no SQL change).
+- [x] Teacher dashboard upcoming assessments open the matching quiz or exam in the classwork list and scroll it into view (no SQL change).
+- [x] Teacher dashboard shows the next published assignments by due date and opens the matching assignment in Classwork (no SQL change).
+- [x] Teacher dashboard review queue lists each assignment or quiz/exam with its pending grading count and opens the matching classwork item directly; assignment links select the **To grade** filter and open archived work in the archived view (no SQL change).
+- [x] Pending quiz/exam review links open archived assessments in the archived list and scroll to the matching quiz card (no SQL change).
+- [x] Teacher quiz Classwork refreshes for quiz/attempt and missed-exam-request changes in the current class, avoiding refreshes for attempts in unrelated classes (no SQL change; Realtime publication is required).
+- [x] Teacher dashboard refreshes upcoming assignments and review counts after assignment changes, and scopes submission/attempt Realtime refreshes to the teacher's own classwork IDs (no SQL change; Realtime publication is required).
+- [x] Teacher dashboard applies its summary, upcoming work, and grading queue as one complete snapshot so a failed grading query cannot leave newer counts beside stale review items (no SQL change).
+- [x] Teacher dashboard keeps the grading workflow visible when the queue is empty and explains that new work will appear there; it does not show the empty state after a failed refresh (no SQL change).
+
 - [x] Teachers can share a ready-to-send class invitation from the class card. Supported mobile browsers open the system share sheet; other browsers copy the invite text and class URL (no SQL change).
 - [x] Teacher subject library refreshes its class counts and live-class links when owned subjects/classes change in another tab, and quietly catches up when returning to the page (Realtime needs SQL steps 88–89).
 - [x] Teachers can export the enrolled class roster with Student IDs and enrollment dates as an Excel-friendly CSV; formula-like cell values are escaped (no SQL change).

@@ -1,23 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, Clock3, GraduationCap, Plus, UsersRound } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, Clock3, FileText, GraduationCap, Plus, UsersRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
 type ClassItem = { id: string; name: string; section: string | null; grade_level: string | null; room: string | null; is_active: boolean }
 type UpcomingAssessment = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string }
+type UpcomingAssignment = { id: string; class_id: string; title: string; assigned_at: string; due_at: string }
 type PendingClassRequests = { class_id: string; class_name: string; count: number }
-type PendingReviewClass = { class_id: string; class_name: string; assignment_count: number; assessment_count: number }
+type PendingReviewItem = { id: string; class_id: string; class_name: string; title: string; count: number; kind: 'assignment' | 'quiz'; archived: boolean }
 type WorkflowPrompt = { title: string; description: string; href: string; action: string }
 
 export function TeacherDashboard({ userId, name }: { userId: string; name: string }) {
   const [classes, setClasses] = useState<ClassItem[]>([])
   const [upcoming, setUpcoming] = useState<UpcomingAssessment[]>([])
+  const [upcomingAssignments, setUpcomingAssignments] = useState<UpcomingAssignment[]>([])
   const [upcomingAssessmentCount, setUpcomingAssessmentCount] = useState<number | null>(null)
   const [openAssessmentCount, setOpenAssessmentCount] = useState<number | null>(null)
   const [studentCount, setStudentCount] = useState<number | null>(null)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [pendingClasses, setPendingClasses] = useState<PendingClassRequests[]>([])
-  const [reviewClasses, setReviewClasses] = useState<PendingReviewClass[]>([])
+  const [reviewItems, setReviewItems] = useState<PendingReviewItem[]>([])
   const [workflowPrompt, setWorkflowPrompt] = useState<WorkflowPrompt | null>(null)
   const [loading, setLoading] = useState(true)
   const [hasSnapshot, setHasSnapshot] = useState(false)
@@ -33,6 +35,8 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
     const client = supabase
     let active = true
     let classIdsForRealtime = new Set<string>()
+    let assignmentIdsForRealtime = new Set<string>()
+    let quizIdsForRealtime = new Set<string>()
     let refreshTimer: number | undefined
     let scheduleCheckTimer: number | undefined
     let refreshing = false
@@ -53,55 +57,51 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       if (!classIds.length) {
         setClasses(classRows)
         classIdsForRealtime = new Set()
-        setUpcoming([]); setUpcomingAssessmentCount(0); setOpenAssessmentCount(0); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewClasses([]); setWorkflowPrompt(null); setLoading(false)
+        assignmentIdsForRealtime = new Set()
+        quizIdsForRealtime = new Set()
+        setUpcoming([]); setUpcomingAssignments([]); setUpcomingAssessmentCount(0); setOpenAssessmentCount(0); setStudentCount(0); setPendingCount(0); setPendingClasses([]); setReviewItems([]); setWorkflowPrompt(null); setLoading(false)
         setHasSnapshot(true)
         return
       }
       const now = new Date().toISOString()
-      const [enrolled, pending, assessments, openAssessments, assignmentRows, quizRows] = await Promise.all([
+      const [enrolled, pending, assessments, openAssessments, assignmentRows, upcomingAssignmentRows, quizRows] = await Promise.all([
         client.from('class_enrollments').select('id', { count: 'exact', head: true }).in('class_id', classIds).eq('status', 'enrolled'),
         client.from('class_enrollments').select('class_id').in('class_id', classIds).eq('status', 'pending'),
         client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at', { count: 'exact' }).in('class_id', classIds)
           .not('published_at', 'is', null).is('archived_at', null).gt('closes_at', now).order('opens_at').limit(5),
         client.from('quizzes').select('id', { count: 'exact', head: true }).in('class_id', classIds)
           .not('published_at', 'is', null).is('archived_at', null).lte('opens_at', now).gt('closes_at', now),
-        client.from('assignments').select('id,class_id').in('class_id', classIds),
-        client.from('quizzes').select('id,class_id').in('class_id', classIds),
+        client.from('assignments').select('id,class_id,title,archived_at').in('class_id', classIds),
+        client.from('assignments').select('id,class_id,title,assigned_at,due_at').in('class_id', classIds)
+          .not('published_at', 'is', null).is('archived_at', null).gt('due_at', now).order('due_at').limit(5),
+        client.from('quizzes').select('id,class_id,title,archived_at').in('class_id', classIds),
       ])
       if (!active) return
-      const failure = enrolled.error || pending.error || assessments.error || openAssessments.error || assignmentRows.error || quizRows.error
+      const failure = enrolled.error || pending.error || assessments.error || openAssessments.error || assignmentRows.error || upcomingAssignmentRows.error || quizRows.error
       // Keep the last complete dashboard snapshot if one query failed. Replacing
       // failed counts with zero makes a temporary network error look like real data.
       if (failure) { setError(failure.message); setLoading(false); return }
-      setClasses(classRows)
-      classIdsForRealtime = new Set(classIds)
       const requestCounts = new Map<string, number>()
       for (const row of pending.data ?? []) requestCounts.set(row.class_id, (requestCounts.get(row.class_id) ?? 0) + 1)
       const classNames = new Map(classRows.map(item => [item.id, item.name]))
       const groupedRequests = [...requestCounts].map(([classId, count]) => ({ class_id: classId, class_name: classNames.get(classId) ?? 'Class', count }))
         .sort((a, b) => b.count - a.count || a.class_name.localeCompare(b.class_name))
-      setStudentCount(enrolled.count ?? 0)
-      setPendingCount(pending.data?.length ?? 0)
-      setPendingClasses(groupedRequests)
-      setUpcomingAssessmentCount(assessments.count ?? 0)
-      setOpenAssessmentCount(openAssessments.count ?? 0)
       const assignmentIds = (assignmentRows.data ?? []).map(row => row.id)
       const quizIds = (quizRows.data ?? []).map(row => row.id)
       const firstActiveClass = classRows.find(item => item.is_active)
-      if ((pending.data?.length ?? 0) > 0) setWorkflowPrompt(null)
-      else if ((enrolled.count ?? 0) === 0 && firstActiveClass) setWorkflowPrompt({
+      let nextWorkflowPrompt: WorkflowPrompt | null = null
+      if ((pending.data?.length ?? 0) === 0 && (enrolled.count ?? 0) === 0 && firstActiveClass) nextWorkflowPrompt = {
         title: 'Next: invite students to your class',
         description: 'Share the class code so students can request to join. Review requests from the People tab.',
         href: `/classes/${firstActiveClass.id}?tab=people`,
         action: 'Open class roster',
-      })
-      else if (assignmentIds.length + quizIds.length === 0 && firstActiveClass) setWorkflowPrompt({
+      }
+      else if ((pending.data?.length ?? 0) === 0 && assignmentIds.length + quizIds.length === 0 && firstActiveClass) nextWorkflowPrompt = {
         title: 'Next: publish your first class activity',
         description: 'Create an assignment, quiz, or exam in Classwork. You can compute and publish grades whenever you are ready.',
         href: `/classes/${firstActiveClass.id}?tab=classwork`,
         action: 'Open classwork',
-      })
-      else setWorkflowPrompt(null)
+      }
       const [assignmentSubmissions, quizAttempts] = await Promise.all([
         assignmentIds.length ? client.from('assignment_submissions').select('assignment_id').in('assignment_id', assignmentIds).eq('status', 'submitted') : Promise.resolve({ data: [], error: null }),
         quizIds.length ? client.from('quiz_attempts').select('quiz_id').in('quiz_id', quizIds).eq('status', 'needs_grading') : Promise.resolve({ data: [], error: null }),
@@ -112,19 +112,31 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
         setLoading(false)
         return
       }
-      const assignmentClassById = new Map((assignmentRows.data ?? []).map(row => [row.id, row.class_id]))
-      const quizClassById = new Map((quizRows.data ?? []).map(row => [row.id, row.class_id]))
-      const reviewCounts = new Map<string, { assignment_count: number; assessment_count: number }>()
+      const assignmentById = new Map((assignmentRows.data ?? []).map(row => [row.id, row]))
+      const quizById = new Map((quizRows.data ?? []).map(row => [row.id, row]))
+      const reviewCounts = new Map<string, { class_id: string; title: string; count: number; kind: 'assignment' | 'quiz'; archived: boolean }>()
       for (const row of assignmentSubmissions.data ?? []) {
-        const id = assignmentClassById.get(row.assignment_id)
-        if (id) { const counts = reviewCounts.get(id) ?? { assignment_count: 0, assessment_count: 0 }; counts.assignment_count += 1; reviewCounts.set(id, counts) }
+        const assignment = assignmentById.get(row.assignment_id)
+        if (assignment) { const item = reviewCounts.get(`assignment:${row.assignment_id}`) ?? { class_id: assignment.class_id, title: assignment.title, count: 0, kind: 'assignment' as const, archived: Boolean(assignment.archived_at) }; item.count += 1; reviewCounts.set(`assignment:${row.assignment_id}`, item) }
       }
       for (const row of quizAttempts.data ?? []) {
-        const id = quizClassById.get(row.quiz_id)
-        if (id) { const counts = reviewCounts.get(id) ?? { assignment_count: 0, assessment_count: 0 }; counts.assessment_count += 1; reviewCounts.set(id, counts) }
+        const quiz = quizById.get(row.quiz_id)
+        if (quiz) { const item = reviewCounts.get(`quiz:${row.quiz_id}`) ?? { class_id: quiz.class_id, title: quiz.title, count: 0, kind: 'quiz' as const, archived: Boolean(quiz.archived_at) }; item.count += 1; reviewCounts.set(`quiz:${row.quiz_id}`, item) }
       }
-      setReviewClasses([...reviewCounts].map(([id, counts]) => ({ class_id: id, class_name: classNames.get(id) ?? 'Class', ...counts }))
-        .sort((a, b) => (b.assignment_count + b.assessment_count) - (a.assignment_count + a.assessment_count) || a.class_name.localeCompare(b.class_name)))
+      const nextReviewItems = [...reviewCounts].map(([key, item]) => ({ id: key.slice(key.indexOf(':') + 1), ...item, class_name: classNames.get(item.class_id) ?? 'Class' }))
+        .sort((a, b) => b.count - a.count || a.class_name.localeCompare(b.class_name) || a.title.localeCompare(b.title))
+      setClasses(classRows)
+      classIdsForRealtime = new Set(classIds)
+      assignmentIdsForRealtime = new Set(assignmentIds)
+      quizIdsForRealtime = new Set(quizIds)
+      setStudentCount(enrolled.count ?? 0)
+      setPendingCount(pending.data?.length ?? 0)
+      setPendingClasses(groupedRequests)
+      setUpcomingAssessmentCount(assessments.count ?? 0)
+      setOpenAssessmentCount(openAssessments.count ?? 0)
+      setUpcomingAssignments((upcomingAssignmentRows.data ?? []) as UpcomingAssignment[])
+      setWorkflowPrompt(nextWorkflowPrompt)
+      setReviewItems(nextReviewItems)
       setUpcoming((assessments.data ?? []) as UpcomingAssessment[])
       setHasSnapshot(true)
       setLoading(false)
@@ -153,8 +165,18 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
         const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
         if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, scheduleRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, payload => {
+        const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
+        if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, payload => {
+        const assignmentId = ((payload.new as { assignment_id?: string }).assignment_id ?? (payload.old as { assignment_id?: string }).assignment_id)
+        if (assignmentId && assignmentIdsForRealtime.has(assignmentId)) scheduleRefresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts' }, payload => {
+        const quizId = ((payload.new as { quiz_id?: string }).quiz_id ?? (payload.old as { quiz_id?: string }).quiz_id)
+        if (quizId && quizIdsForRealtime.has(quizId)) scheduleRefresh()
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, payload => {
         const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
         if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
@@ -210,7 +232,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
 
     {pendingClasses.length > 0 && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>NEEDS YOUR ATTENTION</span><h2>Join requests</h2><p>{pendingCount} student {pendingCount === 1 ? 'request' : 'requests'} across {pendingClasses.length} {pendingClasses.length === 1 ? 'class' : 'classes'}.</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header><div className="teacher-dashboard-class-list">{pendingClasses.map(item => <Link to={`/classes/${item.class_id}?tab=people`} className="teacher-dashboard-class" key={item.class_id}><span className="teacher-class-icon"><UsersRound size={17} /></span><span className="teacher-class-copy"><strong>{item.class_name}</strong><small>{item.count} student {item.count === 1 ? 'request' : 'requests'} awaiting review</small></span><span className="teacher-class-status is-active">Review</span><ArrowRight className="teacher-class-arrow" size={16} /></Link>)}</div></section>}
 
-    {reviewClasses.length > 0 && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>GRADING WORKFLOW</span><h2>Work awaiting review</h2><p>Submitted work that needs grading across your classes.</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header><div className="teacher-dashboard-class-list">{reviewClasses.map(item => <div className="teacher-review-class-row" key={item.class_id}><span className="teacher-class-icon"><BookOpen size={17} /></span><span className="teacher-class-copy"><strong>{item.class_name}</strong><small>{item.assignment_count + item.assessment_count} items need review</small></span><div className="teacher-review-class-actions">{item.assignment_count > 0 && <Link to={`/classes/${item.class_id}?tab=classwork&focus=assignment-submission`} className="teacher-class-status is-active">{item.assignment_count} assignments <ArrowRight size={12} /></Link>}{item.assessment_count > 0 && <Link to={`/classes/${item.class_id}?tab=classwork&focus=quiz-submission`} className="teacher-class-status is-active">{item.assessment_count} quizzes <ArrowRight size={12} /></Link>}</div></div>)}</div></section>}
+    {(reviewItems.length > 0 || (!loading && hasSnapshot && !error)) && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>GRADING WORKFLOW</span><h2>Work awaiting review</h2><p>{reviewItems.length ? 'Open an item to review the submitted work.' : 'Your assignment and assessment submissions are up to date.'}</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header>{reviewItems.length > 0 ? <div className="teacher-dashboard-class-list">{reviewItems.map(item => <Link to={item.kind === 'assignment' ? `/classes/${item.class_id}?tab=classwork&focus=assignment-review&assignment=${item.id}${item.archived ? '&archived=true' : ''}` : `/classes/${item.class_id}?tab=classwork&focus=quiz-review&quiz=${item.id}${item.archived ? '&archived=true' : ''}`} className="teacher-review-class-row teacher-review-item-link" key={`${item.kind}:${item.id}`}><span className="teacher-class-icon">{item.kind === 'assignment' ? <FileText size={17} /> : <BookOpen size={17} />}</span><span className="teacher-class-copy"><strong>{item.title}</strong><small>{item.class_name} · {item.kind === 'assignment' ? 'Assignment' : 'Quiz or exam'}</small></span><span className="teacher-class-status is-active">{item.count} to review <ArrowRight size={12} /></span></Link>)}</div> : <div className="teacher-dashboard-empty teacher-review-clear"><span><ClipboardList size={19} /></span><strong>All caught up</strong><p>New work needing a score or feedback will appear here.</p></div>}</section>}
 
     <div className="teacher-dashboard-content">
       <section className="teacher-dashboard-panel teacher-classes-panel">
@@ -221,7 +243,13 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
 
       <section className="teacher-dashboard-panel teacher-assessments-panel">
         <header className="teacher-dashboard-panel-heading"><div><span>PLAN AHEAD</span><h2>Upcoming assessments</h2><p>Published quizzes and exams in your classes.</p></div><span className="teacher-assessment-heading-icon"><ChartNoAxesCombined size={18} /></span></header>
-        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading assessments"><i /><i /><i /></div> : !hasSnapshot ? <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>Assessment list unavailable</strong><p>We couldn’t load the current list. Try again when your connection is stable.</p></div> : upcoming.length ? <div className="teacher-assessment-list">{upcoming.slice(0, 4).map(item => <Link to={`/classes/${item.class_id}`} className="teacher-assessment-item" key={item.id}><span className={`teacher-assessment-type ${item.activity_type}`}>{item.activity_type === 'exam' ? 'EXAM' : 'QUIZ'}</span><span className="teacher-assessment-copy"><strong>{item.title}</strong><small>{classNames.get(item.class_id) ?? 'Class'} · {new Date(item.opens_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small></span><span className="teacher-assessment-close"><Clock3 size={13} /> Closes {new Date(item.closes_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><ArrowRight className="teacher-class-arrow" size={15} /></Link>)}</div> : <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>No upcoming assessments</strong><p>Published quizzes and exams will appear here as their dates approach.</p></div>}
+        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading assessments"><i /><i /><i /></div> : !hasSnapshot ? <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>Assessment list unavailable</strong><p>We couldn’t load the current list. Try again when your connection is stable.</p></div> : upcoming.length ? <div className="teacher-assessment-list">{upcoming.slice(0, 4).map(item => <Link to={`/classes/${item.class_id}?tab=classwork&focus=assessment-published&quiz=${item.id}`} className="teacher-assessment-item" key={item.id}><span className={`teacher-assessment-type ${item.activity_type}`}>{item.activity_type === 'exam' ? 'EXAM' : 'QUIZ'}</span><span className="teacher-assessment-copy"><strong>{item.title}</strong><small>{classNames.get(item.class_id) ?? 'Class'} · {new Date(item.opens_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small></span><span className="teacher-assessment-close"><Clock3 size={13} /> Closes {new Date(item.closes_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><ArrowRight className="teacher-class-arrow" size={15} /></Link>)}</div> : <div className="teacher-dashboard-empty teacher-assessment-empty"><span><CalendarDays size={19} /></span><strong>No upcoming assessments</strong><p>Published quizzes and exams will appear here as their dates approach.</p></div>}
+        <Link to="/calendar" className="teacher-dashboard-more">View teaching calendar <ArrowRight size={14} /></Link>
+      </section>
+
+      <section className="teacher-dashboard-panel teacher-assessments-panel">
+        <header className="teacher-dashboard-panel-heading"><div><span>PLAN AHEAD</span><h2>Upcoming assignments</h2><p>Published assignments with upcoming due dates.</p></div><span className="teacher-assessment-heading-icon"><FileText size={18} /></span></header>
+        {loading ? <div className="teacher-dashboard-skeleton" aria-label="Loading assignments"><i /><i /><i /></div> : !hasSnapshot ? <div className="teacher-dashboard-empty teacher-assessment-empty"><span><FileText size={19} /></span><strong>Assignment list unavailable</strong><p>We couldn’t load the current list. Try again when your connection is stable.</p></div> : upcomingAssignments.length ? <div className="teacher-assessment-list">{upcomingAssignments.map(item => <Link to={`/classes/${item.class_id}?tab=classwork&focus=assignment-published&assignment=${item.id}`} className="teacher-assessment-item" key={item.id}><span className="teacher-assessment-type assignment">WORK</span><span className="teacher-assessment-copy"><strong>{item.title}</strong><small>{classNames.get(item.class_id) ?? 'Class'}</small></span><span className="teacher-assessment-close"><Clock3 size={13} /> Due {new Date(item.due_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span><ArrowRight className="teacher-class-arrow" size={15} /></Link>)}</div> : <div className="teacher-dashboard-empty teacher-assessment-empty"><span><FileText size={19} /></span><strong>No upcoming assignments</strong><p>Published assignment deadlines will appear here.</p></div>}
         <Link to="/calendar" className="teacher-dashboard-more">View teaching calendar <ArrowRight size={14} /></Link>
       </section>
     </div>
