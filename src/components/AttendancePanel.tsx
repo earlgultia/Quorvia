@@ -7,6 +7,7 @@ import { Button } from './ui/button'
 type Attendee = { student_id: string; first_name: string; middle_name: string | null; last_name: string; student_number: string | null; checked_in_at: string }
 type AttendanceSession = { id: string; title: string; starts_at: string; expires_at: string; ended_at: string | null; created_at: string; current_code: string | null; my_checked_in_at: string | null; present_count: number; attendees: Attendee[] }
 type AttendanceReportRow = { session_id: string; session_title: string; session_started_at: string; student_id: string; student_number: string | null; first_name: string; middle_name: string | null; last_name: string; attendance_status: 'present' | 'absent'; checked_in_at: string | null }
+const missingAttendanceRpc = (code?: string) => code === 'PGRST202' || code === '42883'
 
 export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLinkConsumed }: { classId: string; canManage: boolean; checkinLink: string | null; onCheckinLinkConsumed: () => void }) {
   const [sessions, setSessions] = useState<AttendanceSession[]>([])
@@ -14,6 +15,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const [fromDate, setFromDate] = useState('')
   const [throughDate, setThroughDate] = useState('')
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -26,22 +28,28 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
     const isLatest = () => sequence === loadSequence.current
-    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    if (!supabase) { setLoading(false); setRefreshing(false); setError('Quorvia is not connected to the school workspace.'); return }
+    setRefreshing(true)
     try {
       const [sessionResult, reportResult] = await Promise.all([
         supabase.rpc('get_class_attendance', { target_class: classId }),
         canManage ? supabase.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null }) : Promise.resolve({ data: [], error: null }),
       ])
       if (!isLatest()) return
-      if (sessionResult.error) setError(sessionResult.error.message)
-      else if (reportResult.error) setError(reportResult.error.message)
-      else setError('')
-      setSessions((sessionResult.data ?? []) as AttendanceSession[])
-      setReportRows((reportResult.data ?? []) as AttendanceReportRow[])
-    } catch (cause) {
-      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load class attendance.')
+      const messages: string[] = []
+      if (sessionResult.error) messages.push(sessionResult.error.code === 'PGRST202' || sessionResult.error.code === '42883'
+        ? 'Attendance sessions are not set up yet. Apply Supabase SQL step 19.'
+        : 'Could not refresh attendance sessions. Check your connection and try again.')
+      else setSessions((sessionResult.data ?? []) as AttendanceSession[])
+      if (reportResult.error) messages.push(reportResult.error.code === 'PGRST202' || reportResult.error.code === '42883'
+        ? 'Attendance reports are not set up yet. Apply Supabase SQL step 20.'
+        : 'Could not refresh the attendance report. Check your connection and try again.')
+      else setReportRows((reportResult.data ?? []) as AttendanceReportRow[])
+      setError(messages.join(' '))
+    } catch {
+      if (isLatest()) setError('Could not load class attendance. Check your connection and refresh the page.')
     } finally {
-      if (isLatest()) setLoading(false)
+      if (isLatest()) { setLoading(false); setRefreshing(false) }
     }
   }, [canManage, classId, fromDate, throughDate])
 
@@ -76,10 +84,18 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
         session_title: String(form.get('title') ?? '').trim(),
         duration_minutes: Number(form.get('duration_minutes')),
       })
-      if (createError) setError(createError.message)
+      if (createError) setError(missingAttendanceRpc(createError.code)
+        ? 'Attendance is not set up yet. Apply Supabase SQL step 19, then try again.'
+        : createError.code === '42501'
+          ? 'Only the assigned teacher can start attendance for this class.'
+          : createError.code === '23514'
+            ? 'This class is archived. Reopen it before starting attendance.'
+            : createError.code === '22023'
+              ? 'Enter a session title and choose a duration from 1 to 180 minutes.'
+              : 'Attendance could not be started. Check your connection and try again.')
       else { formElement.reset(); setNotice('Attendance session started. Share the live code with your class.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not start the attendance session.')
+    } catch {
+      setError('Attendance could not be started. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -91,12 +107,18 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     setBusy(true); setError(''); setNotice('')
     try {
       const { data, error: checkError } = await supabase.rpc('check_in_attendance', { target_session: session.id, entered_code: code })
-      if (checkError) { setError(checkError.message); return }
+      if (checkError) { setError(missingAttendanceRpc(checkError.code)
+        ? 'Attendance check-in is not set up yet. Apply Supabase SQL step 19.'
+        : checkError.code === '28000'
+          ? 'Your sign-in session expired. Log in again, then retry check-in.'
+          : checkError.code === '42501'
+            ? 'Only an active student enrolled in this class can check in.'
+            : 'Check-in could not be completed. Check your connection and try again.'); return }
       const result = data as { success: boolean; message: string }
       if (!result.success) { setError(result.message); return }
       setNotice(result.message); setHistoryRefresh(value => value + 1); formElement.reset(); await load()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not check you in. Please try again.')
+    } catch {
+      setError('Check-in could not be completed. Your code is still here; check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -117,7 +139,13 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
       setBusy(true); setError(''); setNotice('')
       const { data, error: checkError } = await supabase.rpc('check_in_attendance', { target_session: session.id, entered_code: code })
       setBusy(false); setScanSessionId(null)
-      if (checkError) { setError(checkError.message); return }
+      if (checkError) { setError(missingAttendanceRpc(checkError.code)
+        ? 'Attendance check-in is not set up yet. Apply Supabase SQL step 19.'
+        : checkError.code === '28000'
+          ? 'Your sign-in session expired. Log in again, then scan the code again.'
+          : checkError.code === '42501'
+            ? 'Only an active student enrolled in this class can check in.'
+            : 'Check-in could not be completed. Try the rotating 6-digit code instead.'); return }
       const result = data as { success: boolean; message: string }
       if (!result.success) { setError(result.message); return }
       setNotice(result.message); setHistoryRefresh(value => value + 1); await load()
@@ -137,14 +165,20 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
         if (!sessionId || !code || extra) setError('This attendance QR link is invalid.')
         else {
           const { data, error: checkError } = await supabase!.rpc('check_in_attendance', { target_session: sessionId, entered_code: code })
-          if (checkError) setError(checkError.message)
+          if (checkError) setError(missingAttendanceRpc(checkError.code)
+            ? 'Attendance check-in is not set up yet. Apply Supabase SQL step 19.'
+            : checkError.code === '28000'
+              ? 'Your sign-in session expired. Log in again, then scan the code again.'
+              : checkError.code === '42501'
+                ? 'Only an active student enrolled in this class can check in.'
+                : 'Check-in could not be completed. Try the rotating 6-digit code instead.')
           else {
             const result = data as { success: boolean; message: string }
             if (result.success) { setNotice(result.message); setHistoryRefresh(value => value + 1) } else setError(result.message)
           }
         }
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Could not process this attendance QR link.')
+      } catch {
+        setError('Could not process this attendance QR link. Try the rotating 6-digit code instead.')
       } finally {
         setBusy(false)
         onCheckinLinkConsumed()
@@ -159,9 +193,14 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
     setBusy(true); setError(''); setNotice('')
     try {
       const { error: endError } = await supabase.rpc('end_attendance_session', { target_session: session.id })
-      if (endError) setError(endError.message); else { setNotice('Attendance session ended.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not end the attendance session.')
+      if (endError) setError(missingAttendanceRpc(endError.code)
+        ? 'Attendance is not set up yet. Apply Supabase SQL step 19, then try again.'
+        : endError.code === '42501'
+          ? 'Only the assigned teacher can end this attendance session.'
+          : 'This session may already be closed. Refresh attendance and try again.')
+      else { setNotice('Attendance session ended.'); await load() }
+    } catch {
+      setError('Attendance could not be ended. Check your connection and refresh the session list.')
     } finally { setBusy(false) }
   }
 
@@ -190,7 +229,7 @@ export function AttendancePanel({ classId, canManage, checkinLink, onCheckinLink
   const secondsToCodeRefresh = Math.max(0, 30 - Math.floor((clock / 1000) % 30))
 
   return <section className="attendance-panel">
-    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">CLASS ATTENDANCE</div><h2>Attendance</h2><p>{canManage ? 'Start a secure check-in session and review who is present.' : 'Check in with the rotating code shown by your teacher.'}</p></div><div className="classwork-count">{sessions.length} sessions</div></div>
+    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">CLASS ATTENDANCE</div><h2>Attendance</h2><p>{canManage ? 'Start a secure check-in session and review who is present.' : 'Check in with the rotating code shown by your teacher.'}</p></div><div className="attendance-header-actions"><div className="classwork-count">{sessions.length} sessions</div><Button type="button" size="sm" variant="outline" className="attendance-refresh-button" disabled={loading || refreshing || busy} onClick={() => void load()}><RefreshCw size={14} className={refreshing ? 'attendance-refreshing' : ''} />{refreshing ? 'Refreshing' : 'Refresh'}</Button></div></div>
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
     {canManage && <form className="panel attendance-create" onSubmit={createSession}><div className="attendance-create-copy"><span className="attendance-icon"><CalendarCheck2 size={18} /></span><div><strong>Take attendance</strong><span>Students must be enrolled and enter a short-lived code.</span></div></div><label>Session title<input name="title" maxLength={120} required placeholder="Monday homeroom" /></label><label>Duration<select name="duration_minutes" defaultValue="15"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label><Button disabled={busy}><CalendarCheck2 size={15} /> Start session</Button></form>}
     {canManage && <section className="panel attendance-report"><div className="attendance-report-heading"><div><span className="section-kicker">CLASS RECORDS</span><h3>Attendance report</h3><p>Completed sessions, with present and absent students.</p></div><Button size="sm" variant="outline" disabled={reportRows.length === 0} onClick={exportReport}><Download size={14} /> Export CSV</Button></div><div className="attendance-report-filters"><label>From<input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} /></label><label>Through<input type="date" value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><button type="button" className="attendance-clear-filter" onClick={() => { setFromDate(''); setThroughDate('') }}>Clear dates</button></div><div className="attendance-report-summary"><div><span>SESSIONS</span><strong>{new Set(reportRows.map(row => row.session_id)).size}</strong></div><div><span>PRESENT</span><strong>{reportRows.filter(row => row.attendance_status === 'present').length}</strong></div><div><span>ABSENT</span><strong>{reportRows.filter(row => row.attendance_status === 'absent').length}</strong></div><div><span>ATTENDANCE RATE</span><strong>{reportRows.length ? `${Math.round(reportRows.filter(row => row.attendance_status === 'present').length / reportRows.length * 100)}%` : '—'}</strong></div></div>{reportRows.length === 0 ? <p className="attendance-report-empty">No completed sessions match this date range.</p> : <div className="attendance-report-scroll"><table className="attendance-report-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in time</th></tr></thead><tbody>{reportRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td>{new Date(row.session_started_at).toLocaleDateString()}</td><td>{row.session_title}</td><td>{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td>{row.student_number ?? '—'}</td><td><span className={`attendance-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td>{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div>}</section>}
@@ -235,11 +274,10 @@ function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; re
       try {
         const { data, error: requestError } = await client.rpc('get_student_class_attendance_history', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
         if (!active) return
-        if (requestError) { setError(requestError.message); setRows([]) }
+        if (requestError) setError(requestError.message)
         else { setError(''); setRows((data ?? []) as StudentAttendanceRow[]) }
       } catch (cause) {
         if (active) {
-          setRows([])
           setError(cause instanceof Error ? cause.message : 'Could not load your attendance history.')
         }
       } finally {
@@ -263,12 +301,12 @@ function StudentAttendanceHistory({ classId, refreshKey }: { classId: string; re
     const link = document.createElement('a'); link.href = url; link.download = `quorvia-my-attendance-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(url)
   }
 
-  return <section className="attendance-student-history"><header><div><span className="section-kicker">MY CLASS RECORD</span><h3>Attendance history</h3><p>Sessions held after your class enrollment.</p></div><Button className="attendance-student-history-export" size="sm" variant="outline" disabled={!rows.length} onClick={exportCsv}><Download size={13} /> Export CSV</Button></header>
-    <div className="attendance-student-history-filters"><label>From<input type="date" value={fromDate} onChange={event => { const next = event.target.value; setFromDate(next); if (throughDate && throughDate < next) setThroughDate(next) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><button type="button" disabled={!fromDate && !throughDate} onClick={() => { setFromDate(''); setThroughDate('') }}>Clear dates</button></div>
-    {error ? <div className="attendance-student-history-empty attendance-student-history-error">Could not load your history. {error.includes('get_student_class_attendance_history') ? 'Apply SQL step 30 from the supabase folder.' : error}</div>
-      : loading ? <div className="attendance-student-history-empty"><span className="loading-mark" />Loading your attendance history…</div>
-        : rows.length ? <><div className="attendance-student-history-stats"><div><span>SESSIONS</span><strong>{rows.length}</strong></div><div><span>PRESENT</span><strong className="present">{present}</strong></div><div><span>ABSENT</span><strong className="absent">{absent}</strong></div><div><span>ATTENDANCE</span><strong>{Math.round(present / rows.length * 100)}%</strong></div></div><div className="attendance-student-history-list">{rows.map(row => <article key={row.session_id}><span className={`attendance-student-history-status ${row.attendance_status}`}>{row.attendance_status}</span><div><strong>{row.session_title}</strong><small>{new Date(row.session_started_at).toLocaleString()}</small></div><span className="attendance-student-checkin">{row.checked_in_at ? `Checked in ${new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'No check-in recorded'}</span></article>)}</div></>
-          : <div className="attendance-student-history-empty"><CalendarCheck2 size={18} /><strong>{fromDate || throughDate ? 'No sessions in this date range' : 'No completed sessions yet'}</strong><span>{fromDate || throughDate ? 'Try a wider range or clear the date filters.' : 'Your attendance history will appear after a session ends.'}</span></div>}
+  return <section className="attendance-student-history"><header><div><span className="section-kicker">MY CLASS RECORD</span><h3>Attendance history</h3><p>Sessions held after your class enrollment.</p></div><div className="attendance-student-history-actions"><Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => setNotificationRefresh(value => value + 1)}><RefreshCw size={13} className={loading ? 'attendance-refreshing' : ''} /> Refresh</Button><Button className="attendance-student-history-export" size="sm" variant="outline" disabled={!rows.length || loading} onClick={exportCsv}><Download size={13} /> Export CSV</Button></div></header>
+    <div className="attendance-student-history-filters"><label>From<input type="date" value={fromDate} onChange={event => { const next = event.target.value; setRows([]); setFromDate(next); if (throughDate && throughDate < next) setThroughDate(next) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => { setRows([]); setThroughDate(event.target.value) }} /></label><button type="button" disabled={!fromDate && !throughDate} onClick={() => { setRows([]); setFromDate(''); setThroughDate('') }}>Clear dates</button></div>
+    {error && <div className="attendance-student-history-empty attendance-student-history-error" role="alert"><span>Could not load your history. {error.includes('get_student_class_attendance_history') ? 'Apply SQL step 30 from the supabase folder.' : error}{rows.length > 0 && ' Showing the last loaded records.'}</span><Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => setNotificationRefresh(value => value + 1)}><RefreshCw size={13} /> Try again</Button></div>}
+    {loading && rows.length === 0 ? <div className="attendance-student-history-empty"><span className="loading-mark" />Loading your attendance history...</div>
+      : rows.length ? <><div className="attendance-student-history-stats"><div><span>SESSIONS</span><strong>{rows.length}</strong></div><div><span>PRESENT</span><strong className="present">{present}</strong></div><div><span>ABSENT</span><strong className="absent">{absent}</strong></div><div><span>ATTENDANCE</span><strong>{Math.round(present / rows.length * 100)}%</strong></div></div><div className="attendance-student-history-list">{rows.map(row => <article key={row.session_id}><span className={`attendance-student-history-status ${row.attendance_status}`}>{row.attendance_status}</span><div><strong>{row.session_title}</strong><small>{new Date(row.session_started_at).toLocaleString()}</small></div><span className="attendance-student-checkin">{row.checked_in_at ? `Checked in ${new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'No check-in recorded'}</span></article>)}</div></>
+          : !error && <div className="attendance-student-history-empty"><CalendarCheck2 size={18} /><strong>{fromDate || throughDate ? 'No sessions in this date range' : 'No completed sessions yet'}</strong><span>{fromDate || throughDate ? 'Try a wider range or clear the date filters.' : 'Your attendance history will appear after a session ends.'}</span></div>}
   </section>
 }
 

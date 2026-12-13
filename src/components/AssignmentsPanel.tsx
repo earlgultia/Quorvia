@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
-import { Archive, ClipboardList, Copy, Download, Eye, FileUp, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react'
+import { Archive, ClipboardList, Copy, Download, Eye, FileUp, Pencil, RefreshCw, RotateCcw, Search, Send, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 
@@ -40,6 +40,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   const [rosterFilter, setRosterFilter] = useState<'all' | 'needs_grading' | 'returned' | 'missing'>('all')
   const [showArchived, setShowArchived] = useState(false)
   const [showDraftAssignments, setShowDraftAssignments] = useState(false)
+  const [assignmentSearch, setAssignmentSearch] = useState('')
   const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null)
   const [assignmentModalOpen, setAssignmentModalOpen] = useState(false)
   const [assignmentToDiscard, setAssignmentToDiscard] = useState<Assignment | null>(null)
@@ -49,6 +50,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   const [assignmentPreview, setAssignmentPreview] = useState<AssignmentPreview | null>(null)
   const [filePreview, setFilePreview] = useState<AssignmentFilePreview | null>(null)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -63,6 +65,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
   const displayAssignments = canManage
     ? assignments.filter(assignment => showDraftAssignments ? assignment.published_at === null : assignment.published_at !== null)
     : assignments
+  const visibleAssignments = displayAssignments.filter(assignment => `${assignment.title} ${assignment.instructions} ${assignment.description}`.toLowerCase().includes(assignmentSearch.trim().toLowerCase()))
 
   const saveAssignmentDraft = useCallback(async (draft: AssignmentDraft) => {
     if (!supabase) return false
@@ -77,11 +80,16 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
           storage_path: draft.storage_path, file_name: draft.file_name, mime_type: draft.mime_type, size_bytes: draft.size_bytes,
         }, { onConflict: 'assignment_id,student_id' })
         setDraftSaveStates(current => ({ ...current, [draft.assignment_id]: saveError ? 'error' : 'saved' }))
-        if (saveError) setError(saveError.message)
+        if (saveError) setError(saveError.code === 'PGRST202' || saveError.code === 'PGRST205' || saveError.code === '42P01'
+          ? 'Private assignment drafts are not set up yet. Apply Supabase SQL steps 59 and 60.'
+          : saveError.code === '42501'
+            ? 'Your student access changed. Log in again, then retry saving this draft.'
+            : 'Your response draft could not be saved. Check your connection and try again.')
+        else setError(current => current.startsWith('Private assignment drafts are not set up yet.') || current.startsWith('Your response draft could not be saved.') ? '' : current)
         return !saveError
-      } catch (cause) {
+      } catch {
         setDraftSaveStates(current => ({ ...current, [draft.assignment_id]: 'error' }))
-        setError(cause instanceof Error ? cause.message : 'Could not save your response draft.')
+        setError('Your response draft could not be saved. Check your connection and try again.')
         return false
       }
     })
@@ -116,7 +124,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       const pendingSave = draftSaveQueues.current.get(assignmentId)
       if (pendingSave) await pendingSave
       const { error: deleteError } = await supabase.from('assignment_submission_drafts').delete().eq('assignment_id', assignmentId).eq('student_id', userId)
-      if (deleteError) { setError(deleteError.message); return }
+      if (deleteError) { setError('Your saved response draft could not be discarded. Check your connection and try again.'); return }
       const nextDrafts = { ...draftsRef.current }
       delete nextDrafts[assignmentId]
       draftsRef.current = nextDrafts
@@ -127,13 +135,13 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
         try {
           const { error: fileError } = await supabase.storage.from('assignment-submissions').remove([draft.storage_path])
           if (fileError) setError(`The draft was discarded, but its uploaded file could not be removed: ${fileError.message}`)
-        } catch (cause) {
-          setError(cause instanceof Error ? `The draft was discarded, but its uploaded file could not be removed: ${cause.message}` : 'The draft was discarded, but its uploaded file could not be removed.')
+        } catch {
+          setError('The response draft was discarded, but its uploaded file could not be removed. Contact your teacher if the file remains visible.')
         }
       }
       setNotice('Saved assignment draft discarded.')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not discard this saved draft. Please try again.')
+    } catch {
+      setError('Your saved response draft could not be discarded. Check your connection and try again.')
     } finally {
       setDiscardingResponseDraft(false)
     }
@@ -173,7 +181,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     setDraftSaveStates(state => ({ ...state, [assignment.id]: 'saving' }))
     try {
       const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
-      if (uploadError) { setDraftSaveStates(state => ({ ...state, [assignment.id]: 'error' })); setError(uploadError.message); return }
+      if (uploadError) { setDraftSaveStates(state => ({ ...state, [assignment.id]: 'error' })); setError('The file could not be uploaded. Your text and link draft are unchanged; choose the file again after checking your connection.'); return }
       const latest = draftsRef.current[assignment.id] ?? previous
       const next = { ...latest, storage_path: path, file_name: file.name, mime_type: file.type, size_bytes: file.size, updated_at: new Date().toISOString() }
       const nextDrafts = { ...draftsRef.current, [assignment.id]: next }
@@ -183,13 +191,13 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
         if (previous.storage_path) {
           try { await supabase.storage.from('assignment-submissions').remove([previous.storage_path]) } catch { /* The replacement is saved; old-file cleanup can be retried. */ }
         }
-        setError(current => current.startsWith('Apply Supabase SQL step 60') ? '' : current)
+        setError(current => current.startsWith('Private assignment drafts are not set up yet.') || current.startsWith('Your response draft could not be saved.') ? '' : current)
       } else {
         await supabase.storage.from('assignment-submissions').remove([path])
         const restored = { ...draftsRef.current, [assignment.id]: previous }
         draftsRef.current = restored
         setDrafts(restored)
-        setError('Apply Supabase SQL step 60 to save uploaded files in assignment drafts.')
+        /* saveAssignmentDraft already supplied the specific setup, permission, or connection error. */
       }
     } catch (cause) {
       try { await supabase.storage.from('assignment-submissions').remove([path]) } catch { /* Preserve the upload error if cleanup is unavailable. */ }
@@ -197,7 +205,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       draftsRef.current = restored
       setDrafts(restored)
       setDraftSaveStates(state => ({ ...state, [assignment.id]: 'error' }))
-      setError(cause instanceof Error ? cause.message : 'Could not save the uploaded draft file. Please try again.')
+      setError('The file could not be saved to your private draft. Your previous draft is unchanged; choose the file again and retry.')
     }
   }
 
@@ -344,6 +352,13 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     setLoading(false)
   }, [canManage, classId, showArchived, showDraftAssignments])
 
+  const refreshAssignments = async () => {
+    setRefreshing(true)
+    setError('')
+    try { await load() }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not refresh assignments.') }
+    finally { setRefreshing(false) }
+  }
   useEffect(() => {
     void load()
     return () => { loadSequence.current += 1 }
@@ -402,6 +417,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     lastNotificationKey.current = notificationKey
     if (notificationKey) void load()
   }, [load, notificationKey])
+  useEffect(() => { if (notificationKey) setAssignmentSearch('') }, [notificationKey])
   useEffect(() => {
     const focus = notificationFocus
     if (loading || (focus !== 'assignment-submission' && focus !== 'assignment-return' && focus !== 'assignment-published' && focus !== 'assignment-review')) return
@@ -460,19 +476,22 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       const existingAssignment = assignments.find(assignment => assignment.id === editingAssignmentId)
       const publication = publishNow ? new Date().toISOString() : null
       let savedAssignmentId = editingAssignmentId
-      let saveError: { message: string } | null = null
+      let saveError: { code?: string } | null = null
+      let saveConflict = false
       if (editingAssignmentId) {
-        const { error } = await supabase.from('assignments').update({ ...values, ...(existingAssignment?.published_at === null ? { published_at: publication } : {}) }).eq('id', editingAssignmentId).eq('class_id', classId)
+        const { data, error } = await supabase.from('assignments').update({ ...values, ...(existingAssignment?.published_at === null ? { published_at: publication } : {}) }).eq('id', editingAssignmentId).eq('class_id', classId).select('id').maybeSingle()
         saveError = error
+        saveConflict = !error && !data
       } else {
         const { data, error } = await supabase.from('assignments').insert({ class_id: classId, author_id: userId, ...values, published_at: publication }).select('id').single()
         savedAssignmentId = data?.id ?? null
         saveError = error
       }
-      if (saveError) setError(saveError.message)
+      if (saveError) setError(saveError.code === '42501' ? 'Your teacher access changed. Refresh the page, then try again.' : 'This assignment could not be saved. Check your connection and try again.')
+      else if (saveConflict) setError('This assignment was changed or removed in another tab. Refresh the list, then review your changes before saving again.')
       else { const wasEditing = Boolean(editingAssignmentId); const viewChanges = showDraftAssignments !== !publishNow; formElement.reset(); setEditingAssignmentId(null); setNotice(publishNow ? wasEditing ? 'Assignment saved.' : 'Assignment published.' : 'Assignment draft saved.'); setAssignmentModalOpen(false); setShowDraftAssignments(!publishNow); if (savedAssignmentId) setSelected(savedAssignmentId); if (!viewChanges) await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save the assignment. Please try again.')
+    } catch {
+      setError('This assignment could not be saved. Check your connection and try again.')
     } finally {
       setBusy(false)
     }
@@ -482,11 +501,12 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     if (!supabase || assignment.published_at !== null) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const { error: publishError } = await supabase.from('assignments').update({ published_at: new Date().toISOString() }).eq('id', assignment.id).eq('class_id', classId).is('published_at', null)
-      if (publishError) setError(publishError.message)
+      const { data, error: publishError } = await supabase.from('assignments').update({ published_at: new Date().toISOString() }).eq('id', assignment.id).eq('class_id', classId).is('published_at', null).select('id').maybeSingle()
+      if (publishError) setError(publishError.code === '42501' ? 'Your teacher access changed. Refresh the page, then try again.' : 'This assignment could not be published. Check your connection and try again.')
+      else if (!data) { setNotice('This draft was already changed in another tab. The list has been refreshed.'); await load() }
       else { setNotice('Assignment published for enrolled students.'); const leavingDrafts = showDraftAssignments; setShowDraftAssignments(false); if (!leavingDrafts) await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not publish this assignment.')
+    } catch {
+      setError('This assignment could not be published. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -494,11 +514,12 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     if (!supabase || assignment.published_at !== null) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const { error: deleteError } = await supabase.from('assignments').delete().eq('id', assignment.id).eq('class_id', classId).is('published_at', null)
-      if (deleteError) setError(deleteError.message)
+      const { data, error: deleteError } = await supabase.from('assignments').delete().eq('id', assignment.id).eq('class_id', classId).is('published_at', null).select('id').maybeSingle()
+      if (deleteError) setError(deleteError.code === '42501' ? 'Your teacher access changed. Refresh the page, then try again.' : 'This draft could not be discarded. Check your connection and try again.')
+      else if (!data) { setAssignmentToDiscard(null); setNotice('This draft was already changed in another tab. The list has been refreshed.'); await load() }
       else { setAssignmentToDiscard(null); setNotice('Assignment draft discarded.'); setSelected(''); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not discard this assignment draft.')
+    } catch {
+      setError('This draft could not be discarded. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -627,19 +648,28 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     let uploadedName = finalDraft.file_name
     let uploadedMime = finalDraft.mime_type
     let uploadedSize = finalDraft.size_bytes
+    let draftWasSaved = false
     try {
-      await saveAssignmentDraft(finalDraft)
+      draftWasSaved = await saveAssignmentDraft(finalDraft)
       if (file && file.size > 0) {
         const safeName = file.name.replace(/[^\w.-]/g, '_').slice(-180)
         path = `${classId}/${assignment.id}/${userId}/${crypto.randomUUID()}-${safeName}`
         const { error: uploadError } = await supabase.storage.from('assignment-submissions').upload(path, file, { contentType: file.type, upsert: false })
-        if (uploadError) { setError(uploadError.message); return }
+        if (uploadError) { setError('The file could not be uploaded. Your response is still in this form; check your connection and try again.'); return }
         uploadedName = file.name; uploadedMime = file.type; uploadedSize = file.size
       }
       const { error: submitError } = await supabase.rpc('submit_assignment_work', { target_assignment: assignment.id, entered_text: text, entered_url: url, uploaded_path: path, uploaded_name: path ? uploadedName : null, uploaded_mime: path ? uploadedMime : null, uploaded_size: path ? uploadedSize : null })
       if (submitError) {
         if (path && path !== finalDraft.storage_path) await supabase.storage.from('assignment-submissions').remove([path])
-        setError(submitError.message)
+        setError(submitError.code === '28000'
+          ? `Your sign-in session expired. Log in again, then submit again. ${draftWasSaved ? 'Your response draft is saved.' : 'Your response is still in this form; keep the page open.'}`
+          : submitError.code === '22023'
+            ? 'This assignment is not available for submission. Refresh the classwork list.'
+            : submitError.code === '42501'
+              ? `You no longer have access to this class. ${draftWasSaved ? 'Your response draft remains saved.' : 'Your response is still in this form; keep the page open.'} Contact your teacher.`
+              : submitError.code === '23514'
+                ? 'The assignment rules rejected this submission. Check the due date, response type, and uploaded file, then try again.'
+                : draftWasSaved ? 'Your work was not submitted. Your response draft remains saved; check your connection and try again.' : 'Your work was not submitted. Your response is still in this form; keep the page open and retry.')
         return
       }
       if (existing?.storage_path && existing.storage_path !== path) {
@@ -655,11 +685,11 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
         try { await supabase.storage.from('assignment-submissions').remove([finalDraft.storage_path]) } catch { /* Keep the submitted work successful if file cleanup is offline. */ }
       }
       setError(''); setNotice('Your work was submitted.'); await load()
-    } catch (cause) {
+    } catch {
       if (path && path !== finalDraft.storage_path) {
         try { await supabase.storage.from('assignment-submissions').remove([path]) } catch { /* Keep the submission error visible if cleanup is unavailable. */ }
       }
-      setError(cause instanceof Error ? cause.message : 'Could not submit your assignment. Your draft is still available; please try again.')
+      setError(draftWasSaved ? 'Your work could not be submitted. Your response draft remains saved; check your connection and try again.' : 'Your work could not be submitted. Your response is still in this form; keep the page open and retry.')
     } finally {
       setBusy(false)
     }
@@ -674,10 +704,18 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     setBusy(true); setError(''); setNotice('')
     try {
       const { error: gradeError } = await supabase.rpc('return_assignment_grade', { target_submission: submission.id, awarded_score: score, teacher_feedback: String(form.get('feedback') ?? '') })
-      if (gradeError) setError(gradeError.message)
+      if (gradeError) setError(gradeError.code === 'PGRST202' || gradeError.code === '42883'
+        ? 'Assignment grading is not set up yet. Apply Supabase SQL step 11.'
+        : gradeError.code === '42501'
+          ? 'Only the assigned teacher can grade this submission.'
+          : gradeError.code === '22023'
+            ? 'This submission is no longer available. Refresh the grading list.'
+            : gradeError.code === '23514'
+              ? 'The score or feedback is outside the allowed limits. Review the form and try again.'
+              : 'The grade could not be returned. Check your connection and try again.')
       else { setNotice('Grade returned to student.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not return this grade. Please try again.')
+    } catch {
+      setError('The grade could not be returned. Your entered score and feedback are still here; check your connection and retry.')
     } finally { setBusy(false) }
   }
 
@@ -686,15 +724,21 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
     const closing = assignment.archived_at === null
     setBusy(true); setError(''); setNotice('')
     try {
-      const { error: updateError } = await supabase.from('assignments').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', assignment.id).eq('class_id', classId)
+      const update = supabase.from('assignments').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', assignment.id).eq('class_id', classId)
+      const { data, error: updateError } = assignment.archived_at
+        ? await update.eq('archived_at', assignment.archived_at).select('id').maybeSingle()
+        : await update.is('archived_at', null).select('id').maybeSingle()
       setAssignmentToToggleArchive(null)
-      if (updateError) setError(updateError.message)
+      if (updateError) setError(updateError.code === '42501'
+        ? 'Only the assigned teacher can change this assignment.'
+        : 'The assignment status could not be changed. Check your connection and try again.')
+      else if (!data) { setNotice('This assignment was already changed in another tab. The list has been refreshed.'); await load() }
       else {
         setNotice(closing ? 'Assignment closed. Existing submissions and grades are preserved.' : 'Assignment reopened for students.')
         setShowArchived(closing)
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update this assignment.')
+    } catch {
+      setError('The assignment status could not be changed. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -736,7 +780,8 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
 
   return <section id="assignments-panel" className="assignments-panel">
     <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">ASSIGNMENTS</div><h2>Assignments</h2><p>{canManage ? 'Publish work, review submissions, and return grades.' : 'View class assignments and submit your work here.'}</p></div>{canManage ? <div className="assignment-archive-toolbar"><Button type="button" size="sm" onClick={() => { assignmentFormRef.current?.reset(); setEditingAssignmentId(null); setAssignmentPreview(null); setError(''); setNotice(''); setAssignmentModalOpen(true) }}><Send size={14} /> Create assignment</Button><Button type="button" variant="outline" size="sm" onClick={() => { const next = !showDraftAssignments; setShowArchived(false); setShowDraftAssignments(next); const nextRows = assignments.filter(item => next ? item.published_at === null : item.published_at !== null); setSelected(nextRows[0]?.id ?? '') }}>{showDraftAssignments ? 'Published assignments' : 'Draft assignments'}</Button><Button type="button" variant="outline" size="sm" onClick={() => { setShowDraftAssignments(false); setShowArchived(value => !value) }}>{showArchived ? 'Active assignments' : 'Archived assignments'}</Button><span className="classwork-count">{displayAssignments.length} {showDraftAssignments ? 'drafts' : displayAssignments.length === 1 ? 'assignment' : 'assignments'}</span></div> : <div className="classwork-count">{assignments.length} {assignments.length === 1 ? 'assignment' : 'assignments'}</div>}</div>
-    {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
+    {error && <div className="inline-error classwork-load-error" role="alert"><span>{error}</span><Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refreshAssignments()}><RefreshCw size={13} className={refreshing ? 'is-spinning' : ''} />{refreshing ? 'Retrying�' : 'Retry'}</Button></div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
+    {displayAssignments.length > 0 && <label className="classwork-search"><Search size={15} /><input type="search" aria-label="Search assignments" placeholder="Search assignments" value={assignmentSearch} onChange={event => { const value = event.target.value; const matches = displayAssignments.filter(item => `${item.title} ${item.instructions} ${item.description}`.toLowerCase().includes(value.trim().toLowerCase())); setAssignmentSearch(value); if (!matches.some(item => item.id === selected)) setSelected(matches[0]?.id ?? '') }} /><span>{visibleAssignments.length} of {displayAssignments.length}</span></label>}
 
     {canManage && createPortal(<div className={`classwork-modal-backdrop ${assignmentModalOpen ? '' : 'is-closed'}`} onMouseDown={event => { if (event.target === event.currentTarget && !busy) setAssignmentModalOpen(false) }}><section className="classwork-modal" role="dialog" aria-modal="true" aria-labelledby="assignment-modal-title"><div className="classwork-modal-heading"><div><span className="section-kicker">TEACHER TOOLS</span><h2 id="assignment-modal-title">{editingAssignmentId ? 'Edit assignment' : 'Create an assignment'}</h2></div><button type="button" className="icon-button" aria-label="Close assignment form" disabled={busy} onClick={() => setAssignmentModalOpen(false)}>×</button></div><form ref={assignmentFormRef} className="panel material-form assignment-create-form" onSubmit={createAssignment}><div className="admin-heading"><div className="panel-mark"><ClipboardList size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editingAssignmentId ? 'Edit assignment' : 'Create an assignment'}</h2></div></div><div className="material-form-grid">
       <label>Title<input name="title" maxLength={180} required placeholder="Reading response" /></label>
@@ -748,7 +793,7 @@ export function AssignmentsPanel({ classId, userId, topics, canManage }: { class
       <label>Late work<select name="late_policy" defaultValue="mark_late"><option value="mark_late">Accept and mark late</option><option value="allow_late">Accept without a late mark</option><option value="reject_late">Do not accept late work</option></select></label>
       <label className="assignment-checkbox"><input name="allow_resubmission" type="checkbox" /> Allow students to resubmit</label>
     </div><label className="material-description-label">Instructions<textarea name="instructions" rows={3} maxLength={20000} placeholder="What should students do?" /></label><label className="material-description-label">Description (optional)<textarea name="description" rows={2} maxLength={5000} placeholder="Extra context" /></label>{assignmentPreview && <section className="assignment-student-preview" aria-label="Student assignment preview"><div className="assignment-preview-heading"><div><span className="section-kicker">STUDENT VIEW · PREVIEW ONLY</span><h3>{assignmentPreview.title}</h3><p>{assignmentPreview.topic} · {assignmentPreview.points} points</p></div><Button type="button" size="sm" variant="outline" onClick={() => setAssignmentPreview(null)}>Close preview</Button></div><div className="assignment-preview-dates"><span><strong>Available</strong>{assignmentPreview.assignedAt}</span><span><strong>Due</strong>{assignmentPreview.dueAt}</span></div>{assignmentPreview.instructions && <p className="assignment-preview-copy">{assignmentPreview.instructions}</p>}{assignmentPreview.description && <p className="assignment-preview-copy">{assignmentPreview.description}</p>}<div className="assignment-preview-rules"><span>Submit: {assignmentPreview.submissionType}</span><span>{assignmentPreview.latePolicy}</span>{assignmentPreview.allowResubmission && <span>Resubmissions are allowed</span>}</div></section>}<div className="material-form-actions"><Button type="button" variant="outline" disabled={busy} onClick={previewAssignment}><Eye size={14} /> Preview for students</Button>{(!editingAssignmentId || assignments.find(item => item.id === editingAssignmentId)?.published_at === null) && <Button type="submit" name="intent" value="draft" variant="outline" disabled={busy}>Save draft</Button>}<Button type="submit" name="intent" value="publish" disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editingAssignmentId && assignments.find(item => item.id === editingAssignmentId)?.published_at !== null ? 'Save changes' : 'Publish assignment'}</Button>{editingAssignmentId && <Button type="button" variant="outline" disabled={busy} onClick={cancelAssignmentEdit}>Cancel</Button>}<span>Student file uploads are private · Max 25 MB</span></div></form></section></div>, document.body)}
-    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading assignments…</p></div> : displayAssignments.length === 0 ? <div className="empty-state"><div className="empty-icon"><ClipboardList size={20} /></div><h2>{showDraftAssignments ? 'No saved drafts' : showArchived ? 'No archived assignments' : 'No assignments yet'}</h2><p>{canManage ? showDraftAssignments ? 'Save an assignment as a draft and it will appear here until you publish or discard it.' : 'Create an assignment above to get started.' : 'Your teacher has not published an assignment yet.'}</p></div> : <div className="assignment-layout"><nav className="assignment-list" aria-label="Assignments">{displayAssignments.map(assignment => { const assignmentSubmissions = submissions.filter(row => row.assignment_id === assignment.id); const count = assignmentSubmissions.length; const enrolledCount = roster.filter(person => assignmentSubmissions.some(row => row.student_id === person.id)).length; const pending = assignmentSubmissions.filter(row => row.status === 'submitted').length; const ownSubmission = assignmentSubmissions.find(row => row.student_id === userId); const ownDraft = drafts[assignment.id]; const draftStarted = Boolean(ownDraft && (ownDraft.response_text.trim() || ownDraft.response_url.trim() || ownDraft.storage_path)); const scheduled = new Date(assignment.assigned_at).getTime() > clock; const overdue = new Date(assignment.due_at).getTime() < clock; const studentStatus = canManage ? null : ownSubmission?.status === 'returned' ? { label: 'Returned', state: 'returned' } : ownSubmission ? { label: 'Submitted', state: 'submitted' } : draftStarted ? { label: 'Draft saved', state: 'draft' } : assignment.archived_at ? { label: 'Closed', state: 'closed' } : scheduled ? { label: 'Scheduled', state: 'scheduled' } : overdue && assignment.late_policy === 'reject_late' ? { label: 'Late work closed', state: 'closed' } : overdue ? { label: 'Overdue', state: 'overdue' } : { label: 'To do', state: 'open' }; return <button key={assignment.id} className={`assignment-list-item ${selected === assignment.id ? 'active' : ''}`} onClick={() => { if (editingAssignmentId) { assignmentFormRef.current?.reset(); setEditingAssignmentId(null) }; setSelected(assignment.id); setRosterFilter('all'); setError(''); setNotice('') }}><strong>{assignment.title}</strong><span>Due {new Date(assignment.due_at).toLocaleString()}</span><small>{canManage ? assignment.published_at === null ? 'Not published yet' : roster.length ? `${enrolledCount}/${roster.length} submitted · ${pending} to grade` : `${count} submissions` : `${assignment.max_points} points`}</small>{canManage && assignment.published_at === null && <span className="assignment-draft-badge">Draft · only you can see this</span>}{studentStatus && <span className={`assignment-student-status ${studentStatus.state}`}>{studentStatus.label}</span>}</button> })}</nav>
+    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading assignments…</p></div> : displayAssignments.length === 0 ? <div className="empty-state"><div className="empty-icon"><ClipboardList size={20} /></div><h2>{showDraftAssignments ? 'No saved drafts' : showArchived ? 'No archived assignments' : 'No assignments yet'}</h2><p>{canManage ? showDraftAssignments ? 'Save an assignment as a draft and it will appear here until you publish or discard it.' : 'Create an assignment above to get started.' : 'Your teacher has not published an assignment yet.'}</p></div> : <div className="assignment-layout"><nav className="assignment-list" aria-label="Assignments">{visibleAssignments.length === 0 ? <div className="assignment-search-empty"><Search size={17} /><strong>No matching assignments</strong><span>Try another search or clear it.</span><button type="button" onClick={() => { setAssignmentSearch(''); setSelected(displayAssignments[0]?.id ?? '') }}>Clear search</button></div> : visibleAssignments.map(assignment => { const assignmentSubmissions = submissions.filter(row => row.assignment_id === assignment.id); const count = assignmentSubmissions.length; const enrolledCount = roster.filter(person => assignmentSubmissions.some(row => row.student_id === person.id)).length; const pending = assignmentSubmissions.filter(row => row.status === 'submitted').length; const ownSubmission = assignmentSubmissions.find(row => row.student_id === userId); const ownDraft = drafts[assignment.id]; const draftStarted = Boolean(ownDraft && (ownDraft.response_text.trim() || ownDraft.response_url.trim() || ownDraft.storage_path)); const scheduled = new Date(assignment.assigned_at).getTime() > clock; const overdue = new Date(assignment.due_at).getTime() < clock; const studentStatus = canManage ? null : ownSubmission?.status === 'returned' ? { label: 'Returned', state: 'returned' } : ownSubmission ? { label: 'Submitted', state: 'submitted' } : draftStarted ? { label: 'Draft saved', state: 'draft' } : assignment.archived_at ? { label: 'Closed', state: 'closed' } : scheduled ? { label: 'Scheduled', state: 'scheduled' } : overdue && assignment.late_policy === 'reject_late' ? { label: 'Late work closed', state: 'closed' } : overdue ? { label: 'Overdue', state: 'overdue' } : { label: 'To do', state: 'open' }; return <button key={assignment.id} className={`assignment-list-item ${selected === assignment.id ? 'active' : ''}`} onClick={() => { if (editingAssignmentId) { assignmentFormRef.current?.reset(); setEditingAssignmentId(null) }; setSelected(assignment.id); setRosterFilter('all'); setError(''); setNotice('') }}><strong>{assignment.title}</strong><span>{canManage && scheduled && assignment.published_at !== null ? <>Opens {new Date(assignment.assigned_at).toLocaleString()} � </> : null}Due {new Date(assignment.due_at).toLocaleString()}</span><small>{canManage ? assignment.published_at === null ? 'Not published yet' : roster.length ? `${enrolledCount}/${roster.length} submitted · ${pending} to grade` : `${count} submissions` : `${assignment.max_points} points`}</small>{canManage && assignment.published_at === null && <span className="assignment-draft-badge">Draft · only you can see this</span>}{studentStatus && <span className={`assignment-student-status ${studentStatus.state}`}>{studentStatus.label}</span>}</button> })}</nav>
       {selectedAssignment && <article className="assignment-detail"><div className="assignment-detail-heading"><div><span className="section-kicker">{topics.find(topic => topic.id === selectedAssignment.topic_id)?.name ?? 'CLASS ASSIGNMENT'}</span><h3>{selectedAssignment.title}</h3></div><span className="classwork-count">{selectedAssignment.max_points} points</span></div>{canManage && <div className="assignment-detail-actions">{!selectedAssignment.archived_at && selectedSubmissions.length === 0 && <Button type="button" size="sm" variant="outline" onClick={() => startAssignmentEdit(selectedAssignment)}><Pencil size={14} /> Edit assignment</Button>}{selectedAssignment.published_at === null && <><Button type="button" size="sm" disabled={busy} onClick={() => void publishAssignmentDraft(selectedAssignment)}><Send size={14} /> Publish assignment</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setAssignmentToDiscard(selectedAssignment)}>Discard draft</Button></>}<Button type="button" size="sm" variant="outline" onClick={() => duplicateAssignment(selectedAssignment)}><Copy size={14} /> Duplicate assignment</Button>{selectedAssignment.published_at !== null && <><Button type="button" size="sm" variant="outline" onClick={() => exportAssignmentRoster(selectedAssignment)}><Download size={14} /> Export roster CSV</Button><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setAssignmentToToggleArchive(selectedAssignment)}><Archive size={14} /> {selectedAssignment.archived_at ? 'Reopen for students' : 'Close to new submissions'}</Button></>}{selectedAssignment.archived_at && <span>Archived · student work and grades are preserved</span>}</div>}<div className="assignment-meta">{selectedAssignment.published_at === null && <span className="assignment-draft-badge">Draft · visible only to you</span>}<span>Available {new Date(selectedAssignment.assigned_at).toLocaleString()}</span><span>Due {new Date(selectedAssignment.due_at).toLocaleString()}</span><span>{selectedAssignment.late_policy === 'reject_late' ? 'Late work not accepted' : selectedAssignment.late_policy === 'mark_late' ? 'Late work marked late' : 'Late work accepted'}</span></div>{selectedAssignment.description && <p className="assignment-description">{selectedAssignment.description}</p>}{selectedAssignment.instructions && <div className="assignment-instructions">{selectedAssignment.instructions}</div>}
         {!canManage && <div className="assignment-student-work">{studentSubmission && <div className={`submission-status ${studentSubmission.status}`}><strong>{studentSubmission.status === 'returned' ? `Returned · ${studentSubmission.score}/${selectedAssignment.max_points} points` : 'Submitted'}</strong><span>Submitted {new Date(studentSubmission.submitted_at).toLocaleString()}{studentSubmission.is_late ? ' · Late' : ''}</span>{studentSubmission.feedback && <p>{studentSubmission.feedback}</p>}{studentSubmission.storage_path && <div className="assignment-submitted-file-actions">{canPreviewAssignmentFile(studentSubmission.file_name, studentSubmission.mime_type) && <button type="button" className="assignment-file-link" onClick={() => void previewAssignmentFile(studentSubmission.storage_path, studentSubmission.file_name, studentSubmission.mime_type)}><Eye size={13} /> Preview file</button>}<button type="button" className="assignment-file-link" onClick={() => void downloadSubmission(studentSubmission)}><Download size={13} /> Download {studentSubmission.file_name ?? 'submitted file'}</button></div>}{studentSubmission.response_url && <a className="assignment-file-link" href={studentSubmission.response_url} target="_blank" rel="noreferrer">Open your submitted link</a>}</div>}{selectedAssignment.archived_at ? <><p className="assignment-muted">This assignment is closed. Your previous submission and returned grade remain available above.</p>{drafts[selectedAssignment.id] && <button type="button" className="assignment-file-remove" disabled={draftSaveStates[selectedAssignment.id] === 'saving'} onClick={() => setResponseDraftToDiscard(selectedAssignment)}>Discard saved draft</button>}</> : selectedAssignment.late_policy === 'reject_late' && new Date(selectedAssignment.due_at).getTime() < clock ? <><p className="assignment-muted">{studentSubmission ? 'The due date has passed. Resubmissions are closed; your previous work and grade remain above.' : 'The due date has passed and late work is not accepted. Your saved draft remains private but cannot be submitted.'}</p>{drafts[selectedAssignment.id] && <button type="button" className="assignment-file-remove" disabled={draftSaveStates[selectedAssignment.id] === 'saving'} onClick={() => void discardAssignmentResponseDraft(selectedAssignment.id)}>Discard saved draft</button>}</> : studentSubmission && !selectedAssignment.allow_resubmission ? <p className="assignment-muted">{studentSubmission.status === 'returned' ? 'Your grade has been returned. Resubmissions are disabled for this assignment.' : 'Your work has been submitted. Resubmissions are disabled for this assignment.'}</p> : <form className="assignment-submit-form" onSubmit={event => void submitWork(event, selectedAssignment)}><h4>{studentSubmission ? 'Resubmit your work' : 'Your work'}</h4>{['text_response', 'any', 'link_submission', 'file_upload'].includes(selectedAssignment.submission_type) ? <p className="assignment-draft-note">Text, links, and selected files save privately as drafts until you submit.</p> : null}{draftSaveStates[selectedAssignment.id] && <p className={`assignment-draft-status ${draftSaveStates[selectedAssignment.id]}`} role="status">{draftSaveStates[selectedAssignment.id] === 'saving' ? 'Saving your draft…' : draftSaveStates[selectedAssignment.id] === 'saved' ? 'Draft saved privately' : 'Draft could not save. Check your connection and edit again to retry.'}</p>}{drafts[selectedAssignment.id] && <button type="button" className="assignment-file-remove" disabled={draftSaveStates[selectedAssignment.id] === 'saving'} onClick={() => void discardAssignmentResponseDraft(selectedAssignment.id)}>Discard saved draft</button>}{['text_response', 'any'].includes(selectedAssignment.submission_type) && <label>Text response<textarea name="response_text" rows={5} maxLength={20000} value={drafts[selectedAssignment.id] ? drafts[selectedAssignment.id].response_text : studentSubmission?.response_text ?? ''} onChange={event => updateAssignmentDraft(selectedAssignment.id, 'response_text', event.target.value)} placeholder="Write your response" /></label>}{['link_submission', 'any'].includes(selectedAssignment.submission_type) && <label>Link<input name="response_url" type="url" value={drafts[selectedAssignment.id] ? drafts[selectedAssignment.id].response_url : studentSubmission?.response_url ?? ''} onChange={event => updateAssignmentDraft(selectedAssignment.id, 'response_url', event.target.value)} placeholder="https://" /></label>}{['file_upload', 'any'].includes(selectedAssignment.submission_type) && <label>File upload<input name="submission_file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void saveAssignmentDraftFile(selectedAssignment, file) }} />{drafts[selectedAssignment.id]?.file_name && <small>Private draft file: {drafts[selectedAssignment.id].file_name} · {((drafts[selectedAssignment.id].size_bytes ?? 0) / 1024 / 1024).toFixed(1)} MB</small>}{studentSubmission?.file_name && <small>Previous submission: {studentSubmission.file_name}</small>}</label>}{drafts[selectedAssignment.id]?.storage_path && <div className="assignment-draft-file-actions">{canPreviewAssignmentFile(drafts[selectedAssignment.id].file_name, drafts[selectedAssignment.id].mime_type) && <button type="button" className="assignment-file-link" onClick={() => void previewAssignmentFile(drafts[selectedAssignment.id].storage_path, drafts[selectedAssignment.id].file_name, drafts[selectedAssignment.id].mime_type)}><Eye size={13} /> Preview saved file</button>}<button type="button" className="assignment-file-link" onClick={() => void downloadAssignmentDraftFile(selectedAssignment.id)}><Download size={13} /> Download saved file</button><button type="button" className="assignment-file-remove" disabled={draftSaveStates[selectedAssignment.id] === 'saving'} onClick={() => void removeAssignmentDraftFile(selectedAssignment.id)}><Trash2 size={13} /> Remove</button></div>}<Button disabled={busy || draftSaveStates[selectedAssignment.id] === 'saving'}><FileUp size={14} /> {busy ? 'Submitting…' : 'Submit work'}</Button></form>}</div>}
         {canManage && selectedAssignment.published_at !== null && <div id={`assignment-${selectedAssignment.id}-submissions`} className="assignment-submissions"><h4>Submission progress <span>{selectedSubmissions.length} submitted</span></h4>{roster.length > 0 && <div className="assignment-roster-summary"><span>{submittedRosterCount} of {roster.length} enrolled students submitted</span><span>{pendingGrades} to grade</span><span>{missingStudents.length} missing</span></div>}{roster.length > 0 && <div className="assignment-roster-filters" role="group" aria-label="Filter students by submission status"><button type="button" aria-pressed={rosterFilter === 'all'} className={rosterFilter === 'all' ? 'active' : ''} onClick={() => setRosterFilter('all')}>All ({selectedSubmissions.length + missingStudents.length})</button><button type="button" aria-pressed={rosterFilter === 'needs_grading'} className={rosterFilter === 'needs_grading' ? 'active' : ''} onClick={() => setRosterFilter('needs_grading')}>To grade ({pendingGrades})</button><button type="button" aria-pressed={rosterFilter === 'returned'} className={rosterFilter === 'returned' ? 'active' : ''} onClick={() => setRosterFilter('returned')}>Returned ({selectedSubmissions.length - pendingGrades})</button><button type="button" aria-pressed={rosterFilter === 'missing'} className={rosterFilter === 'missing' ? 'active' : ''} onClick={() => setRosterFilter('missing')}>Missing ({missingStudents.length})</button></div>}{selectedSubmissions.length === 0 && roster.length === 0 ? <p className="assignment-muted">No enrolled students or submissions yet.</p> : <>{filteredSubmissions.map(submission => <article id={`assignment-submission-${submission.id}`} className="assignment-submission-card" key={submission.id}><div className="assignment-submission-person"><strong>{personName(submission.student_id)}</strong><span>{new Date(submission.submitted_at).toLocaleString()}{submission.is_late ? ' · Late' : ''}</span></div>{submission.response_text && <p className="assignment-response-text">{submission.response_text}</p>}{submission.response_url && <a href={submission.response_url} target="_blank" rel="noreferrer">Open submitted link</a>}{submission.storage_path && <div className="assignment-submitted-file-actions">{canPreviewAssignmentFile(submission.file_name, submission.mime_type) && <button type="button" className="assignment-file-link" onClick={() => void previewAssignmentFile(submission.storage_path, submission.file_name, submission.mime_type)}><Eye size={14} /> Preview file</button>}<button type="button" className="assignment-file-link" onClick={() => void downloadSubmission(submission)}><Download size={14} /> Download {submission.file_name ?? 'file'}</button></div>}<form className="assignment-grade-form" onSubmit={event => void returnGrade(event, submission, selectedAssignment)}><label>Score<input name="score" type="number" min="0" max={selectedAssignment.max_points} step="0.01" defaultValue={submission.score ?? ''} required /></label><label>Feedback<textarea name="feedback" rows={2} maxLength={10000} defaultValue={submission.feedback ?? ''} placeholder="Optional feedback for the student" /></label><Button size="sm" disabled={busy}><RotateCcw size={13} /> {submission.status === 'returned' ? 'Update returned grade' : 'Return grade'}</Button></form></article>)}{filteredSubmissions.length === 0 && !(showMissingStudents && missingStudents.length) && <p className="assignment-muted">No students match this filter.</p>}{showMissingStudents && missingStudents.map(person => <article className="assignment-submission-card assignment-submission-missing" key={person.id}><div className="assignment-submission-person"><strong>{personName(person.id)}</strong><span>Not submitted</span></div></article>)}</>}</div>}

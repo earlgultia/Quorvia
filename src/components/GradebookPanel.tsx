@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
-import { BookMarked, CheckCircle2, Download, GraduationCap, Save, Send } from 'lucide-react'
+import { BookMarked, CheckCircle2, Download, GraduationCap, RefreshCw, Save, Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 
@@ -28,6 +28,8 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
   const [assignmentWeight, setAssignmentWeight] = useState('50')
   const [assessmentWeight, setAssessmentWeight] = useState('50')
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [snapshotClassId, setSnapshotClassId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -37,22 +39,26 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
     const isLatest = () => sequence === loadSequence.current
-    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    if (!supabase) { setLoading(false); setRefreshing(false); setError('Quorvia is not connected to the school workspace.'); return }
+    setError('')
+    setRefreshing(true)
     try {
       const gradeRequest = canManage
         ? supabase.rpc('get_class_gradebook', { target_class: classId, target_period: null })
         : supabase.rpc('get_student_published_grade', { target_class: classId, target_period: null })
       const { data: result, error: loadError } = await gradeRequest
       if (!isLatest()) return
-      if (loadError) setError(loadError.message)
+      if (loadError) setError(loadError.code === '42501'
+        ? 'You no longer have access to this gradebook. Refresh the class or contact its teacher.'
+        : 'Could not load gradebook data. Check your connection and refresh the page.')
       else if (canManage) {
         const next = result as GradebookData
-        setData(next); setAssignmentWeight(String(next.assignment_weight)); setAssessmentWeight(String(next.assessment_weight)); setError('')
-      } else { setStudentGrade((result ?? null) as PublishedGrade | null); setError('') }
-    } catch (cause) {
-      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load gradebook data.')
+        setData(next); setAssignmentWeight(String(next.assignment_weight)); setAssessmentWeight(String(next.assessment_weight)); setError(''); setSnapshotClassId(classId)
+      } else { setStudentGrade((result ?? null) as PublishedGrade | null); setError(''); setSnapshotClassId(classId) }
+    } catch {
+      if (isLatest()) setError('Could not load gradebook data. Check your connection and refresh the page.')
     } finally {
-      if (isLatest()) setLoading(false)
+      if (isLatest()) { setLoading(false); setRefreshing(false) }
     }
   }, [canManage, classId])
 
@@ -163,9 +169,12 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
       const { error: saveError } = await supabase.rpc('save_class_gradebook_weights', {
         target_class: classId, assignments_weight: assignments, assessments_weight: assessments,
       })
-      if (saveError) setError(saveError.message); else { setNotice('Grade weights saved.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save the class grade weights.')
+      if (saveError) setError(saveError.code === '42501'
+        ? 'Only the assigned teacher can change these grade weights.'
+        : 'Grade weights could not be saved. Check your connection and try again.')
+      else { setNotice('Grade weights saved.'); await load() }
+    } catch {
+      setError('Grade weights could not be saved. Your entered values are still here; check your connection and retry.')
     } finally { setBusy(false) }
   }
 
@@ -175,14 +184,20 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
     setBusy(true); setError(''); setNotice('')
     try {
       const { data: result, error: publishError } = await supabase.rpc('publish_class_gradebook', { target_class: classId, target_period: null })
-      if (publishError) setError(publishError.message)
+      if (publishError) setError(publishError.code === 'PGRST202' || publishError.code === '42883'
+        ? 'Grade publishing is not set up yet. Apply Supabase SQL steps 21 and 22, then retry.'
+        : publishError.code === '42501'
+          ? 'Only the assigned teacher can publish these class grades.'
+          : publishError.code === '23514'
+            ? 'There are no completed, graded items to publish yet. Return pending work or wait for completed assessments.'
+            : 'Grades could not be published. Check your connection and try again.')
       else {
         const published = result as { student_count?: number }
         setNotice(`Grades computed and published for ${published.student_count ?? 0} students.`)
         await load()
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not compute and publish the grades.')
+    } catch {
+      setError('Grades could not be computed and published. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -204,10 +219,12 @@ export function GradebookPanel({ classId, canManage }: { classId: string; canMan
     const link = document.createElement('a'); link.href = url; link.download = `quorvia-gradebook-${classId.slice(0, 8)}.csv`; link.click(); URL.revokeObjectURL(url)
   }
 
+  const hasCurrentSnapshot = snapshotClassId === classId
+
   return <section className="gradebook-panel">
-    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">CLASS GRADEBOOK</div><h2>Grades</h2><p>{canManage ? 'Review calculated class grades and publish a snapshot for students.' : 'View your most recently published class grade.'}</p></div>{canManage && <div className="classwork-count">{data?.students.length ?? 0} students</div>}</div>
+    <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">CLASS GRADEBOOK</div><h2>Grades</h2><p>{canManage ? 'Review calculated class grades and publish a snapshot for students.' : 'View your most recently published class grade.'}</p></div><div className="gradebook-header-actions">{canManage && <div className="classwork-count">{data?.students.length ?? 0} students</div>}<Button type="button" size="sm" variant="outline" className="gradebook-refresh-button" disabled={loading || refreshing || busy} onClick={() => void load()}><RefreshCw size={14} className={refreshing ? 'gradebook-refreshing' : ''} />{refreshing ? 'Refreshing' : 'Refresh'}</Button></div></div>
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
-    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading grades…</p></div> : canManage ? <>
+    {!hasCurrentSnapshot ? error ? <div className="gradebook-empty"><GraduationCap size={20} /><strong>Gradebook unavailable</strong><p>Refresh to retry loading the latest grade information.</p><Button type="button" variant="outline" disabled={refreshing} onClick={() => void load()}><RefreshCw size={14} /> Try again</Button></div> : <div className="empty-state"><div className="loading-mark" /><p>{loading ? 'Loading grades…' : 'Loading gradebook…'}</p></div> : canManage ? <>
       <form className="panel gradebook-settings" onSubmit={saveWeights}><div className="gradebook-settings-heading"><span className="gradebook-icon"><BookMarked size={17} /></span><div><strong>Grade calculation</strong><small>Only returned assignments and completed assessments count. Overdue missing work counts as zero; pending grading can change the draft.</small></div></div><label>Assignments (%)<input type="number" min="0" max="100" step="1" value={assignmentWeight} onChange={event => setAssignmentWeight(event.target.value)} /></label><span className="gradebook-plus">+</span><label>Quizzes and exams (%)<input type="number" min="0" max="100" step="1" value={assessmentWeight} onChange={event => setAssessmentWeight(event.target.value)} /></label><strong className="gradebook-equals">= 100%</strong><Button variant="outline" disabled={busy}><Save size={14} /> Save weights</Button></form>
       <div className="gradebook-toolbar"><span>{data?.published_at ? `Last published ${new Date(data.published_at).toLocaleString()}` : 'Grades have not been published yet.'}</span><div className="gradebook-toolbar-actions"><Button size="sm" variant="outline" disabled={busy || !data?.students.some(student => student.overall_percentage !== null)} onClick={exportDraft}><Download size={14} /> Export CSV</Button><Button size="sm" disabled={busy || !data?.students.length} onClick={() => setConfirmPublishOpen(true)}><Send size={14} /> Compute and publish grades</Button></div></div>
       {!data?.students.length ? <div className="gradebook-empty"><GraduationCap size={20} /><strong>No enrolled students</strong><p>Students enrolled in this class will appear here.</p></div> : <div className="gradebook-table-scroll"><table className="gradebook-table"><thead><tr><th>Student</th><th>Assignments</th><th>Quizzes & exams</th><th>Overall</th><th>Grade</th><th>Published grade</th></tr></thead><tbody>{data.students.map(student => <tr key={student.student_id}><td><strong>{[student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ')}</strong><small>{student.student_number ? `ID ${student.student_number}` : 'Student ID unavailable'}</small></td><td><strong>{percentage(student.assignment_percentage)}</strong><small>{student.graded_assignments}/{student.possible_assignments} graded{student.pending_assignments ? ` · ${student.pending_assignments} awaiting return` : ''}</small></td><td><strong>{percentage(student.assessment_percentage)}</strong><small>{student.graded_assessments}/{student.possible_assessments} completed{student.pending_assessments ? ` · ${student.pending_assessments} pending` : ''}</small></td><td><strong className="gradebook-overall">{percentage(student.overall_percentage)}</strong>{student.pending_assignments + student.pending_assessments > 0 && <small className="gradebook-provisional-label">Provisional · pending items</small>}</td><td>{student.grade_label ? <span className={`gradebook-grade-pill ${student.is_passing ? 'passing' : 'not-passing'}`}>{student.grade_label}</span> : '—'}</td><td>{student.published_percentage !== null ? <span>{percentage(student.published_percentage)} · {student.published_grade_label}</span> : <span className="gradebook-not-published">Draft</span>}</td></tr>)}</tbody></table></div>}

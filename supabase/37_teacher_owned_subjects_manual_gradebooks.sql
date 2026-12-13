@@ -11,14 +11,39 @@ create unique index if not exists subjects_teacher_name_unique
 create unique index if not exists subjects_teacher_code_unique
   on public.subjects(teacher_id, upper(code)) where teacher_id is not null and code is not null;
 
--- Give each teacher a private copy of any legacy subject already used by their classes.
+-- Give each teacher one deterministic private copy of every legacy subject used
+-- by their classes. Legacy names/codes were not necessarily case-insensitively
+-- unique, so only the first subject name is copied and colliding codes are left null.
+with class_subjects as (
+  select distinct c.teacher_id, c.subject_id
+  from public.classes c
+  where c.teacher_id is not null and c.subject_id is not null
+), legacy_candidates as (
+  select cs.teacher_id, s.id as subject_id, s.name, s.code, s.description,
+    row_number() over (partition by cs.teacher_id, lower(s.name) order by s.id) as name_rank,
+    row_number() over (partition by cs.teacher_id, upper(s.code) order by s.id) as code_rank
+  from class_subjects cs
+  join public.subjects s on s.id = cs.subject_id
+  where s.teacher_id is null
+)
 insert into public.subjects(teacher_id, name, code, description)
-select distinct c.teacher_id, s.name, s.code, s.description
-from public.classes c join public.subjects s on s.id = c.subject_id
-where c.teacher_id is not null and s.teacher_id is null
+select candidate.teacher_id, candidate.name,
+  case
+    when candidate.code is null or candidate.code_rank > 1 then null
+    when exists (
+      select 1 from public.subjects owned_code
+      where owned_code.teacher_id = candidate.teacher_id
+        and upper(owned_code.code) = upper(candidate.code)
+    ) then null
+    else candidate.code
+  end,
+  candidate.description
+from legacy_candidates candidate
+where candidate.name_rank = 1
   and not exists (
-    select 1 from public.subjects owned
-    where owned.teacher_id = c.teacher_id and lower(owned.name) = lower(s.name)
+    select 1 from public.subjects owned_name
+    where owned_name.teacher_id = candidate.teacher_id
+      and lower(owned_name.name) = lower(candidate.name)
   );
 
 update public.classes c set subject_id = owned.id
@@ -36,6 +61,7 @@ create policy "Teachers manage their own subjects" on public.subjects for all to
   with check (teacher_id = (select auth.uid()) and exists (
     select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'teacher' and p.is_active
   ));
+drop policy if exists "Read subjects attached to accessible classes" on public.subjects;
 create policy "Read subjects attached to accessible classes" on public.subjects for select to authenticated using (
   exists (select 1 from public.classes c where c.subject_id = subjects.id
     and (public.is_active_teacher_of(c.id) or (c.is_active and c.archived_at is null and public.is_enrolled_student(c.id))))
@@ -59,6 +85,7 @@ revoke all on function public.validate_class_teacher_subject() from public;
 
 -- Only the teacher who owns a class can manage it or its enrollment.
 drop policy if exists "Users read their classes" on public.classes;
+drop policy if exists "Teachers and enrolled students read classes" on public.classes;
 create policy "Teachers and enrolled students read classes" on public.classes for select to authenticated using (
   public.is_active_teacher_of(id) or (is_active and archived_at is null and public.is_enrolled_student(id))
 );
@@ -72,6 +99,7 @@ create policy "Users read relevant enrollments" on public.class_enrollments for 
   student_id = (select auth.uid()) or public.is_active_teacher_of(class_id)
 );
 drop policy if exists "Teachers and admins manage enrollments" on public.class_enrollments;
+drop policy if exists "Teachers manage enrollments" on public.class_enrollments;
 create policy "Teachers manage enrollments" on public.class_enrollments for all to authenticated
   using (public.is_active_teacher_of(class_id)) with check (public.is_active_teacher_of(class_id));
 

@@ -4,7 +4,7 @@ import { useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowLeft, BookOpen, CalendarCheck2, Edit3, GraduationCap, MessageCircle, Pin, Plus, Send, Trash2, Users, Video } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarCheck2, Edit3, GraduationCap, MessageCircle, Pin, Plus, RefreshCw, Search, Send, Trash2, Users, Video } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -21,7 +21,7 @@ const ClassLiveCall = lazy(() => import('./ClassLiveCall').then(module => ({ def
 type Props = { userId: string; role: 'super_admin' | 'teacher' | 'student' }
 type Topic = { id: string; name: string; position: number }
 type ClassItem = { id: string; name: string; section: string | null; room: string | null }
-type Post = { id: string; class_id: string; topic_id: string | null; author_id: string; title: string; content: string; post_type: 'announcement' | 'reminder'; is_pinned: boolean; published_at: string; created_at: string }
+type Post = { id: string; class_id: string; topic_id: string | null; author_id: string; title: string; content: string; post_type: 'announcement' | 'reminder'; is_pinned: boolean; published_at: string; created_at: string; updated_at: string }
 type Comment = { id: string; post_id: string; author_id: string; content: string; created_at: string }
 type ProfileRow = { id: string; first_name: string; last_name: string }
 const postSchema = z.object({ title: z.string().trim().min(1).max(180), content: z.string().max(20000), topic_id: z.string(), post_type: z.enum(['announcement','reminder']), published_at: z.string() })
@@ -49,6 +49,7 @@ export function ClassroomPage({ userId, role }: Props) {
   const [notice, setNotice] = useState('')
   const [topicFormOpen, setTopicFormOpen] = useState(false)
   const [topicFilter, setTopicFilter] = useState('')
+  const [postSearch, setPostSearch] = useState('')
   const loadSequence = useRef(0)
   const [activeTab, setActiveTab] = useState<'stream' | 'classwork' | 'attendance' | 'grades' | 'people' | 'live'>(() => {
     const requestedTab = searchParams.get('tab')
@@ -73,6 +74,8 @@ export function ClassroomPage({ userId, role }: Props) {
 
   useEffect(() => {
     if (!targetPostId || loading || activeTab !== 'stream') return
+    setPostSearch('')
+    setTopicFilter('')
     const timer = window.setTimeout(() => {
       const post = document.getElementById(`class-post-${targetPostId}`)
       if (post) {
@@ -117,7 +120,7 @@ export function ClassroomPage({ userId, role }: Props) {
     const [classResult, topicResult, postResult] = await Promise.all([
       supabase.from('classes').select('id,name,section,room').eq('id', classId).single(),
       supabase.from('class_topics').select('id,name,position').eq('class_id', classId).order('position').order('created_at'),
-      supabase.from('class_posts').select('id,class_id,topic_id,author_id,title,content,post_type,is_pinned,published_at,created_at').eq('class_id', classId).order('is_pinned', { ascending: false }).order('published_at', { ascending: false }),
+      supabase.from('class_posts').select('id,class_id,topic_id,author_id,title,content,post_type,is_pinned,published_at,created_at,updated_at').eq('class_id', classId).order('is_pinned', { ascending: false }).order('published_at', { ascending: false }),
     ])
     if (sequence !== loadSequence.current) return
     const failure = classResult.error || topicResult.error || postResult.error
@@ -244,7 +247,8 @@ export function ClassroomPage({ userId, role }: Props) {
       if (releaseTimer !== undefined) window.clearTimeout(releaseTimer)
     }
   }, [activeTab, classId, load, role])
-  const visiblePosts = useMemo(() => topicFilter ? posts.filter(post => post.topic_id === topicFilter) : posts, [posts, topicFilter])
+  const visiblePosts = useMemo(() => posts.filter(post => (!topicFilter || post.topic_id === topicFilter)
+    && `${post.title} ${post.content}`.toLowerCase().includes(postSearch.trim().toLowerCase())), [posts, postSearch, topicFilter])
   const personName = (id: string) => { const p = profiles.find(x => x.id === id); if (id === userId) return 'You'; return p ? [p.first_name,p.last_name].filter(Boolean).join(' ') || 'Class member' : 'Class member' }
 
   const savePost = form.handleSubmit(async values => {
@@ -253,13 +257,23 @@ export function ClassroomPage({ userId, role }: Props) {
     const publishedAt = values.published_at ? new Date(values.published_at).toISOString() : new Date().toISOString()
     const payload = { title: values.title, content: values.content, topic_id: values.topic_id || null, post_type: values.post_type, published_at: publishedAt }
     try {
-      const result = editing
-        ? await supabase.from('class_posts').update(payload).eq('id', editing.id)
-        : await supabase.from('class_posts').insert({ ...payload, class_id: classId, author_id: userId })
-      if (result.error) setError(result.error.message)
+      let saveError: { code?: string } | null = null
+      let staleEdit = false
+      if (editing) {
+        const { data, error: updateError } = await supabase.from('class_posts').update(payload).eq('id', editing.id).eq('updated_at', editing.updated_at).select('id').maybeSingle()
+        saveError = updateError
+        staleEdit = !updateError && !data
+      } else {
+        const { error: insertError } = await supabase.from('class_posts').insert({ ...payload, class_id: classId, author_id: userId })
+        saveError = insertError
+      }
+      if (saveError) setError(saveError.code === '42501'
+        ? 'Your teacher access changed. Refresh the class and try again.'
+        : 'The post could not be saved. Check your connection and try again.')
+      else if (staleEdit) { setError('This post was updated in another tab. Your form is still here; refresh the Stream and review before saving again.'); await load() }
       else { form.reset(); setEditing(null); setNotice(editing ? 'Post updated.' : 'Post published or scheduled.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save this class post.')
+    } catch {
+      setError('The post could not be saved. Your form is still here; check your connection and try again.')
     } finally { setBusy(false) }
   })
   const startEdit = (post: Post) => {
@@ -271,19 +285,27 @@ export function ClassroomPage({ userId, role }: Props) {
     if (!supabase) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const { error: deleteError } = await supabase.from('class_posts').delete().eq('id', post.id)
-      if (deleteError) setError(deleteError.message); else { setNotice('Post deleted.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not delete this class post.')
+      const { data, error: deleteError } = await supabase.from('class_posts').delete().eq('id', post.id).eq('updated_at', post.updated_at).select('id').maybeSingle()
+      if (deleteError) setError(deleteError.code === '42501'
+        ? 'Only the post author or assigned teacher can delete this post.'
+        : 'The post could not be deleted. Check your connection and try again.')
+      else if (!data) { setNotice('This post changed in another tab. The Stream has been refreshed.'); await load() }
+      else { setNotice('Post deleted.'); await load() }
+    } catch {
+      setError('The post could not be deleted. Check your connection and try again.')
     } finally { setBusy(false) }
   }
   const togglePin = async (post: Post) => {
     if (!supabase) return
     try {
-      const { error: updateError } = await supabase.from('class_posts').update({ is_pinned: !post.is_pinned }).eq('id', post.id)
-      if (updateError) setError(updateError.message); else await load()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update this post.')
+      const { data, error: updateError } = await supabase.from('class_posts').update({ is_pinned: !post.is_pinned }).eq('id', post.id).eq('updated_at', post.updated_at).select('id').maybeSingle()
+      if (updateError) setError(updateError.code === '42501'
+        ? 'Only the post author or assigned teacher can pin this post.'
+        : 'The post could not be updated. Check your connection and try again.')
+      else if (!data) { setNotice('This post changed in another tab. The Stream has been refreshed.'); await load() }
+      else await load()
+    } catch {
+      setError('The post could not be updated. Check your connection and try again.')
     }
   }
   const addComment = async (post: Post) => {
@@ -291,9 +313,14 @@ export function ClassroomPage({ userId, role }: Props) {
     setBusy(true); setError('')
     try {
       const { error: insertError } = await supabase.from('post_comments').insert({ post_id: post.id, author_id: userId, content: drafts[post.id].trim() })
-      if (insertError) setError(insertError.message); else { setDrafts(prev => ({ ...prev, [post.id]: '' })); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not post your comment.')
+      if (insertError) setError(insertError.code === '42501'
+        ? 'You no longer have access to comment on this post. Refresh the class.'
+        : insertError.code === '23514'
+          ? 'Comments must contain 1 to 5,000 characters.'
+          : 'Your comment could not be posted. It is still here; check your connection and try again.')
+      else { setDrafts(prev => ({ ...prev, [post.id]: '' })); await load() }
+    } catch {
+      setError('Your comment could not be posted. It is still here; check your connection and try again.')
     } finally { setBusy(false) }
   }
   const addTopic = topicForm.handleSubmit(async ({ name }) => {
@@ -301,9 +328,14 @@ export function ClassroomPage({ userId, role }: Props) {
     setBusy(true); setError('')
     try {
       const { error: insertError } = await supabase.from('class_topics').insert({ class_id: classId, name, created_by: userId, position: topics.length })
-      if (insertError) setError(insertError.message); else { topicForm.reset(); setTopicFormOpen(false); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not add this class topic.')
+      if (insertError) setError(insertError.code === '23505'
+        ? 'A topic with this name already exists in the class. Choose a different name.'
+        : insertError.code === '42501'
+          ? 'Only the assigned teacher can manage class topics.'
+          : 'The topic could not be added. Your entry is still here; check your connection and try again.')
+      else { topicForm.reset(); setTopicFormOpen(false); await load() }
+    } catch {
+      setError('The topic could not be added. Your entry is still here; check your connection and try again.')
     } finally { setBusy(false) }
   })
   const removeTopic = async (topic: Topic) => {
@@ -311,9 +343,12 @@ export function ClassroomPage({ userId, role }: Props) {
     setBusy(true)
     try {
       const { error: deleteError } = await supabase.from('class_topics').delete().eq('id', topic.id)
-      if (deleteError) setError(deleteError.message); else await load()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not remove this class topic.')
+      if (deleteError) setError(deleteError.code === '42501'
+        ? 'Only the assigned teacher can remove class topics.'
+        : 'The topic could not be removed. Refresh the class and try again.')
+      else await load()
+    } catch {
+      setError('The topic could not be removed. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -321,7 +356,13 @@ export function ClassroomPage({ userId, role }: Props) {
     if (!['stream', 'classwork', 'attendance', 'grades', 'people', 'live'].includes(value)) return
     const nextTab = value as typeof activeTab
     setActiveTab(nextTab)
-    setSearchParams({ tab: nextTab })
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('tab', nextTab)
+    if (nextTab !== 'attendance') nextParams.delete('attendance')
+    if (nextTab !== 'stream') nextParams.delete('post')
+    if (nextTab !== 'people') nextParams.delete('request')
+    if (nextTab !== 'classwork') ['focus', 'assignment', 'submission', 'quiz', 'attempt', 'archived'].forEach(key => nextParams.delete(key))
+    setSearchParams(nextParams)
   }
   const classTabItems = [
     { value: 'stream', label: 'Stream', icon: <MessageCircle size={16} /> },
@@ -333,10 +374,11 @@ export function ClassroomPage({ userId, role }: Props) {
   ]
 
   if (loading) return <div className="page-content"><div className="empty-state"><div className="loading-mark" /><p>Loading classroom…</p></div></div>
-  if (!classItem) return <div className="page-content"><div className="inline-error">{error || 'This class is unavailable to your account.'}</div><a className="button button-secondary" href="/classes"><ArrowLeft size={15} /> Back to classes</a></div>
-  return <div className="page-content classroom-page"><a className="back-link" href="/classes"><ArrowLeft size={15} /> My classes</a><div className="classroom-heading"><div className="eyebrow eyebrow-dark">CLASS STREAM</div><h1>{classItem.name}</h1><p>{[classItem.section && `Section ${classItem.section}`, classItem.room && `Room ${classItem.room}`].filter(Boolean).join(' · ') || 'Class learning space'}</p></div>{error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}<Tabs className="classroom-tabs" ariaLabel="Class sections" value={activeTab} onValueChange={changeTab} items={classTabItems}>
-    {activeTab === 'stream' && <div className="classroom-layout"><aside className="panel topic-panel"><div className="topic-panel-heading"><div><span className="section-kicker">CLASSWORK</span><h2>Topics</h2></div>{canTeach && <button className="icon-button" aria-label="Add topic" onClick={() => setTopicFormOpen(v => !v)}><Plus size={16} /></button>}</div>{topicFormOpen && <form className="topic-add-form" onSubmit={addTopic}><Input placeholder="Topic name" {...topicForm.register('name')} /><Button size="sm" disabled={busy}>Add</Button></form>}<button className="topic-link topic-active" onClick={() => setTopicFilter('')}>All posts</button>{topics.map(topic => <div className={`topic-item ${topicFilter === topic.id ? 'topic-selected' : ''}`} key={topic.id}><button className="topic-select" onClick={() => setTopicFilter(topic.id)}>{topic.name}</button>{canTeach && <button className="icon-button" aria-label={`Delete ${topic.name}`} onClick={() => void removeTopic(topic)}><Trash2 size={13} /></button>}</div>)}</aside><section className="stream-column">{canTeach && <form className="panel post-composer" onSubmit={savePost}><div className="admin-heading"><div className="panel-mark"><Plus size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editing ? 'Edit post' : 'Share with your class'}</h2></div></div><div className="post-form-grid"><label>Post title<Input placeholder="A new announcement" {...form.register('title')} /></label><label>Post type<select {...form.register('post_type')}><option value="announcement">Announcement</option><option value="reminder">Reminder</option></select></label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Publish time <span className="optional-label">LEAVE EMPTY TO PUBLISH NOW</span><Input type="datetime-local" {...form.register('published_at')} /></label></div>{form.formState.errors.title && <div className="field-error">{form.formState.errors.title.message}</div>}<label className="post-content-label">Message<textarea rows={4} placeholder="Write an update for your class…" {...form.register('content')} /></label>{form.formState.errors.content && <div className="field-error">{form.formState.errors.content.message}</div>}<div className="post-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editing ? postIsScheduled ? 'Save schedule' : 'Save changes' : postIsScheduled ? 'Schedule post' : 'Publish post'}</Button>{editing && <Button type="button" variant="outline" onClick={() => { setEditing(null); form.reset() }}>Cancel</Button>}</div></form>}
-      {visiblePosts.length === 0 ? <div className="empty-state"><div className="empty-icon"><MessageCircle size={21} /></div><h2>No posts yet</h2><p>Class announcements and reminders will appear here.</p></div> : visiblePosts.map(post => {
+  if (!classItem) return <div className="page-content"><div className="classroom-load-error" role="alert"><span>{error || 'This class is unavailable to your account.'}</span>{error && <Button type="button" variant="outline" size="sm" onClick={() => { setLoading(true); void load() }}><RefreshCw size={14} /> Try again</Button>}</div><a className="button button-secondary" href="/classes"><ArrowLeft size={15} /> Back to classes</a></div>
+  return <div className="page-content classroom-page"><a className="back-link" href="/classes"><ArrowLeft size={15} /> My classes</a><div className="classroom-heading"><div className="eyebrow eyebrow-dark">CLASS STREAM</div><h1>{classItem.name}</h1><p>{[classItem.section && `Section ${classItem.section}`, classItem.room && `Room ${classItem.room}`].filter(Boolean).join(' · ') || 'Class learning space'}</p></div>{error && <div className="classroom-load-error" role="alert"><span>{error}</span><Button type="button" variant="outline" size="sm" onClick={() => void load()}><RefreshCw size={14} /> Try again</Button></div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}<Tabs className="classroom-tabs" ariaLabel="Class sections" value={activeTab} onValueChange={changeTab} items={classTabItems}>
+    {activeTab === 'stream' && <div className="classroom-layout"><aside className="panel topic-panel"><div className="topic-panel-heading"><div><span className="section-kicker">CLASSWORK</span><h2>Topics</h2></div>{canTeach && <button type="button" className="icon-button" aria-label="Add topic" onClick={() => setTopicFormOpen(v => !v)}><Plus size={16} /></button>}</div>{topicFormOpen && <form className="topic-add-form" onSubmit={addTopic}><Input placeholder="Topic name" {...topicForm.register('name')} /><Button size="sm" disabled={busy}>Add</Button></form>}<button type="button" className={`topic-link ${topicFilter === '' ? 'topic-active' : ''}`} aria-pressed={topicFilter === ''} onClick={() => setTopicFilter('')}>All posts</button>{topics.map(topic => <div className={`topic-item ${topicFilter === topic.id ? 'topic-selected' : ''}`} key={topic.id}><button type="button" className="topic-select" aria-pressed={topicFilter === topic.id} onClick={() => setTopicFilter(topic.id)}>{topic.name}</button>{canTeach && <button type="button" className="icon-button" aria-label={`Delete ${topic.name}`} onClick={() => void removeTopic(topic)}><Trash2 size={13} /></button>}</div>)}</aside><section className="stream-column">{canTeach && <form className="panel post-composer" onSubmit={savePost}><div className="admin-heading"><div className="panel-mark"><Plus size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editing ? 'Edit post' : 'Share with your class'}</h2></div></div><div className="post-form-grid"><label>Post title<Input placeholder="A new announcement" {...form.register('title')} /></label><label>Post type<select {...form.register('post_type')}><option value="announcement">Announcement</option><option value="reminder">Reminder</option></select></label><label>Topic<select {...form.register('topic_id')}><option value="">No topic</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Publish time <span className="optional-label">LEAVE EMPTY TO PUBLISH NOW</span><Input type="datetime-local" {...form.register('published_at')} /></label></div>{form.formState.errors.title && <div className="field-error">{form.formState.errors.title.message}</div>}<label className="post-content-label">Message<textarea rows={4} placeholder="Write an update for your class…" {...form.register('content')} /></label>{form.formState.errors.content && <div className="field-error">{form.formState.errors.content.message}</div>}<div className="post-form-actions"><Button disabled={busy}><Send size={14} /> {busy ? 'Saving…' : editing ? postIsScheduled ? 'Save schedule' : 'Save changes' : postIsScheduled ? 'Schedule post' : 'Publish post'}</Button>{editing && <Button type="button" variant="outline" onClick={() => { setEditing(null); form.reset() }}>Cancel</Button>}</div></form>}
+      {posts.length > 0 && <label className="stream-post-search"><Search size={15} /><input type="search" aria-label="Search class posts" placeholder="Search announcements and reminders" value={postSearch} onChange={event => setPostSearch(event.target.value)} /><span aria-live="polite">{visiblePosts.length} of {posts.length}</span></label>}
+      {visiblePosts.length === 0 ? <div className="empty-state"><div className="empty-icon">{posts.length ? <Search size={21} /> : <MessageCircle size={21} />}</div><h2>{posts.length ? "No matching posts" : "No posts yet"}</h2><p>{posts.length ? "Try another search or topic, or clear your filters." : "Class announcements and reminders will appear here."}</p>{posts.length > 0 && (postSearch.trim() || topicFilter) && <Button type="button" size="sm" variant="outline" onClick={() => { setPostSearch(''); setTopicFilter('') }}>Clear filters</Button>}</div> : visiblePosts.map(post => {
         const postComments = comments.filter(comment => comment.post_id === post.id)
         const scheduled = new Date(post.published_at) > new Date()
         const postLink = findFirstWebUrl(post.content)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Download, FileBarChart2, Printer, RefreshCw, RotateCcw, UsersRound } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
@@ -32,6 +32,8 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
   const [classesError, setClassesError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [refreshVersion, setRefreshVersion] = useState(0)
+  const attendanceScope = useRef('')
+  const gradesScope = useRef('')
 
   useEffect(() => {
     const client = supabase
@@ -42,7 +44,7 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       try {
         const { data, error: loadError } = await client.from('classes').select('id,name,section').order('name')
         if (!active) return
-        if (loadError) { setClasses([]); setClassId(''); setClassesError(loadError.message); setError(loadError.message) }
+        if (loadError) { setClassesError(loadError.message); setError(loadError.message) }
         else {
           const visible = (data ?? []) as ClassRow[]
           setClassesError('')
@@ -51,7 +53,6 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
         }
       } catch (cause) {
         if (active) {
-          setClasses([]); setClassId('')
           const message = cause instanceof Error ? cause.message : 'Could not load your classes.'
           setClassesError(message); setError(message)
         }
@@ -68,23 +69,26 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
 
   useEffect(() => {
     const client = supabase
-    if (!client || !classId || reportView !== 'attendance') { setRows([]); setLoadingRows(false); return }
+    const scope = classId && reportView === 'attendance' ? `${classId}|${fromDate}|${throughDate}` : ''
+    const scopeChanged = attendanceScope.current !== scope
+    if (scopeChanged) { attendanceScope.current = scope; setRows([]) }
+    if (!client || !scope) { setLoadingRows(false); return }
     let active = true
     let pending = false
     let refreshQueued = false
     const load = async (showLoading: boolean) => {
       if (pending) { refreshQueued = true; return }
       pending = true
-      if (showLoading) { setLoadingRows(true); setError('') }
+      if (showLoading) { if (scopeChanged || !rows.length) setLoadingRows(true); setError('') }
       try {
         const { data, error: loadError } = await client.rpc('get_class_attendance_report', { target_class: classId, from_date: fromDate || null, through_date: throughDate || null })
         if (active) {
-          if (loadError) { setRows([]); setError(loadError.message) }
+          if (loadError) setError(loadError.message)
           else { setRows((data ?? []) as AttendanceRow[]); setError('') }
           setLoadingRows(false)
         }
       } catch (cause) {
-        if (active) { setRows([]); setError(cause instanceof Error ? cause.message : 'Could not load the attendance report.'); setLoadingRows(false) }
+        if (active) { setError(cause instanceof Error ? cause.message : 'Could not load the attendance report.'); setLoadingRows(false) }
       } finally {
         pending = false
         if (refreshQueued && active) { refreshQueued = false; void load(false) }
@@ -103,23 +107,26 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
 
   useEffect(() => {
     const client = supabase
-    if (!client || !classId || reportView !== 'grades') { setGradeRows([]); setLoadingGrades(false); return }
+    const scope = classId && reportView === 'grades' ? classId : ''
+    const scopeChanged = gradesScope.current !== scope
+    if (scopeChanged) { gradesScope.current = scope; setGradeRows([]) }
+    if (!client || !scope) { setLoadingGrades(false); return }
     let active = true
     let pending = false
     let refreshQueued = false
     const load = async (showLoading: boolean) => {
       if (pending) { refreshQueued = true; return }
       pending = true
-      if (showLoading) { setLoadingGrades(true); setError('') }
+      if (showLoading) { if (scopeChanged || !gradeRows.length) setLoadingGrades(true); setError('') }
       try {
         const { data, error: loadError } = await client.rpc('get_teacher_published_grade_report', { target_class: classId })
         if (active) {
-          if (loadError) { setGradeRows([]); setError(loadError.message) }
+          if (loadError) setError(loadError.message)
           else { setGradeRows((data ?? []) as PublishedGradeRow[]); setError('') }
           setLoadingGrades(false)
         }
       } catch (cause) {
-        if (active) { setGradeRows([]); setError(cause instanceof Error ? cause.message : 'Could not load the published grade report.'); setLoadingGrades(false) }
+        if (active) { setError(cause instanceof Error ? cause.message : 'Could not load the published grade report.'); setLoadingGrades(false) }
       } finally {
         pending = false
         if (refreshQueued && active) { refreshQueued = false; void load(false) }
@@ -144,8 +151,10 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
     if (reportView === 'attendance') setLoadingRows(true)
     else setLoadingGrades(true)
     setRefreshVersion(version => version + 1)
-    window.setTimeout(() => setRefreshing(false), 450)
   }
+  useEffect(() => {
+    if (refreshing && !loadingClasses && !loadingRows && !loadingGrades) setRefreshing(false)
+  }, [loadingClasses, loadingGrades, loadingRows, refreshing])
   const resetReportFilters = () => {
     if (reportView === 'attendance') {
       setFromDate(defaultDateRange.from)
@@ -156,6 +165,19 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       setGradeStudentSearch('')
       setGradeStatus('all')
     }
+  }
+  const handleReportTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement)
+    if (currentIndex < 0) return
+    const nextIndex = event.key === 'ArrowRight' ? (currentIndex + 1) % tabs.length
+      : event.key === 'ArrowLeft' ? (currentIndex - 1 + tabs.length) % tabs.length
+        : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const nextTab = tabs[nextIndex]
+    setReportView(nextTab.dataset.reportTab === 'grades' ? 'grades' : 'attendance')
+    nextTab.focus()
   }
   const hasActiveFilters = reportView === 'attendance'
     ? fromDate !== defaultDateRange.from || throughDate !== defaultDateRange.through || attendanceStatus !== 'all' || studentSearch.trim() !== ''
@@ -213,12 +235,12 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
 
   return <div className="page-content teacher-reports-page">
     <header className="teacher-reports-heading"><div><span className="section-kicker">TEACHER WORKSPACE</span><h1>Class reports</h1><p>View published grades and attendance for your classes.</p></div><div className="teacher-reports-heading-actions"><Button type="button" variant="outline" onClick={() => window.print()} disabled={loadingClasses || loadingRows || loadingGrades || !classId}><Printer size={15} /> Print / Save PDF</Button><Button type="button" variant="outline" onClick={refreshReports} disabled={loadingClasses || loadingRows || loadingGrades}><RefreshCw size={15} className={refreshing ? 'teacher-report-refreshing' : ''} /> Refresh</Button><span className="teacher-reports-mark"><FileBarChart2 size={21} /></span></div></header>
-    <div className="teacher-report-tabs" role="tablist" aria-label="Report type">
-      <button type="button" role="tab" aria-selected={reportView === 'attendance'} className={reportView === 'attendance' ? 'active' : ''} onClick={() => setReportView('attendance')}>Attendance</button>
-      <button type="button" role="tab" aria-selected={reportView === 'grades'} className={reportView === 'grades' ? 'active' : ''} onClick={() => setReportView('grades')}>Published grades</button>
+    <div className="teacher-report-tabs" role="tablist" aria-label="Report type" onKeyDown={handleReportTabKeyDown}>
+      <button type="button" id="teacher-report-tab-attendance" data-report-tab="attendance" aria-controls="teacher-report-content" role="tab" tabIndex={reportView === 'attendance' ? 0 : -1} aria-selected={reportView === 'attendance'} className={reportView === 'attendance' ? 'active' : ''} onClick={() => setReportView('attendance')}>Attendance</button>
+      <button type="button" id="teacher-report-tab-grades" data-report-tab="grades" aria-controls="teacher-report-content" role="tab" tabIndex={reportView === 'grades' ? 0 : -1} aria-selected={reportView === 'grades'} className={reportView === 'grades' ? 'active' : ''} onClick={() => setReportView('grades')}>Published grades</button>
     </div>
     {error && <div className="inline-error" role="alert">{error}{error.includes('get_class_attendance_report') && <span> Apply SQL step 20 from the supabase folder to enable attendance reports.</span>}{error.includes('get_teacher_published_grade_report') && <span> Apply SQL step 58 from the supabase folder to enable published grade reports.</span>}</div>}
-    <section className="teacher-report-panel">
+    <section id="teacher-report-content" className="teacher-report-panel" role="tabpanel" aria-labelledby={reportView === 'attendance' ? 'teacher-report-tab-attendance' : 'teacher-report-tab-grades'} tabIndex={0}>
       <div className={`teacher-report-toolbar ${reportView === 'grades' ? 'grades-view' : ''}`}>
         <label>Class<select value={classId} onChange={event => setClassId(event.target.value)} disabled={loadingClasses || !classes.length}><option value="">{loadingClasses ? 'Loading classes…' : 'Choose a class'}</option>{classes.map(item => <option value={item.id} key={item.id}>{item.name}{item.section ? ` · ${item.section}` : ''}</option>)}</select></label>
         {reportView === 'attendance' && <><label>From<input type="date" value={fromDate} onChange={event => { const nextFrom = event.target.value; setFromDate(nextFrom); if (throughDate && throughDate < nextFrom) setThroughDate(nextFrom) }} /></label><label>Through<input type="date" min={fromDate || undefined} value={throughDate} onChange={event => setThroughDate(event.target.value)} /></label><label>Status<select value={attendanceStatus} onChange={event => setAttendanceStatus(event.target.value as 'all' | 'present' | 'absent')}><option value="all">All statuses</option><option value="present">Present</option><option value="absent">Absent</option></select></label><label>Find student<input type="search" value={studentSearch} onChange={event => setStudentSearch(event.target.value)} placeholder="Name or Student ID" /></label><button type="button" className="teacher-report-export" onClick={exportCsv} disabled={!visibleAttendanceRows.length || loadingRows}><Download size={15} /> Export CSV</button></>}
@@ -226,13 +248,13 @@ export function TeacherReportsPage({ userId }: { userId: string }) {
       </div>
       {hasActiveFilters && <div className="teacher-report-filter-status"><span>Filtered results are shown below.</span><Button type="button" size="sm" variant="ghost" onClick={resetReportFilters}><RotateCcw size={14} /> Clear filters</Button></div>}
       {reportView === 'attendance' ? <>
-        <div className="teacher-report-summary"><article><span>COMPLETED SESSIONS</span><strong>{loadingRows || loadingClasses ? '…' : sessionCount}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PRESENT CHECK-INS</span><strong>{loadingRows ? '…' : presentCount}</strong><small>Recorded attendance</small></article><article><span>ABSENCES</span><strong>{loadingRows ? '…' : absentCount}</strong><small>Across completed sessions</small></article><article><span>ATTENDANCE RATE</span><strong>{loadingRows ? '…' : attendanceRate === null ? '—' : `${attendanceRate}%`}</strong><small>Present / recorded status</small></article></div>
+        <div className="teacher-report-summary"><article><span>COMPLETED SESSIONS</span><strong>{loadingRows || (loadingClasses && !classes.length) ? '…' : sessionCount}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PRESENT CHECK-INS</span><strong>{loadingRows ? '…' : presentCount}</strong><small>Recorded attendance</small></article><article><span>ABSENCES</span><strong>{loadingRows ? '…' : absentCount}</strong><small>Across completed sessions</small></article><article><span>ATTENDANCE RATE</span><strong>{loadingRows ? '…' : attendanceRate === null ? '—' : `${attendanceRate}%`}</strong><small>Present / recorded status</small></article></div>
         <div className="teacher-report-table-heading"><div><span className="section-kicker">ATTENDANCE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2><small className="teacher-report-period">{fromDate || throughDate ? `${fromDate || 'All dates'} to ${throughDate || 'Today'}` : 'All dates'}</small></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleAttendanceRows.length}{visibleAttendanceRows.length !== rows.length ? ` of ${rows.length}` : ''} records</span></div>
-        {loadingRows || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>{classesError ? 'Could not load your classes' : 'No classes yet'}</strong><p>{classesError ? 'Check your connection, then use Refresh to try again.' : 'Classes assigned to you will appear here.'}</p></div> : visibleAttendanceRows.length ? <div className="teacher-report-table-wrap" role="region" tabIndex={0} aria-label="Attendance report records"><table className="teacher-report-table teacher-attendance-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{visibleAttendanceRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td data-label="Date">{new Date(row.session_started_at).toLocaleDateString()}</td><td data-label="Session">{row.session_title}</td><td data-label="Student">{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td data-label="Student ID">{row.student_number ?? '—'}</td><td data-label="Status"><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td data-label="Check-in">{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : <div className="teacher-report-empty"><strong>No attendance records match these filters</strong><p>Clear the student search, choose All statuses, or try a wider date range.</p></div>}
+        {((loadingRows || loadingClasses) && !rows.length && !classes.length) ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>{classesError ? 'Could not load your classes' : 'No classes yet'}</strong><p>{classesError ? 'Check your connection, then use Refresh to try again.' : 'Classes assigned to you will appear here.'}</p></div> : visibleAttendanceRows.length ? <div className="teacher-report-table-wrap" role="region" tabIndex={0} aria-label="Attendance report records"><table className="teacher-report-table teacher-attendance-table"><thead><tr><th>Date</th><th>Session</th><th>Student</th><th>Student ID</th><th>Status</th><th>Check-in</th></tr></thead><tbody>{visibleAttendanceRows.map((row, index) => <tr key={`${row.session_id}-${row.student_id}-${index}`}><td data-label="Date">{new Date(row.session_started_at).toLocaleDateString()}</td><td data-label="Session">{row.session_title}</td><td data-label="Student">{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td data-label="Student ID">{row.student_number ?? '—'}</td><td data-label="Status"><span className={`teacher-report-status ${row.attendance_status}`}>{row.attendance_status}</span></td><td data-label="Check-in">{row.checked_in_at ? new Date(row.checked_in_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</td></tr>)}</tbody></table></div> : (loadingRows || loadingClasses) ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading the attendance report…</p></div> : <div className="teacher-report-empty"><strong>No attendance records match these filters</strong><p>Clear the student search, choose All statuses, or try a wider date range.</p></div>}
       </> : <>
         <div className="teacher-report-summary"><article><span>STUDENTS WITH PUBLISHED GRADES</span><strong>{loadingGrades || loadingClasses ? '…' : gradeRows.length}</strong><small>{selectedClass?.name ?? 'Selected class'}</small></article><article><span>PASSING</span><strong>{loadingGrades ? '…' : passingGrades}</strong><small>Published result</small></article><article><span>NOT PASSING</span><strong>{loadingGrades ? '…' : gradeRows.length - passingGrades}</strong><small>Published result</small></article><article><span>CLASS AVERAGE</span><strong>{loadingGrades ? '…' : averageGrade === null ? '—' : `${averageGrade.toFixed(1)}%`}</strong><small>Published grades</small></article></div>
         <div className="teacher-report-table-heading"><div><span className="section-kicker">PUBLISHED GRADE DETAIL</span><h2>{selectedClass ? `${selectedClass.name}${selectedClass.section ? ` · ${selectedClass.section}` : ''}` : 'Choose a class'}</h2><small className="teacher-report-period">Published overall class grades</small></div><span className="teacher-report-row-count"><UsersRound size={14} />{visibleGradeRows.length}{visibleGradeRows.length !== gradeRows.length ? ` of ${gradeRows.length}` : ''} students</span></div>
-        {loadingGrades || loadingClasses ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>{classesError ? 'Could not load your classes' : 'No classes yet'}</strong><p>{classesError ? 'Check your connection, then use Refresh to try again.' : 'Classes assigned to you will appear here.'}</p></div> : visibleGradeRows.length ? <div className="teacher-report-table-wrap" role="region" tabIndex={0} aria-label="Published grade report records"><table className="teacher-report-table teacher-grades-table"><thead><tr><th>Student</th><th>Student ID</th><th>Published %</th><th>Grade</th><th>Result</th><th>Published</th></tr></thead><tbody>{visibleGradeRows.map(row => <tr key={row.student_id}><td data-label="Student">{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td data-label="Student ID">{row.student_number ?? '—'}</td><td data-label="Published %">{row.published_percentage === null ? '—' : `${Number(row.published_percentage).toFixed(1)}%`}</td><td data-label="Grade">{row.published_grade_label ?? '—'}</td><td data-label="Result"><span className={`teacher-report-status ${row.is_passing ? 'present' : 'absent'}`}>{row.is_passing ? 'Passing' : 'Not passing'}</span></td><td data-label="Published">{row.student_published_at ? new Date(row.student_published_at).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div> : gradeRows.length ? <div className="teacher-report-empty"><strong>No grades match these filters</strong><p>Clear the student search or choose All results to view published grades.</p></div> : <div className="teacher-report-empty"><strong>No grades have been published yet</strong><p>Published class grades will appear here after you compute and release them.</p></div>}
+        {((loadingGrades || loadingClasses) && !gradeRows.length && !classes.length) ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : !classes.length ? <div className="teacher-report-empty"><strong>{classesError ? 'Could not load your classes' : 'No classes yet'}</strong><p>{classesError ? 'Check your connection, then use Refresh to try again.' : 'Classes assigned to you will appear here.'}</p></div> : visibleGradeRows.length ? <div className="teacher-report-table-wrap" role="region" tabIndex={0} aria-label="Published grade report records"><table className="teacher-report-table teacher-grades-table"><thead><tr><th>Student</th><th>Student ID</th><th>Published %</th><th>Grade</th><th>Result</th><th>Published</th></tr></thead><tbody>{visibleGradeRows.map(row => <tr key={row.student_id}><td data-label="Student">{[row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')}</td><td data-label="Student ID">{row.student_number ?? '—'}</td><td data-label="Published %">{row.published_percentage === null ? '—' : `${Number(row.published_percentage).toFixed(1)}%`}</td><td data-label="Grade">{row.published_grade_label ?? '—'}</td><td data-label="Result"><span className={`teacher-report-status ${row.is_passing ? 'present' : 'absent'}`}>{row.is_passing ? 'Passing' : 'Not passing'}</span></td><td data-label="Published">{row.student_published_at ? new Date(row.student_published_at).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div> : (loadingGrades || loadingClasses) ? <div className="teacher-report-empty"><span className="loading-mark" /><p>Loading published grades…</p></div> : <div className="teacher-report-empty"><strong>No grades have been published yet</strong><p>Published class grades will appear here after you compute and release them.</p></div>}
       </>}
     </section>
   </div>

@@ -2,6 +2,42 @@
 
 ## Current state
 
+- [ ] In Teacher Subjects, search by name, code, and description, including a no-match term; verify the Clear search action restores all subjects and the search remains usable at mobile width.
+- [ ] In Calendar, simulate a schedule query failure for a teacher and student account; confirm Try again reloads the current month, the error clears on recovery, and the control remains readable on a narrow mobile screen.
+- [ ] In teacher Classwork assignments and quizzes/exams, trigger a list or supporting-data load failure, then use Retry on desktop and a narrow mobile viewport; confirm retry feedback appears, successful recovery clears the error, and current content remains usable while the request runs.
+- [ ] In student and teacher class Attendance, refresh while a session/history is already visible; confirm existing same-class results stay on screen, progress appears, and a failed student-history request offers retry without disabling access to prior records.
+- [ ] Open student and teacher class Grades, refresh during a slow connection, then switch between classes; confirm the refresh feedback appears, existing same-class data stays visible, first-load failures offer retry, and no previous class's grades are briefly shown.
+- [ ] In student and teacher class Stream, select and clear topics with keyboard and touch; confirm only the active topic appears selected, filtered counts are announced, and whitespace-only search does not leave a dead Clear filters control.
+- [ ] In student and teacher class People tabs, refresh with and without network access; confirm roster content stays visible during a quiet update, refresh progress is clear, the search has a screen-reader label, and Clear search restores the roster after no matches.
+- [ ] In Student Take Exam, use Refresh with network online and offline; confirm it does not replace the page with a skeleton, preserves previously loaded exams on failure, then updates missed exams and request status after recovery. With no enrolled classes, confirm the page offers a direct route to My Classes.
+- [ ] On a teacher account, create and edit a class from desktop and a narrow mobile viewport; confirm the class list stays compact, the modal submits and closes on success, failures are visible in the dialog, and the Subjects link works when no subjects exist.
+- [ ] In Teacher Class Reports, load attendance and grade data, then simulate a failed refresh; confirm existing class choices and same-filter report rows remain visible with an error notice, changing class/date filters clears the old rows, and Refresh recovers.
+- [ ] On the student dashboard, simulate an upcoming-work load failure; confirm Try again appears, can recover the list without a page reload, and background failures keep the last loaded items visible.
+
+- [ ] Search Stream post titles and content alongside a topic filter; verify the result count, no-match clear action, mobile layout, and notification deep links clearing filters to open the exact post.
+
+- [ ] In Settings, verify the student and teacher password forms show the 10-character requirement and live confirmation match state, including correct feedback on narrow mobile layouts.
+
+- [ ] Upload a profile picture on desktop and iOS; confirm the saved-format notice reports WebP or JPEG accurately and the profile image preview remains available.
+- [ ] In the student and teacher Profile deletion dialog, toggle password visibility and confirm the entered password remains intact and the toggle has an accessible label.
+
+- [ ] In Student Academic Records, search and select a class; verify the result count and Clear filters restore all published records on mobile and desktop.
+
+- [ ] Search for a nonexistent assignment in student and teacher Classwork; confirm the no-match state offers Clear search and restores the first available item.
+
+- [ ] In My Classes on student and teacher accounts, combine text search with status filtering; confirm counts update, Clear filters restores all classes, and the stacked controls work on a narrow mobile screen.
+
+- [ ] In student and teacher Classwork, search assignments and quizzes/exams; confirm result counts and no-match states, clear search, and verify notification links still select their exact work item. Confirm assessment search is unavailable during an active student attempt.
+
+- [ ] On student and teacher calendars, select one class and confirm only its schedule markers and agenda rows remain; reset to All classes and confirm the full schedule returns on desktop and mobile.
+
+- [ ] With a student account, simulate a grade and attendance summary load failure; confirm Retry is available, the dashboard keeps prior data visible during refresh, and a successful retry restores the current result.
+- [ ] With a teacher account, trigger a dashboard load failure, use Retry, and confirm the overview refreshes without flashing its initial loading skeleton.
+- [ ] On student and teacher accounts, switch among class tabs while carrying a deep link, and confirm URL context is retained; simulate a class-load failure and confirm Try again recovers without requiring a manual reload.
+- [ ] On student and teacher class lists and Teacher Subjects, cause a load failure and use the in-page retry; confirm current content stays visible during refresh and the error clears after recovery.
+
+- [ ] Filter/search the teacher question bank and export CSV; verify question types, answer keys, numeric tolerance, explanations, points, current-filter behavior, and spreadsheet formula escaping.
+
 - The web app production build passed in an earlier local run; the current working tree has not been rebuilt in this turn.
 - Dashboard routes and classroom tabs load on demand. Shared React, Supabase, Router, and icon dependencies now build as separate cacheable chunks; the app entry is about 50 KB minified and the classroom route chunk is about 15 KB. A cold load still downloads the required shared runtime chunks.
 - Core teacher and student workflows are implemented.
@@ -71,9 +107,18 @@
 - [ ] Keep Teacher Reports open while renaming a class in another tab; confirm its class selector and report heading update without a page reload (requires SQL step 88).
 - [ ] Open both Teacher Reports views on a narrow Android or iOS screen; confirm each row displays its field labels and values without needing sideways scrolling, then verify print output remains a table.
 - [ ] On Android Chrome and iOS Safari, confirm the Class Reports title, **Print / Save PDF**, and **Refresh** buttons remain readable and do not overlap at narrow screen widths.
+- [ ] Refresh Class Reports on a slow connection; confirm the spinner remains visible until the selected report finishes loading and the controls re-enable afterward.
+- [ ] Use keyboard arrows, Home, and End to switch the Class Reports tabs; confirm focus and the visible report panel stay in sync.
 - [ ] From the teacher dashboard, open an upcoming quiz or exam and confirm Classwork selects and scrolls to that exact assessment.
 - [ ] From the teacher dashboard, open an upcoming assignment and confirm Classwork selects and scrolls to that assignment; confirm drafts and archived work are not listed.
+- [ ] Schedule a published assignment to open in the future; confirm the teacher dashboard labels it **Scheduled** and shows both the opening and due dates.
+- [ ] In teacher Classwork, confirm a scheduled assignment shows both its opening and due times, while an already-open assignment shows its due time.
+- [ ] Confirm upcoming quizzes and exams show **Open now** after their opening time and show the scheduled opening date beforehand.
+- [ ] Keep the calendar open while work changes in a different user's class; confirm the view does not refresh, then change an event in one of the user's classes and confirm it does.
+- [ ] Keep Calendar open while creating or renaming a teacher-owned class, and while renaming an enrolled student's class; confirm the class list/labels update (student edits require SQL step 88).
+- [ ] On Android and iOS, background Quorvia while the calendar is open, change a class event, then return; confirm the calendar quietly catches up without a reload.
 - [ ] From the teacher dashboard review queue, open a pending assignment and quiz/exam; confirm each destination selects the matching work item, assignment submissions are filtered to **To grade**, and archived items open in their archived views.
+- [ ] From the dashboard's quiz review queue, confirm the link lands on the first student attempt awaiting grading, including for an archived assessment.
 - [ ] Keep the teacher dashboard open while publishing an assignment, receiving a submission, and grading a quiz attempt; confirm the due-work and review counts update without a page reload (requires Realtime publication for those tables).
 - [ ] Keep quiz Classwork open for one class while a student submits an attempt in that class and another class; confirm current-class work refreshes and the unrelated attempt does not trigger a reload (requires Realtime publication for quiz tables).
 - [ ] Simulate a failed pending-grading query while the dashboard has existing data; confirm the previous complete summary and review queue remain together rather than showing a mixed snapshot.
@@ -82,8 +127,11 @@
 - [ ] Teacher accepts invitation, sets a password, signs in, and remains signed in after refreshing the page.
 - [ ] Test Google sign-in with an already registered student account and an unrelated Google account; the registered account enters its workspace, while the unrelated account is returned to login with registration guidance.
 - [ ] On a fresh teacher account, confirm the dashboard directs the teacher to share a class code, then directs them to publish classwork once students are enrolled.
+- [ ] Save an assignment draft without publishing it; confirm the dashboard still prompts the teacher to make an activity available, then publish or reopen work and confirm that prompt clears.
 - [ ] Sign the same disposable account in on a second device and confirm the earlier session is signed out; then sign back in on the intended device.
 - [ ] Teacher creates a subject and class; a student creates an account with Student ID and joins using the class code. If approval is required, verify teacher alert, approval/decline, student status, cancel, and retry flows.
+- [ ] On a disposable database with case-only duplicate legacy subject names/codes used by one teacher's classes, apply step 37 and confirm the migration succeeds, maps classes to one owned subject per case-insensitive name, and leaves conflicting codes unset.
+- [ ] Try adding a duplicate subject name with different letter case, then a duplicate code; confirm each gives clear correction guidance and leaves the existing subject unchanged.
 - [ ] On a phone, use **Share invite** on a teacher class card and confirm the share sheet includes the class code and the `/classes` link; on a browser without native sharing, confirm the invitation is copied and can be pasted.
 - [ ] Teacher edits a class name, section, room, subject, and approval rule; confirm the selected subject belongs to that teacher and saved changes appear in teacher/student views. Verify pending requests and existing enrollments remain unchanged when the approval rule changes.
 - [ ] Teacher archives and reopens a class; confirm students lose and regain access, class records remain, the class code stops and resumes accepting joins, and each change is audited.
@@ -134,6 +182,28 @@
 - [ ] Keep a teacher Gradebook or grade Report open while publishing from another tab; confirm its published results update without a manual reload (SQL step 76).
 - [ ] Keep the teacher report open while publishing a grade in another tab; confirm the report updates on its quiet refresh or when returning focus, without clearing the current table.
 - [ ] Teacher and student can export their relevant CSV records; sign-out and sign-in work on each account.
+- [ ] Create a class using one of the teacher’s subjects; confirm a valid class is created, and invalid subject/permission/conflict cases show helpful guidance rather than raw database errors.
+- [ ] Submit an invalid or temporarily failed student join request; confirm the entered code remains available for retry and the message does not expose backend details. Cancel a pending request and confirm success or a clear stale-request/network message.
+- [ ] Regenerate a teacher-owned class code, leave a student class, and delete a class as its owner; verify success and permission/stale-state failures show clear messages without raw database errors.
+- [ ] Force a class-list refresh failure and a student request-history RPC failure; confirm existing class data remains visible, errors are actionable, and missing enrollment-history SQL steps are identified.
+- [ ] In the teacher subject library, test refresh, save, duplicate name/code, and delete failures; confirm no raw backend response appears and failed saves preserve entered values.
+- [ ] Open the same assignment draft in two teacher tabs; publish or discard it in one tab, then repeat in the other and confirm the second tab reports the draft changed and refreshes rather than claiming a second successful action.
+- [ ] Open an assignment for editing in two teacher tabs; save a change in one tab, then save from the stale form in the other and confirm it reports the conflict while preserving the form for review.
+- [ ] Save and publish a quiz/exam draft; simulate a permission/network failure at publish, then confirm the draft remains available and a retry does not report success if another tab already published it.
+- [ ] Open and discard a quiz/exam draft in two tabs; confirm a stale discard reports the changed state, refreshes the list, and does not show a false success.
+- [ ] Grade a written quiz response with a valid score and feedback; also try an out-of-range score and a stale or unauthorized response, confirming clear guidance and preserved form values on failure.
+- [ ] Publish a draft and close/reopen a published assessment from two tabs; confirm stale actions refresh instead of claiming success. Try releasing reviews before any attempt and before grading written responses; confirm each prerequisite is explained.
+- [ ] During a student assessment, interrupt the network during autosave and during final submission; confirm the save indicator/error distinguishes pending answers from submitted work and retry preserves the attempt answers.
+- [ ] Test exam continuation codes that are wrong, expired, already used, for another attempt/account, and valid; confirm each error is understandable and failed attempts do not clear the student's code field.
+- [ ] Submit a missed-exam request with valid and invalid reasons, retry an already pending request, and redeem valid/expired/wrong-purpose codes; confirm the reason/code stays available on failure and messages identify the recovery step.
+- [ ] Save gradebook weights and publish a class grade snapshot; verify invalid weights, missing setup, missing graded work, and permission failures are clear, and confirm a failed save keeps the chosen weights in the form.
+- [ ] Run attendance end to end: teacher starts/ends a session; student checks in by rotating code and QR. Also test archived class, expired sign-in, invalid code, and refresh failure; verify clear messages and that a failed refresh does not clear the last loaded records.
+- [ ] In the class People tab, approve/decline a pending request and remove an enrolled student; verify another-tab review shows a stale-request message, missing enrollment IDs disable controls, and the student receives the correct access change.
+- [ ] Return an assignment grade with valid and invalid scores, and close/reopen an assignment from two tabs; confirm errors preserve entered feedback and stale status changes refresh rather than show false success.
+- [ ] Save an assignment response draft, interrupt file upload, and interrupt final submission; verify the draft stays available, the UI never claims unsubmitted work was submitted, and retry succeeds after restoring the connection.
+- [ ] Replace an existing private draft file while offline or with draft-storage SQL unavailable; confirm the previous file remains attached and the message asks for a retry/reselection instead of incorrectly blaming a specific migration.
+- [ ] Open one Stream post in two teacher tabs; edit it in the first tab, then try to edit, pin, or delete from the stale tab. Confirm it refreshes and does not overwrite/remove the newer post.
+- [ ] Add a Stream comment and class topic; test duplicate topic name and revoked class access, confirming the typed comment/topic remains available for correction or retry.
 - [ ] Teacher and student can upload and preview a profile picture; confirm JPEG upload on iOS, compressed output, and the 15-day change limit. Do not use an account whose picture should be retained for this check.
 - [ ] Apply SQL step 79. Trigger three distinct proctor flags during a student attempt; confirm the attempt locks with saved answers intact, the teacher gets an alert, and the teacher-issued code resumes that attempt once.
 - [ ] Apply SQL step 83. After the teacher resumes that attempt, trigger one new proctor flag and confirm it locks again, preserves the student's answers, and notifies the teacher again.

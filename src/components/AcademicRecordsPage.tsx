@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CheckCircle2, Download, GraduationCap, Printer, Search } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Download, GraduationCap, Printer, RefreshCw, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
@@ -26,6 +26,7 @@ const pct = (value: number | null) => value === null ? '—' : `${Number(value).
 export function AcademicRecordsPage({ userId }: { userId: string }) {
   const [records, setRecords] = useState<AcademicRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [classFilter, setClassFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -33,16 +34,17 @@ export function AcademicRecordsPage({ userId }: { userId: string }) {
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
-    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
+    setRefreshing(true)
+    if (!supabase) { setLoading(false); setRefreshing(false); setError('Quorvia is not connected to the school workspace.'); return }
     try {
       const { data, error: loadError } = await supabase.rpc('get_student_academic_records')
       if (sequence !== loadSequence.current) return
-      if (loadError) setError(loadError.message)
+      if (loadError) setError(loadError.message.includes('get_student_academic_records') ? 'Academic records are not available yet. Check the database setup, then try again.' : 'Could not refresh your academic records. Check your connection and try again.')
       else { setRecords(((data ?? []) as AcademicRecord[]).filter(record => !record.grading_period_id)); setError('') }
     } catch (cause) {
-      if (sequence === loadSequence.current) setError(cause instanceof Error ? cause.message : 'Could not load your academic records.')
+      if (sequence === loadSequence.current) setError('Could not refresh your academic records. Check your connection and try again.')
     } finally {
-      if (sequence === loadSequence.current) setLoading(false)
+      if (sequence === loadSequence.current) { setLoading(false); setRefreshing(false) }
     }
   }, [])
 
@@ -78,6 +80,7 @@ export function AcademicRecordsPage({ userId }: { userId: string }) {
     return matchesClass && searchText.includes(search.trim().toLowerCase())
   }), [records, classFilter, search])
   const passingCount = filtered.filter(record => record.is_passing).length
+  const hasActiveFilters = classFilter !== 'all' || Boolean(search.trim())
   const exportCsv = () => {
     const cell = (value: unknown) => {
       let text = String(value ?? '')
@@ -93,10 +96,10 @@ export function AcademicRecordsPage({ userId }: { userId: string }) {
 
   return <div className="page-content academic-records-page">
     <header className="academic-records-heading"><div><span className="section-kicker">STUDENT PORTAL</span><h1>Academic records</h1><p>Published grade snapshots from your teachers across your classes.</p></div><div className="academic-record-actions"><button type="button" className="academic-records-export" disabled={!filtered.length} onClick={exportCsv}><Download size={15} /> Export records</button><button type="button" className="academic-records-export academic-record-print" disabled={!filtered.length} onClick={() => window.print()}><Printer size={15} /> Print / save PDF</button></div></header>
-    {error && <div className="inline-error" role="alert">{error}{error.includes('get_student_academic_records') && <span> Apply SQL step 24 from the supabase folder to enable this view.</span>}</div>}
+    {error && <div className="academic-records-error" role="alert"><span>{error}{error.includes('database setup') && <span> Apply SQL step 24 from the supabase folder to enable this view.</span>}</span><button type="button" onClick={() => void load()} disabled={refreshing}><RefreshCw size={14} className={refreshing ? 'teacher-report-refreshing' : ''} />{refreshing ? 'Refreshing…' : 'Try again'}</button></div>}
     <div className="academic-records-summary"><article><span>PUBLISHED RECORDS</span><strong>{loading ? '…' : records.length}</strong><small>Across your classes</small></article><article><span>CLASSES WITH GRADES</span><strong>{loading ? '…' : classOptions.length}</strong><small>Published academic records</small></article><article><span>PASSING RESULTS</span><strong>{loading ? '…' : passingCount}</strong><small>In the current results</small></article></div>
     <section className="academic-records-panel"><div className="academic-records-panel-heading"><div><span className="section-kicker">GRADE HISTORY</span><h2>Published results</h2><p>Only results your teacher has published are shown.</p></div><span className="academic-records-mark"><GraduationCap size={19} /></span></div>
-      <div className="academic-records-filters"><label className="academic-records-search"><Search size={15} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search class or subject" /></label><label><span>Class</span><select value={classFilter} onChange={event => setClassFilter(event.target.value)}><option value="all">All classes</option>{classOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></div>
+      <div className="academic-records-filters"><label className="academic-records-search"><Search size={15} /><input aria-label="Search academic records" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search class or subject" /></label><label><span>Class</span><select aria-label="Filter records by class" value={classFilter} onChange={event => setClassFilter(event.target.value)}><option value="all">All classes</option>{classOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></div><div className="academic-records-filter-status"><span>Showing {filtered.length} of {records.length} published records</span>{hasActiveFilters && <button type="button" onClick={() => { setSearch(''); setClassFilter('all') }}>Clear filters</button>}</div>
       {loading ? <div className="academic-records-empty"><span className="loading-mark" /><p>Loading your academic records…</p></div> : filtered.length ? <div className="academic-records-list">{filtered.map((record, index) => <article className="academic-record-card" key={`${record.class_id}-${record.grading_period_id ?? 'overall'}-${index}`}><div className="academic-record-main"><div className="academic-record-class"><h3>{record.class_name}{record.class_section ? <span> · {record.class_section}</span> : null}</h3><p>{record.subject_name || 'Class grade record'}</p></div><span className="academic-record-period is-overall">Published result</span><div className="academic-record-grade"><strong>{pct(record.overall_percentage)}</strong><span className={`gradebook-grade-pill ${record.is_passing ? 'passing' : 'not-passing'}`}>{record.grade_label} · {record.is_passing ? 'Passing' : 'Not passing'}</span></div></div><div className="academic-record-breakdown"><span>Assignments <b>{pct(record.assignment_percentage)}</b></span><span>Quizzes & exams <b>{pct(record.assessment_percentage)}</b></span><small>Published {new Date(record.published_at).toLocaleDateString()}</small><Link to={`/classes/${record.class_id}`}>Open class <ArrowRight size={13} /></Link></div></article>)}</div> : <div className="academic-records-empty"><span className="academic-record-empty-icon"><CheckCircle2 size={19} /></span><strong>{records.length ? 'No records match these filters' : 'No grades have been published yet'}</strong><p>{records.length ? 'Clear a filter or search term to see your published results.' : 'When a teacher publishes your class grades, each result will appear here.'}</p></div>}
     </section>
   </div>

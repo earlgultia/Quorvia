@@ -1,13 +1,60 @@
 # Development progress
 
+- [x] Teacher Subjects now includes an accessible, mobile-friendly search across subject names, codes, and descriptions, with a clear action and a dedicated no-match state (no SQL change).
+- [x] Student and teacher Calendar now offers a manual retry after schedule data fails to load; the action reruns the scoped calendar query and uses a stacked error layout on narrow screens (no SQL change).
+- [x] Student and teacher Classwork assignment and quiz/exam panels now provide an in-place retry action when list or supporting-data requests fail; retry progress is visible and the error action stacks cleanly on narrow mobile screens (no SQL change).
+- [x] Student and teacher class Attendance has an in-place session refresh with progress feedback; students can refresh their attendance history and export remains disabled during the query, while a failed history refresh offers retry and preserves previously loaded rows (no SQL change).
+- [x] Student and teacher class Grades now offer a responsive in-place refresh control with progress feedback; a failed first load shows a clear retry state instead of implying that no grade data exists, and switching class IDs cannot show the previous class's grade snapshot (no SQL change).
+- [x] Student and teacher Class Stream marks the active topic correctly, exposes topic selection as accessible pressed-state controls, announces filtered counts, and ignores whitespace-only searches when deciding whether Clear filters is needed (no SQL change).
+- [x] Student and teacher class People panels now have an in-place refresh action with progress feedback, accessible member search, and a Clear search action when no rows match (no SQL change).
+- [x] Student Take Exam now distinguishes students with no enrolled classes from students with no missed exams, provides a direct My Classes action, and refreshes exam/request data in place while retaining the last exam snapshot after a query failure (no SQL change).
+- [x] Teacher My Classes now opens class creation in a responsive, accessible modal so the form no longer pushes every class card down the page; mobile header actions remain reachable and subject setup links are available in the dialog (no SQL change).
+- [x] Teacher Class Reports keeps same-filter attendance and grade rows visible during a refresh and after a failed request; changing the class, date range, or report type clears old-scope rows so records are never mislabeled (no SQL change).
+- [x] Student dashboard upcoming work now exposes an immediate, accessible retry action after initial or background load failures, keeps loaded items visible during recovery, and disables the action while a retry is active (no SQL change).
+
+- [x] Student and teacher Class Stream can search post titles and messages alongside topic filtering; notification links clear stale filters and no-match states offer one-tap recovery (no SQL change).
+
+- [x] Student and teacher Settings shows live password length and confirmation-match guidance before form submission (no SQL change).
+
+- [x] Profile photo guidance and upload confirmation report WebP or JPEG correctly, including iOS/browser fallback encoding (no SQL change).
+- [x] The account-deletion password confirmation has an accessible show/hide control for students and teachers (no SQL change).
+
+- [x] Student Academic Records shows the current filtered result count and offers one-tap Clear filters for its search and class selection (no SQL change).
+
+- [x] Assignment search now gives students and teachers an explicit no-match message and one-tap Clear search action that restores the first available assignment (no SQL change).
+
+- [x] Student and teacher My Classes supports combined name/subject search and status filtering (Active/Inactive for students; Active/Archived for teachers), with matching counts and mobile-stacked controls (no SQL change).
+
+- [x] Student and teacher assignment and quiz/exam lists support title/instructions search with a live result count; assessment search is hidden during an active student attempt, and notification deep links clear stale search filters (no SQL change).
+
+- [x] Student and teacher calendars can filter the month and day agenda to one class or all classes; event markers, agenda rows, and item counts follow the selected class (no SQL change).
+- [x] Selecting an adjacent-month day in the calendar opens that month and preserves the selected date, so its agenda matches the displayed month (no SQL change).
+
+- [x] Student dashboard grade and attendance summaries provide an immediate retry action after load failures and keep the last successful snapshot visible when a refresh fails; Academic Records has a retry control and a compact mobile layout (no SQL change).
+- [x] Teacher dashboard has an immediate retry action for failed data loads; retry runs quietly without replacing the dashboard with its initial skeleton (no SQL change).
+- [x] Student and teacher class workspaces preserve URL deep-link parameters while switching tabs and offer a narrow-screen retry action when class data fails to load (no SQL change).
+- [x] Shared class discovery and teacher Subject Library expose in-page retry controls for load failures; retries keep existing rows visible while the request runs (no SQL change).
+
+- [x] Teachers can export the currently filtered question bank to UTF-8 CSV, including choice keys, grading settings, explanations, point values, and topics; spreadsheet formula-like values are escaped (no SQL change).
+
 - [x] Teacher Class Reports supports a print-ready landscape PDF view and a one-tap filter reset for attendance and published-grade reports (no SQL change).
 - [x] Teacher Class Reports header actions reflow into full-width, equal mobile buttons with a narrow-screen stacked fallback so Print/Save PDF and Refresh do not collide with the heading or each other (no SQL change).
+- [x] Teacher Class Reports tabs support arrow-key, Home, and End navigation with correct tab/panel semantics for keyboard and assistive-technology users (no SQL change).
+- [x] Teacher Class Reports refresh indicator remains active until the selected class list and report data requests finish, instead of stopping on a fixed timer (no SQL change).
 - [x] Teacher Class Reports quietly refreshes the owned class selector when class details change through Realtime; SQL step 88 is required (manual refresh remains available).
 - [x] Teacher attendance and grade report rows become labeled cards on narrow mobile screens, while desktop/tablet and print layouts retain their report tables (no SQL change).
 - [x] Teacher dashboard upcoming assessments open the matching quiz or exam in the classwork list and scroll it into view (no SQL change).
 - [x] Teacher dashboard shows the next published assignments by due date and opens the matching assignment in Classwork (no SQL change).
+- [x] Teacher dashboard marks future-release assignments as scheduled and shows both opening and due dates to distinguish them from currently available work (no SQL change).
+- [x] Teacher assignment list shows the scheduled release time as well as the due time for published work that has not opened yet (no SQL change).
+- [x] Calendar Realtime refreshes are scoped to the user's visible class IDs; student submission and attempt events are further scoped to the currently displayed month's assignment/quiz IDs (no SQL change; existing Realtime publication is required).
+- [x] Open calendars refresh when a teacher's owned class or a student's enrolled class details change, so class additions and renamed class labels appear without revisiting the page (student detail updates require SQL step 88).
+- [x] Calendar refreshes quietly when an Android/iOS browser or installed PWA returns to the foreground, recovering schedule events missed while suspended (no SQL change).
+- [x] SQL step 37 copies legacy subjects deterministically when names or codes differ only by case, avoiding collisions with the new per-teacher case-insensitive unique indexes.
+- [x] Teacher subject form explains duplicate case-insensitive subject names and codes in plain language instead of showing raw database unique-index errors (SQL step 37; no migration change).
+- [x] Teacher dashboard upcoming quizzes and exams label assessments as **Open now** or show their future opening date, alongside the closing date (no SQL change).
 - [x] Teacher dashboard review queue lists each assignment or quiz/exam with its pending grading count and opens the matching classwork item directly; assignment links select the **To grade** filter and open archived work in the archived view (no SQL change).
-- [x] Pending quiz/exam review links open archived assessments in the archived list and scroll to the matching quiz card (no SQL change).
+- [x] Pending quiz/exam review links open archived assessments in the archived list and jump to the oldest attempt needing a grade (no SQL change).
 - [x] Teacher quiz Classwork refreshes for quiz/attempt and missed-exam-request changes in the current class, avoiding refreshes for attempts in unrelated classes (no SQL change; Realtime publication is required).
 - [x] Teacher dashboard refreshes upcoming assignments and review counts after assignment changes, and scopes submission/attempt Realtime refreshes to the teacher's own classwork IDs (no SQL change; Realtime publication is required).
 - [x] Teacher dashboard applies its summary, upcoming work, and grading queue as one complete snapshot so a failed grading query cannot leave newer counts beside stale review items (no SQL change).
@@ -222,6 +269,7 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [ ] Apply SQL step 76 after steps 21, 22, and 36 to enable teacher grade Realtime access for owned classes.
 - [x] Teacher dashboard quietly refreshes its summary when returning to the foreground to recover changes missed while suspended (no SQL change).
 - [x] Teacher dashboard surfaces the next flow action for an active empty class (share/join requests) and for a class with students but no classwork (publish a first activity); it hides the prompt when a review queue needs attention.
+- [x] Teacher dashboard determines whether classwork is available from its published and archived state, so private drafts do not hide the next-step prompt (no SQL change).
 - [x] Student classes page refreshes on reviewed enrollment changes and routes enrollment decision notifications back to classes; SQL step 47 sends approval/decline alerts and enables enrollment realtime.
 - [x] Students can review pending and declined class enrollment requests from My Classes; SQL step 48 returns only the signed-in student's request statuses.
 - [x] Teacher class People tab refreshes its roster and join-request queue from Realtime when class enrollments change (requires SQL step 47).
@@ -246,6 +294,29 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Notification history can load older alerts in stable pages while realtime updates continue at the top of the feed (no SQL change).
 - [x] “Read all” marks every unread notification owned by the current user, including alerts outside the visible history page (uses the existing notification RLS policy; no SQL change).
 - [x] Expanded the Terms and Data Privacy Policy pages with Quorvia’s current assessment/live-class media handling, account and deletion flows, user-request guidance, Philippine privacy resources, and in-page navigation; landing page now lists the current unique features and credits ArkByte Technologies.
+
+- [x] Class creation now translates invalid/foreign subject references, teacher permission changes, and enrollment-code conflicts into clear guidance instead of exposing database errors; unexpected failures use a connection-focused message.
+- [x] Student class join retries and cancellation failures now show actionable, plain-language messages while preserving the entered class code when a join fails.
+- [x] Class code regeneration, student leave, and teacher class deletion now explain permission and stale-state failures without surfacing raw database exceptions.
+- [x] Class list and student request-history refresh failures now preserve clear, actionable messages without exposing backend responses; missing history setup identifies SQL steps 48 and 74.
+- [x] Teacher subject loading, save, and delete failures now provide plain-language recovery guidance; failed saves preserve the teacher's entered subject details.
+- [x] Publishing and discarding assignment drafts now verify a row changed; if another tab already handled the draft, Classwork refreshes instead of reporting a false success.
+- [x] Editing an assignment verifies that the class-owned row still exists and is editable; stale edits keep the form open and ask the teacher to refresh instead of reporting a false save.
+- [x] Quiz/exam creation now keeps a saved draft available when publishing fails, verifies the publish changed the draft, and gives actionable messages for stale or permission failures.
+- [x] Opening and discarding quiz/exam drafts now avoids raw backend errors; discard verifies a row changed and refreshes cleanly when another tab already handled it.
+- [x] Teacher written-response grading translates permission, stale-response, and score-validation failures into clear next steps while leaving the entered grade and feedback available for retry.
+- [x] Assessment draft publishing and close/reopen actions verify their conditional updates, while answer-review release maps setup, authorization, and grading prerequisites into clear guidance.
+- [x] Student quiz answer-save and submit failures now explain whether work is saved or still pending, preserve pending local answers, and give safe retry guidance without exposing backend errors.
+- [x] Exam recovery code redemption and teacher issuance/review now explain invalid, expired, stale, permission, or connection failures without exposing SQL text; unsuccessful redemption keeps the entered code available.
+- [x] Student Take Exam requests preserve the typed reason on failure and distinguish enrollment, validation, duplicate/stale-request, and setup problems; code redemption explains expired or unavailable approvals without raw backend errors.
+- [x] Gradebook loading, weight saving, and grade publication now provide role-aware guidance for permission, setup, validation, and no-publishable-results cases while keeping entered weights available for retry.
+- [x] Attendance refreshes preserve the last successful session/report data on failure; start, check-in, QR, and end-session actions now explain permission, setup, session, and connection issues without raw backend text.
+- [x] Class People tab disables approval actions until enrollment identifiers load and gives clear setup, stale-request, permission, and retry messages for review and student removal.
+- [x] Assignment grade return explains permission, missing setup, stale submissions, and score limits while preserving teacher input; close/reopen verifies the assignment row still has the expected state.
+- [x] Student assignment draft, file upload, and final submit failures now distinguish saved drafts from submitted work and keep retry guidance clear without exposing backend errors.
+- [x] Assignment draft file recovery preserves the previous saved file and avoids falsely attributing storage/network failures to missing SQL setup; students are told when to reselect a file.
+- [x] Class Stream post edits, deletes, and pin changes now compare the post's `updated_at` value so stale tabs refresh instead of overwriting or removing newer content.
+- [x] Stream comments and class topics now give clear permission, duplicate-topic, validation, and retry feedback while retaining the user's typed content on failure.
 
 - [x] Teachers can edit question-bank entries they authored; published assessments and attempt history remain protected by the existing database lock.
 

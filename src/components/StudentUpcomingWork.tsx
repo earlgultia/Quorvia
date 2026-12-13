@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ArrowRight, BookOpenCheck, CalendarClock, ClipboardCheck, FileText } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, BookOpenCheck, CalendarClock, ClipboardCheck, FileText, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
@@ -19,7 +19,9 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
   const [items, setItems] = useState<UpcomingItem[]>([])
   const [loading, setLoading] = useState(true)
   const [hasSnapshot, setHasSnapshot] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const retryRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     const client = supabase
@@ -117,6 +119,7 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
     const refresh = () => {
       if (refreshing) { refreshQueued = true; return }
       refreshing = true
+      if (active && hasSnapshot) setRefreshing(true)
       void load().catch(loadError => {
         if (!active) return
         setError(loadError instanceof Error ? loadError.message : 'Could not load upcoming classwork.')
@@ -126,9 +129,11 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
         retryTimer = window.setTimeout(refresh, retryDelay)
       }).finally(() => {
         refreshing = false
+        if (active) setRefreshing(false)
         if (refreshQueued && active) { refreshQueued = false; refresh() }
       })
     }
+    retryRef.current = refresh
     const channel = client.channel(`student-upcoming-work-${userId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_notifications', filter: `recipient_id=eq.${userId}` }, refresh)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'assignment_submissions', filter: `student_id=eq.${userId}` }, refresh)
@@ -138,10 +143,11 @@ export function StudentUpcomingWork({ userId }: { userId: string }) {
       .subscribe()
     window.addEventListener('focus', refresh)
     refresh()
-    return () => { active = false; window.clearTimeout(transitionTimer); window.clearTimeout(retryTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
+    return () => { active = false; retryRef.current = null; window.clearTimeout(transitionTimer); window.clearTimeout(retryTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
   }, [userId])
 
   return <section className="student-upcoming-panel"><header className="student-upcoming-heading"><div><span className="section-kicker">NEXT 30 DAYS</span><h2>Coming up</h2><p>Release dates, deadlines, and assessment windows from your classes.</p></div><span className="student-upcoming-mark"><CalendarClock size={19} /></span></header>
+    {error && <button className="student-upcoming-retry" type="button" onClick={() => retryRef.current?.()} disabled={!retryRef.current || refreshing}><RefreshCw size={14} /> Try again</button>}
     {error && !hasSnapshot ? <div className="student-upcoming-empty" role="alert">Could not load your upcoming work. Check your connection and try again.</div> : loading && !hasSnapshot ? <div className="student-upcoming-empty"><span className="loading-mark" /><span>Checking your class schedule…</span></div> : items.length ? <><div className="student-upcoming-list">{items.map(item => {
       const Icon = item.type === 'assignment' ? FileText : item.type === 'exam' ? ClipboardCheck : BookOpenCheck
       const focus = item.type === 'assignment' ? `focus=assignment-published&assignment=${item.targetId}` : `focus=assessment-published&quiz=${item.targetId}`

@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
-import { ArrowDown, ArrowRight, ArrowUp, Camera, CheckCircle2, CircleHelp, Clock3, Copy, Download, Eye, KeyRound, Mic, Plus, RotateCcw, Send, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, Camera, CheckCircle2, CircleHelp, Clock3, Copy, Download, Eye, KeyRound, Mic, Plus, RefreshCw, RotateCcw, Search, Send, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui/button'
 const QuizProctoring = lazy(() => import('./QuizProctoring').then(module => ({ default: module.QuizProctoring })))
@@ -73,6 +73,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const [questions, setQuestions] = useState<Question[]>([])
   const [quizzes, setQuizzes] = useState<Quiz[]>([])
   const [showArchived, setShowArchived] = useState(false)
+  const [assessmentSearch, setAssessmentSearch] = useState('')
   const [attempts, setAttempts] = useState<Attempt[]>([])
   const [missedExamRequests, setMissedExamRequests] = useState<MissedExamRequest[]>([])
   const [proctorFlags, setProctorFlags] = useState<ProctorFlag[]>([])
@@ -113,6 +114,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   const [selectedQuestions, setSelectedQuestions] = useState<string[]>([])
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -259,6 +261,12 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
       if (isLatest()) setLoading(false)
     }
   }, [canManage, classId, userId, showArchived])
+  const refreshAssessments = async () => {
+    setRefreshing(true)
+    setError('')
+    await load()
+    setRefreshing(false)
+  }
   useEffect(() => {
     void load()
     return () => { loadSequence.current += 1 }
@@ -294,7 +302,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   useEffect(() => {
     const focus = notificationFocus
     if (loading || (focus !== 'quiz-review' && focus !== 'quiz-submission' && focus !== 'assessment-published' && focus !== 'exam-request')) return
-    const attemptId = focus === 'quiz-submission' ? new URLSearchParams(location.search).get('attempt') : null
+    const attemptId = focus === 'quiz-submission' || focus === 'quiz-review' ? new URLSearchParams(location.search).get('attempt') : null
     const targetQuiz = focus === 'assessment-published' || focus === 'quiz-review' ? new URLSearchParams(location.search).get('quiz') : null
     const requestId = focus === 'exam-request' ? new URLSearchParams(location.search).get('request') : null
     if (focus === 'quiz-review' && targetQuiz && notificationArchived && !showArchived) {
@@ -317,6 +325,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     })
     return () => window.cancelAnimationFrame(frame)
   }, [loading, location.search, notificationResumeAttempt])
+  useEffect(() => { if (notificationQuiz || notificationResumeAttempt) setAssessmentSearch('') }, [notificationQuiz, notificationResumeAttempt])
   useEffect(() => () => { proctorStream?.getTracks().forEach(track => track.stop()) }, [proctorStream])
   useEffect(() => {
     if (!activeAttempt || canManage) return
@@ -443,7 +452,7 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     try {
       const { data, error: loadError } = await supabase.from('quiz_questions')
         .select('question_id,position').eq('quiz_id', quiz.id).order('position')
-      if (loadError) { setError(loadError.message); return }
+      if (loadError) { setError('This assessment draft could not be opened. Refresh the draft list and try again.'); return }
       const form = quizFormRef.current
       if (!form) { setError('The draft editor is not available.'); return }
       const setValue = (name: string, value: string) => {
@@ -464,8 +473,8 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
       setEditingDraftId(quiz.id)
       setAssessmentPreview(null)
       setQuizModalOpen(true)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not open this assessment draft.')
+    } catch {
+      setError('This assessment draft could not be opened. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -473,11 +482,14 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     if (!supabase || quiz.published_at) return
     setBusy(true); setError(''); setNotice('')
     try {
-      const { error: deleteError } = await supabase.from('quizzes').delete().eq('id', quiz.id).is('published_at', null)
-      if (deleteError) setError(deleteError.message)
+      const { data, error: deleteError } = await supabase.from('quizzes').delete().eq('id', quiz.id).is('published_at', null).select('id').maybeSingle()
+      if (deleteError) setError(deleteError.code === '42501'
+        ? 'Your teacher access changed. Refresh the page, then try again.'
+        : 'This draft could not be discarded. Check your connection and try again.')
+      else if (!data) { setDraftToDiscard(null); setNotice('This draft was already changed in another tab. The list has been refreshed.'); await load() }
       else { setDraftToDiscard(null); if (editingDraftId === quiz.id) { setEditingDraftId(null); quizFormRef.current?.reset(); setSelectedQuestions([]) }; setNotice('Draft discarded.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not discard this assessment draft.')
+    } catch {
+      setError('This draft could not be discarded. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -509,17 +521,23 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         target_shuffle: form.get('shuffle_questions') === 'on',
         selected_question_ids: selectedQuestions,
       })
-      if (quizError || !data) { setError(quizError?.message ?? 'Quiz draft could not be saved.'); return }
+      if (quizError || !data) {
+        setError(quizError?.code === '42501'
+          ? 'Your teacher access changed. Refresh the page, then try again.'
+          : 'The assessment draft could not be saved. Check your connection and try again.')
+        return
+      }
       draftId = data as string
       if (!publishNow) {
         formElement.reset(); setSelectedQuestions([]); setEditingDraftId(null); setNotice(editingDraftId ? 'Draft updated.' : 'Draft saved. You can edit or publish it from the draft list.'); setQuizModalOpen(false); await load(); return
       }
-      const { error: publishError } = await supabase.from('quizzes').update({ published_at: new Date().toISOString() }).eq('id', draftId).is('published_at', null)
-      if (publishError) { setEditingDraftId(draftId); setError(`Draft saved, but could not be published: ${publishError.message}`) }
+      const { data: published, error: publishError } = await supabase.from('quizzes').update({ published_at: new Date().toISOString() }).eq('id', draftId).is('published_at', null).select('id').maybeSingle()
+      if (publishError) { setEditingDraftId(draftId); setError(publishError.code === '42501' ? 'Draft saved, but your teacher access changed before it could be published. Refresh the page and retry.' : 'Draft saved, but it could not be published. Check your connection and try again.') }
+      else if (!published) { setEditingDraftId(draftId); setError('Draft saved, but it was already changed in another tab. Refresh the list and review the draft.') }
       else { formElement.reset(); setSelectedQuestions([]); setEditingDraftId(null); setNotice('Quiz published.'); setQuizModalOpen(false); await load() }
-    } catch (cause) {
+    } catch {
       if (draftId) setEditingDraftId(draftId)
-      setError(cause instanceof Error ? (draftId ? `Draft saved, but publishing did not finish: ${cause.message}` : cause.message) : 'Could not save or publish this assessment.')
+      setError(draftId ? 'Draft saved, but publishing did not finish. Check your connection, then review the draft list.' : 'The assessment draft could not be saved. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -592,15 +610,23 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         ? client.rpc('save_quiz_attempt_multi_answer', { target_attempt: activeAttempt.id, target_question: questionId, selected_choices: selectedIndices })
         : client.rpc('save_quiz_attempt_answer', { target_attempt: activeAttempt.id, target_question: questionId, selected_choice: selectedIndex, written_response: responseText }))
       saveQueues.current.set(questionId, request)
-      let saveError: { message: string } | null = null
+      let saveError: { message: string; code?: string } | null = null
       try {
-        const result = await request as { error: { message: string } | null }
+        const result = await request as { error: { message: string; code?: string } | null }
         saveError = result.error
-      } catch (cause) {
-        saveError = { message: cause instanceof Error ? cause.message : 'Connection failed while saving.' }
+      } catch {
+        saveError = { message: 'network', code: 'NETWORK' }
       }
       if (saveQueues.current.get(questionId) === request) saveQueues.current.delete(questionId)
-      if (saveError) { setSaveStates(previous => ({ ...previous, [questionId]: 'error' })); setError(`Answer not saved yet: ${saveError.message}`); return }
+      if (saveError) {
+        setSaveStates(previous => ({ ...previous, [questionId]: 'error' }))
+        setError(saveError.code === '42501'
+          ? 'Your answer was not saved. This attempt is no longer available; refresh the assessment list.'
+          : saveError.code === 'NETWORK' || !navigator.onLine
+            ? 'Your latest answer is not saved yet. Keep this page open and retry when your connection returns.'
+            : 'Your latest answer is not saved yet. Keep this page open and try again.')
+        return
+      }
       if (dirtyAnswers.current.get(questionId)?.version === version) {
         dirtyAnswers.current.delete(questionId)
         setSaveStates(previous => ({ ...previous, [questionId]: 'saved' }))
@@ -641,17 +667,30 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         return { questionId, version: answer.version, error: saveError }
       }))
       const failedSave = saved.find(item => item.error)
-      if (failedSave?.error) { setError(`Answer not saved: ${failedSave.error.message}`); setSaveStates(previous => ({ ...previous, [failedSave.questionId]: 'error' })); return }
+      if (failedSave?.error) {
+        setError(failedSave.error.code === '42501'
+          ? 'One or more answers could not be saved because this attempt is no longer available. Your attempt was not submitted.'
+          : 'One or more answers could not be saved. Your attempt was not submitted; check your connection and retry.')
+        setSaveStates(previous => ({ ...previous, [failedSave.questionId]: 'error' }))
+        return
+      }
       for (const item of saved) if (dirtyAnswers.current.get(item.questionId)?.version === item.version) dirtyAnswers.current.delete(item.questionId)
       setSaveStates(previous => Object.fromEntries(Object.entries(previous).map(([id, state]) => [id, dirtyAnswers.current.has(id) ? state : 'saved'])))
     }
     const { data, error: submitError } = await client.rpc('submit_quiz_attempt', { target_attempt: activeAttempt.id, submitted_answers: [] })
-    if (submitError) { setError(submitError.message); return }
+    if (submitError) {
+      setError(submitError.code === '42501'
+        ? 'Your attempt could not be submitted because your class access changed. Your saved answers are preserved; contact your teacher.'
+        : submitError.code === '23514'
+          ? 'This attempt is already submitted or no longer active. Refresh the assessment list to see its status.'
+          : 'Your attempt was not submitted. Your saved answers are preserved; check your connection and retry.')
+      return
+    }
     for (const timer of saveTimers.current.values()) window.clearTimeout(timer)
     saveTimers.current.clear(); dirtyAnswers.current.clear()
     setResult(data as SubmitResult); setProctorStream(null); setActiveAttempt(null); setActiveQuiz(''); setSafeQuestions([]); setSaveStates({}); setScreenPaused(false); await load()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not submit this assessment. Your saved answers are preserved; please retry.')
+    } catch {
+      setError('Your attempt could not be submitted. Your saved answers are preserved; check your connection and retry.')
     } finally { setBusy(false) }
   }
 
@@ -675,7 +714,14 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setResumeCodeBusy(true); setError(''); setNotice('')
     try {
       const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: resumeCode, expected_attempt: attempt.id })
-      if (redeemError) { setError(redeemError.message); return }
+      if (redeemError) {
+        setError(redeemError.code === '22023'
+          ? 'That code is for a different assessment or is not in the required format. It has not been used; check the code with your teacher.'
+          : redeemError.code === '23514'
+            ? 'This attempt is no longer locked and cannot use a continuation code. Refresh the assessment list.'
+            : 'That code could not be accepted. It may be expired, used, for another account, or your class access may have changed. Ask your teacher for help.')
+        return
+      }
       const redeemed = data as { attempt_id?: string; ends_at?: string }
       if (redeemed.attempt_id !== attempt.id || !redeemed.ends_at) { setError('This code is for a different exam attempt. Use the code for the locked assessment.'); return }
       const resumed: Attempt = { ...attempt, proctor_locked_at: null, proctor_remaining_seconds: null, ends_at: redeemed.ends_at }
@@ -698,15 +744,22 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
         target_request: kind === 'request' ? id : null,
         target_attempt: kind === 'attempt' ? id : null,
       })
-      if (issueError) { setError(issueError.message); return }
+      if (issueError) {
+        setError(issueError.code === '42501'
+          ? 'Only the assigned teacher can issue a code for this student and class.'
+          : issueError.code === '23514'
+            ? 'This request or attempt is no longer waiting for a code. Refresh the list and try again.'
+            : 'The one-time code could not be issued. Check your connection and retry.')
+        return
+      }
       const issued = data as { code?: string; expires_at?: string }
       if (!issued.code) { setError('The one-time code could not be generated. Please try again.'); return }
       const codeKey = `${kind}:${id}`
       setIssuedAccessCodes(current => ({ ...current, [codeKey]: issued.code as string }))
       setNotice('Code generated. Give it only to the student shown; it expires in 30 minutes and can be used once.')
       await load()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not issue the exam access code.')
+    } catch {
+      setError('The one-time code could not be issued. Check your connection and retry.')
     } finally { setBusy(false) }
   }
 
@@ -715,10 +768,12 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setBusy(true); setError(''); setNotice('')
     try {
       const { error: declineError } = await supabase.rpc('review_missed_exam_request', { target_request: requestId, approve: false })
-      if (declineError) setError(declineError.message)
+      if (declineError) setError(declineError.code === '42501'
+        ? 'This request is no longer available or is assigned to another teacher. Refresh the list.'
+        : 'The exam request could not be declined. Check your connection and try again.')
       else { setNotice('Exam request declined. The student was notified.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not decline the exam request.')
+    } catch {
+      setError('The exam request could not be declined. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -807,12 +862,15 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setBusy(true); setError(''); setNotice('')
     try {
       const { count, error: questionsError } = await supabase.from('quiz_questions').select('question_id', { count: 'exact', head: true }).eq('quiz_id', quiz.id)
-      if (questionsError || !count) { setError(questionsError?.message ?? 'Add at least one question before publishing this draft.'); return }
-      const { error: publishError } = await supabase.from('quizzes').update({ published_at: new Date().toISOString() }).eq('id', quiz.id).is('published_at', null)
-      if (publishError) setError(publishError.message)
+      if (questionsError || !count) { setError(questionsError ? 'Could not verify this assessment’s questions. Check your connection and try again.' : 'Add at least one question before publishing this draft.'); return }
+      const { data, error: publishError } = await supabase.from('quizzes').update({ published_at: new Date().toISOString() }).eq('id', quiz.id).is('published_at', null).select('id').maybeSingle()
+      if (publishError) setError(publishError.code === '42501'
+        ? 'Your teacher access changed. Refresh the page, then try again.'
+        : 'This assessment could not be published. Check your connection and try again.')
+      else if (!data) { setNotice('This draft was already changed in another tab. The list has been refreshed.'); await load() }
       else { setNotice('Assessment published. Its settings and question order are now locked.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not publish this assessment.')
+    } catch {
+      setError('This assessment could not be published. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -821,13 +879,19 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     const closing = !quiz.archived_at
     setBusy(true); setError(''); setNotice('')
     try {
-      const { error: archiveError } = await supabase.from('quizzes').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', quiz.id).not('published_at', 'is', null)
+      const update = supabase.from('quizzes').update({ archived_at: closing ? new Date().toISOString() : null }).eq('id', quiz.id).not('published_at', 'is', null)
+      const { data, error: archiveError } = quiz.archived_at
+        ? await update.eq('archived_at', quiz.archived_at).select('id').maybeSingle()
+        : await update.is('archived_at', null).select('id').maybeSingle()
       setQuizConfirmation(null)
-      if (archiveError) setError(archiveError.message)
+      if (archiveError) setError(archiveError.code === '42501'
+        ? 'Your teacher access changed. Refresh the page, then try again.'
+        : 'This assessment status could not be changed. Check your connection and try again.')
+      else if (!data) { setNotice('This assessment was already changed in another tab. The list has been refreshed.'); await load() }
       else { setNotice(closing ? 'Assessment closed. Existing attempts and results are retained.' : 'Assessment reopened for new attempts.'); await load() }
-    } catch (cause) {
+    } catch {
       setQuizConfirmation(null)
-      setError(cause instanceof Error ? cause.message : 'Could not update this assessment.')
+      setError('This assessment status could not be changed. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -838,11 +902,17 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     try {
       const { error: releaseError } = await supabase.rpc('set_quiz_results_released', { target_quiz: quiz.id, release_results: releasing })
       setQuizConfirmation(null)
-      if (releaseError) setError(`Could not change answer-review release. Apply Supabase SQL step 45 if it has not been applied. ${releaseError.message}`)
+      if (releaseError) setError(releaseError.code === 'PGRST202' || releaseError.code === '42883'
+        ? 'Answer review controls are not set up yet. Apply Supabase SQL step 45, then try again.'
+        : releaseError.code === '42501'
+          ? 'Only the assigned teacher can change answer-review access.'
+          : releaseError.code === '23514'
+            ? 'Answer reviews cannot be released yet. Confirm at least one attempt is submitted and all written responses are graded.'
+            : 'Answer-review access could not be changed. Check your connection and try again.')
       else { setNotice(releasing ? 'Answer reviews are available to students with completed attempts.' : 'Answer reviews are hidden from students.'); await load() }
-    } catch (cause) {
+    } catch {
       setQuizConfirmation(null)
-      setError(cause instanceof Error ? cause.message : 'Could not change answer-review access.')
+      setError('Answer-review access could not be changed. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 
@@ -855,9 +925,16 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     setBusy(true); setError('')
     try {
       const { error: gradeError } = await supabase.rpc('grade_quiz_written_response', { target_answer: response.id, awarded_score: score, teacher_feedback: String(form.get('feedback') ?? '') })
-      if (gradeError) setError(gradeError.message); else { setNotice('Written response graded.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not grade this response.')
+      if (gradeError) setError(gradeError.code === '42501'
+        ? 'You are no longer authorized to grade this response. Refresh the class and try again.'
+        : gradeError.code === '22023'
+          ? 'This response is no longer available. Refresh the grading list.'
+          : gradeError.code === '23514'
+            ? 'The score or feedback is outside the allowed limits. Review the form and try again.'
+            : 'The response could not be graded. Check your connection and try again.')
+      else { setNotice('Written response graded.'); await load() }
+    } catch {
+      setError('The response could not be graded. Your entered score and feedback are still here; check your connection and retry.')
     } finally { setBusy(false) }
   }
 
@@ -918,7 +995,41 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
     anchor.click()
     URL.revokeObjectURL(url)
   }
+  const exportQuestionBank = () => {
+    const csvCell = (value: unknown) => {
+      let text = String(value ?? '')
+      if (/^[\s\u0000-\u001f]*[=+@-]/.test(text)) text = `'${text}`
+      return `"${text.replace(/"/g, '""')}"`
+    }
+    const rows: unknown[][] = [['Question', 'Type', 'Choices', 'Correct answer(s)', 'Expected response', 'Numeric tolerance', 'Exact-match grading', 'Explanation', 'Points', 'Topic']]
+    for (const question of manageableQuestions) {
+      const answerIndices = question.question_type === 'multiple_select'
+        ? question.answer_indices ?? []
+        : question.answer_index === null ? [] : [question.answer_index]
+      const correctAnswers = answerIndices.map(index => question.options?.[index] ?? '').filter(Boolean).join(' | ')
+      rows.push([
+        question.prompt,
+        questionTypeLabel(question),
+        question.options?.join(' | ') ?? '',
+        correctAnswers,
+        question.expected_response,
+        question.question_type === 'numeric' ? question.numeric_tolerance : '',
+        question.auto_grade_exact ? 'Yes' : 'No',
+        question.explanation,
+        question.points,
+        topicName(question.topic_id),
+      ])
+    }
+    const blob = new Blob([`\uFEFF${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'quorvia-question-bank.csv'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
   const activeQuizData = quizzes.find(quiz => quiz.id === activeQuiz)
+  const visibleQuizzes = quizzes.filter(quiz => (canManage || quiz.published_at) && (activeQuiz || `${quiz.title} ${quiz.instructions} ${quiz.activity_type}`.toLowerCase().includes(assessmentSearch.trim().toLowerCase())))
   const hasAnswer = (question: SafeQuestion) => question.question_type === 'short_answer' || question.question_type === 'numeric'
     ? Boolean(textAnswers[question.question_id]?.trim())
     : question.question_type === 'multiple_select'
@@ -949,13 +1060,14 @@ export function QuizzesPanel({ classId, userId, topics, canManage }: { classId: 
   return <section id="quizzes-panel" className="assignments-panel quizzes-panel">
     <div className="classwork-header"><div><div className="eyebrow eyebrow-dark">QUIZZES & EXAMS</div><h2>Quizzes and exams</h2><p>{canManage ? 'Build a class question bank and publish timed quizzes or objective exams.' : 'Take available quizzes and exams, then review your attempt scores.'}</p></div><div className="classwork-quick-actions">{canManage && <><Button type="button" size="sm" onClick={() => { questionFormRef.current?.reset(); setEditingQuestionId(null); setQuestionType('multiple_choice'); setChoiceText(''); setCorrectChoiceIndices([]); setError(''); setNotice(''); setQuestionModalOpen(true) }}><Plus size={14} /> Add question</Button><Button type="button" size="sm" variant="outline" onClick={() => { quizFormRef.current?.reset(); setEditingDraftId(null); setSelectedQuestions([]); setAssessmentPreview(null); setError(''); setNotice(''); setQuizModalOpen(true) }}><Clock3 size={14} /> New quiz or exam</Button></>}<div className="classwork-count">{quizzes.filter(quiz => quiz.published_at && !quiz.archived_at).length} published</div></div></div>
     {canManage && <div className="quiz-archive-switch"><span>{showArchived ? 'Archived assessments are closed to new attempts.' : 'Published assessments are open according to their schedule.'}</span><Button type="button" size="sm" variant="outline" onClick={() => setShowArchived(value => !value)}>{showArchived ? 'View active assessments' : 'View archived assessments'}</Button></div>}
-    {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
+    {error && <div className="inline-error classwork-load-error" role="alert"><span>{error}</span><Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refreshAssessments()}><RefreshCw size={13} className={refreshing ? 'is-spinning' : ''} />{refreshing ? 'Retrying�' : 'Retry'}</Button></div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
+    {!activeQuiz && quizzes.some(quiz => canManage || quiz.published_at) && <label className="classwork-search"><Search size={15} /><input type="search" aria-label="Search quizzes and exams" placeholder="Search quizzes and exams" value={assessmentSearch} onChange={event => setAssessmentSearch(event.target.value)} /><span>{visibleQuizzes.length} of {quizzes.filter(quiz => canManage || quiz.published_at).length}</span></label>}
     {canManage && <>
       {questionModalOpen && createPortal(<div className="classwork-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) { setQuestionModalOpen(false); setEditingQuestionId(null) } }}><section className="classwork-modal" role="dialog" aria-modal="true" aria-labelledby="question-modal-title"><div className="classwork-modal-heading"><div><span className="section-kicker">QUESTION BANK</span><h2 id="question-modal-title">{editingQuestionId ? 'Edit question' : 'Add a question'}</h2></div><button type="button" className="icon-button" aria-label="Close question form" disabled={busy} onClick={() => { setQuestionModalOpen(false); setEditingQuestionId(null) }}>×</button></div><form ref={questionFormRef} className="panel material-form" onSubmit={addQuestion}><div className="admin-heading"><div className="panel-mark"><CircleHelp size={17} /></div><div><span className="section-kicker">QUESTION BANK</span><h2>{editingQuestionId ? 'Edit a saved question' : 'Add a question'}</h2></div></div><div className="material-form-grid"><label>Question type<select name="question_type" value={questionType} onChange={event => setQuestionType(event.target.value as 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer' | 'numeric')}><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></label><label>Topic<select name="topic_id" defaultValue=""><option value="">General</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Points<input name="points" type="number" min="0.01" step="0.01" defaultValue="1" required /></label><label className="quiz-question-wide">Question<textarea name="prompt" rows={2} maxLength={8000} required placeholder="Write the question" /></label>{questionType === 'multiple_choice' || questionType === 'multiple_select' ? <><label className="quiz-question-wide">Choices, one per line<textarea name="options" value={choiceText} onChange={event => setChoiceText(event.target.value)} rows={4} maxLength={3000} required placeholder={'First choice\nSecond choice\nThird choice'} /></label>{questionType === 'multiple_select' ? <div className="quiz-correct-choice-list"><strong>Select every correct choice</strong>{choiceText.split('\n').map(value => value.trim()).filter(Boolean).map((value, index) => <label key={`${index}-${value}`}><input type="checkbox" name="correct_choice" value={index} checked={correctChoiceIndices.includes(index)} onChange={event => setCorrectChoiceIndices(previous => event.target.checked ? [...previous, index] : previous.filter(item => item !== index))} /><span>{value}</span></label>)}</div> : <label>Correct choice<select name="answer_index" defaultValue="0"><option value="0">Choice 1</option><option value="1">Choice 2</option><option value="2">Choice 3</option><option value="3">Choice 4</option><option value="4">Choice 5</option><option value="5">Choice 6</option></select></label>}<label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : questionType === 'true_false' ? <><label>Correct answer<select name="true_false_answer" defaultValue="0"><option value="0">True</option><option value="1">False</option></select></label><label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : questionType === "numeric" ? <><label>Accepted numeric value<input type="number" name="expected_response" step="any" required placeholder="e.g. 3.14" /></label><label>Allowed tolerance<input type="number" name="numeric_tolerance" min="0" step="any" defaultValue="0" required /></label><label>Explanation (optional)<input name="explanation" maxLength={4000} placeholder="Shown to teachers" /></label></> : <><label className="assignment-checkbox quiz-auto-grade-toggle"><input name="auto_grade_exact" type="checkbox" /> Auto-grade exact matches (ignores letter case)</label><label className="quiz-question-wide">{questionType === 'short_answer' && 'Expected response or private grading notes'}<textarea name="expected_response" rows={3} maxLength={4000} placeholder="If exact-match grading is on, enter the accepted answer here." /></label></>}</div><div className="material-form-actions"><div className="quiz-question-actions">{editingQuestionId && <Button type="button" variant="outline" disabled={busy} onClick={() => { setQuestionModalOpen(false); setEditingQuestionId(null) }}>Cancel edit</Button>}<Button disabled={busy}>{editingQuestionId ? 'Save changes' : 'Save question'}</Button></div><span>Questions in published assessments or attempts are locked.</span></div></form></section></div>, document.body)}
-      {questions.length > 0 && <div className="question-bank-list"><h3>Question bank <span>{manageableQuestions.length} of {questions.length}</span></h3><div className="question-bank-filters"><input aria-label="Search question bank" value={bankSearch} onChange={event => setBankSearch(event.target.value)} placeholder="Search questions or topics" /><select aria-label="Filter question type" value={bankTypeFilter} onChange={event => setBankTypeFilter(event.target.value as typeof bankTypeFilter)}><option value="all">All types</option><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></div>{manageableQuestions.length ? manageableQuestions.map(question => <article className="question-bank-row" key={question.id}><div><strong>{question.prompt}</strong><span>{topicName(question.topic_id)} · {questionTypeLabel(question)} · {question.points} points</span></div><button className="icon-button" disabled={busy} aria-label="Edit question" title="Edit question" onClick={() => editQuestion(question)}><SquarePen size={14} /></button><button className="icon-button" disabled={busy} aria-label="Duplicate question" title="Duplicate question" onClick={() => void duplicateQuestion(question)}><Copy size={14} /></button><button className="icon-button" disabled={busy} aria-label="Copy question to another class" title="Copy to another class" onClick={() => void openCopyToClass(question)}><ArrowRight size={14} /></button><button className="icon-button" disabled={busy} aria-label="Delete question" onClick={() => void deleteQuestion(question)}>×</button></article>) : <p className="question-bank-filter-empty">No saved questions match your search.</p>}</div>}
+      {questions.length > 0 && <div className="question-bank-list"><div className="question-bank-heading"><h3>Question bank <span>{manageableQuestions.length} of {questions.length}</span></h3><Button type="button" size="sm" variant="outline" disabled={!manageableQuestions.length} onClick={exportQuestionBank}><Download size={13} /> Export CSV</Button></div><div className="question-bank-filters"><input aria-label="Search question bank" value={bankSearch} onChange={event => setBankSearch(event.target.value)} placeholder="Search questions or topics" /><select aria-label="Filter question type" value={bankTypeFilter} onChange={event => setBankTypeFilter(event.target.value as typeof bankTypeFilter)}><option value="all">All types</option><option value="multiple_choice">Multiple choice</option><option value="multiple_select">Multiple select</option><option value="true_false">True or false</option><option value="short_answer">Written response</option><option value="numeric">Numeric response</option></select></div>{manageableQuestions.length ? manageableQuestions.map(question => <article className="question-bank-row" key={question.id}><div><strong>{question.prompt}</strong><span>{topicName(question.topic_id)} · {questionTypeLabel(question)} · {question.points} points</span></div><button className="icon-button" disabled={busy} aria-label="Edit question" title="Edit question" onClick={() => editQuestion(question)}><SquarePen size={14} /></button><button className="icon-button" disabled={busy} aria-label="Duplicate question" title="Duplicate question" onClick={() => void duplicateQuestion(question)}><Copy size={14} /></button><button className="icon-button" disabled={busy} aria-label="Copy question to another class" title="Copy to another class" onClick={() => void openCopyToClass(question)}><ArrowRight size={14} /></button><button className="icon-button" disabled={busy} aria-label="Delete question" onClick={() => void deleteQuestion(question)}>×</button></article>) : <p className="question-bank-filter-empty">No saved questions match your search.</p>}</div>}
       {createPortal(<div className={`classwork-modal-backdrop ${quizModalOpen ? '' : 'is-closed'}`} onMouseDown={event => { if (event.target === event.currentTarget && !busy) setQuizModalOpen(false) }}><section className="classwork-modal classwork-modal-wide" role="dialog" aria-modal="true" aria-labelledby="quiz-modal-title"><div className="classwork-modal-heading"><div><span className="section-kicker">TEACHER TOOLS</span><h2 id="quiz-modal-title">{editingDraftId ? 'Edit assessment draft' : 'Create quiz or exam'}</h2></div><div className="quiz-modal-heading-actions"><Button type="button" size="sm" variant="outline" disabled={selectedQuestions.length === 0} onClick={previewAssessment}><Eye size={14} /> Preview for students</Button><button type="button" className="icon-button" aria-label="Close assessment form" disabled={busy} onClick={() => setQuizModalOpen(false)}>×</button></div></div><form ref={quizFormRef} className="panel material-form quiz-create-form" onSubmit={createQuiz}><div className="admin-heading"><div className="panel-mark"><Clock3 size={17} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>{editingDraftId ? 'Edit assessment draft' : 'Publish a timed quiz or exam'}</h2></div></div><div className="material-form-grid"><label>Activity type<select name="activity_type" defaultValue="quiz"><option value="quiz">Quiz</option><option value="exam">Examination</option></select></label><label>Title<input name="title" maxLength={180} required placeholder="Unit 1 check-in" /></label><label>Topic<select name="topic_id" defaultValue=""><option value="">General</option>{topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}</select></label><label>Opens at<input name="opens_at" type="datetime-local" defaultValue={localDateTime(new Date())} required /></label><label>Closes at<input name="closes_at" type="datetime-local" defaultValue={localDateTime(new Date(Date.now() + 7 * 86400000))} required /></label><label>Time limit (minutes)<input name="time_limit_minutes" type="number" min="1" max="180" defaultValue="30" required /></label><label>Attempts allowed<input name="attempts_allowed" type="number" min="1" max="10" defaultValue="1" required /></label><label className="assignment-checkbox"><input name="shuffle_questions" type="checkbox" /> Shuffle question order for each attempt</label></div><label className="material-description-label">Instructions<textarea name="instructions" rows={2} maxLength={10000} placeholder="Optional directions" /></label><div className="quiz-question-picker"><strong>Select questions · {selectedQuestions.length} selected · {selectedPoints} pts</strong>{questions.length === 0 ? <p>Add questions to the bank first.</p> : manageableQuestions.length === 0 ? <p>No questions match the current search and type filters.</p> : manageableQuestions.map(question => <label key={question.id}><input type="checkbox" checked={selectedQuestions.includes(question.id)} onChange={() => toggleQuestion(question.id)} /><span>{question.prompt}</span><small>{question.points} pts</small></label>)}</div>{assessmentPreview && <section className="quiz-student-preview" aria-label="Student preview"><header><div><span className="section-kicker">STUDENT VIEW · PREVIEW ONLY</span><h3>{assessmentPreview.title}</h3><p>{assessmentPreview.instructions || "No instructions added."}</p></div><Button type="button" size="sm" variant="outline" onClick={() => setAssessmentPreview(null)}>Close preview</Button></header><div className="quiz-preview-meta"><span>{assessmentPreview.activity === "exam" ? "Examination" : "Quiz"}</span><span>{assessmentPreview.timeLimit} minutes</span><span>{assessmentPreview.attempts} {Number(assessmentPreview.attempts) === 1 ? "attempt" : "attempts"}</span><span>{assessmentPreview.questions.length} questions · {assessmentPreview.questions.reduce((sum, question) => sum + Number(question.points), 0)} points</span>{assessmentPreview.shuffled && <span>Question order is shuffled</span>}</div><div className="quiz-preview-questions">{assessmentPreview.questions.map((question, index) => <article key={question.id}><div><span>QUESTION {index + 1} · {questionTypeLabel(question)}</span><small>{question.points} pts</small></div><h4>{question.prompt}</h4>{question.question_type === "short_answer" ? <textarea rows={3} disabled placeholder="Student written response" /> : question.question_type === "numeric" ? <input disabled placeholder="Student numeric response" /> : <ul>{(question.options ?? []).map((option, optionIndex) => <li key={`${question.id}-${optionIndex}`}><span className="quiz-preview-choice-mark" />{option}</li>)}</ul>}</article>)}</div></section>}{selectedQuestions.length > 0 && <div className="quiz-selected-order"><div className="quiz-selected-order-heading"><strong>Question order</strong><span>Used when shuffling is off</span></div>{selectedQuestions.map((id, index) => { const question = questions.find(row => row.id === id); if (!question) return null; return <div className="quiz-selected-order-row" key={id}><span className="quiz-selected-order-number">{index + 1}</span><span className="quiz-selected-order-prompt">{question.prompt}</span><small>{question.points} pts</small><div className="quiz-selected-order-actions"><button type="button" className="icon-button" aria-label={`Move question ${index + 1} up`} disabled={index === 0} onClick={() => moveSelectedQuestion(id, -1)}><ArrowUp size={14} /></button><button type="button" className="icon-button" aria-label={`Move question ${index + 1} down`} disabled={index === selectedQuestions.length - 1} onClick={() => moveSelectedQuestion(id, 1)}><ArrowDown size={14} /></button><button type="button" className="icon-button" aria-label={`Remove question ${index + 1}`} onClick={() => toggleQuestion(id)}><X size={14} /></button></div></div> })}</div>}<div className="material-form-actions quiz-publish-actions"><div>{editingDraftId && <Button type="button" variant="outline" disabled={busy} onClick={cancelDraftEdit}>Cancel edit</Button>}<Button type="submit" name="intent" value="draft" variant="secondary" disabled={busy || questions.length === 0}>{editingDraftId ? 'Update draft' : 'Save draft'}</Button><Button type="submit" name="intent" value="publish" disabled={busy || questions.length === 0}><Send size={14} /> {busy ? 'Saving…' : editingDraftId ? 'Save & publish' : 'Publish activity'}</Button></div><span>Drafts stay hidden from students. Publishing locks the settings and questions.</span></div></form></section></div>, document.body)}
     </>}
-    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading quizzes…</p></div> : quizzes.filter(quiz => canManage || quiz.published_at).length === 0 ? <div className="empty-state"><div className="empty-icon"><CircleHelp size={20} /></div><h2>No quizzes yet</h2><p>{canManage ? 'Add questions above, then publish a quiz.' : 'Your teacher has not published a quiz yet.'}</p></div> : <div className="quiz-list">{quizzes.filter(quiz => canManage || quiz.published_at).map(quiz => {
+    {loading ? <div className="empty-state"><div className="loading-mark" /><p>Loading quizzes…</p></div> : quizzes.filter(quiz => canManage || quiz.published_at).length === 0 ? <div className="empty-state"><div className="empty-icon"><CircleHelp size={20} /></div><h2>No quizzes yet</h2><p>{canManage ? 'Add questions above, then publish a quiz.' : 'Your teacher has not published a quiz yet.'}</p></div> : visibleQuizzes.length === 0 ? <div className="empty-state"><div className="empty-icon"><Search size={20} /></div><h2>No matching assessments</h2><p>Try another title or clear your search.</p><Button type="button" size="sm" variant="outline" onClick={() => setAssessmentSearch('')}>Clear search</Button></div> : <div className="quiz-list">{visibleQuizzes.map(quiz => {
       const quizAttempts = attemptsForQuiz(quiz.id)
       const quizRequests = missedExamRequests.filter(request => request.quiz_id === quiz.id)
       const inProgress = quizAttempts.find(attempt => attempt.status === 'in_progress')

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, FileText } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Clock3, FileText, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
@@ -17,7 +17,9 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [retryToken, setRetryToken] = useState(0)
   const [selectedDay, setSelectedDay] = useState(() => dateKey(new Date()))
+  const [classFilter, setClassFilter] = useState('all')
 
   useEffect(() => {
     const client = supabase
@@ -29,6 +31,9 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
     setError('')
     let refreshing = false
     let refreshQueued = false
+    let classIdsForRealtime = new Set<string>()
+    let assignmentIdsForRealtime = new Set<string>()
+    let quizIdsForRealtime = new Set<string>()
 
     const load = async () => {
       const { data: classRows, error: classError } = await client.from('classes').select('id,name,section').order('name')
@@ -36,7 +41,8 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
       const visibleClasses = (classRows ?? []) as ClassRow[]
       if (!active) return
       setClasses(visibleClasses)
-      if (!visibleClasses.length) { setEvents([]); setError(''); setLoading(false); return }
+      classIdsForRealtime = new Set(visibleClasses.map(item => item.id))
+      if (!visibleClasses.length) { assignmentIdsForRealtime = new Set(); quizIdsForRealtime = new Set(); setEvents([]); setError(''); setLoading(false); return }
 
       const classIds = visibleClasses.map(item => item.id)
       const [assignmentResult, quizResult] = await Promise.all([
@@ -53,6 +59,8 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
 
       const assignmentIds = (assignmentResult.data ?? []).map(item => item.id)
       const quizIds = (quizResult.data ?? []).map(item => item.id)
+      assignmentIdsForRealtime = new Set(assignmentIds)
+      quizIdsForRealtime = new Set(quizIds)
       const [submissionResult, attemptResult] = role === 'student' ? await Promise.all([
         assignmentIds.length
           ? client.from('assignment_submissions').select('assignment_id').eq('student_id', userId).in('assignment_id', assignmentIds)
@@ -108,31 +116,57 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
         if (refreshQueued && active) { refreshQueued = false; refresh() }
       })
     }
+    const refreshWhenVisible = () => { if (document.visibilityState === 'visible') refresh() }
     const calendarChannel = client.channel(`calendar-${userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, refresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, refresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'classes', ...(role === 'teacher' ? { filter: `teacher_id=eq.${userId}` } : {}) }, payload => {
+        const classId = ((payload.new as { id?: string }).id ?? (payload.old as { id?: string }).id)
+        if (classId && (role === 'teacher' || classIdsForRealtime.has(classId))) refresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, payload => {
+        const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
+        if (classId && classIdsForRealtime.has(classId)) refresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, payload => {
+        const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
+        if (classId && classIdsForRealtime.has(classId)) refresh()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'class_enrollments' }, payload => {
+        const changed = (payload.new ?? payload.old) as { class_id?: string; student_id?: string }
+        if ((changed.class_id && classIdsForRealtime.has(changed.class_id)) || (role === 'student' && changed.student_id === userId)) refresh()
+      })
     if (role === 'student') {
       calendarChannel
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions', filter: `student_id=eq.${userId}` }, refresh)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, refresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions', filter: `student_id=eq.${userId}` }, payload => {
+          const assignmentId = ((payload.new as { assignment_id?: string }).assignment_id ?? (payload.old as { assignment_id?: string }).assignment_id)
+          if (assignmentId && assignmentIdsForRealtime.has(assignmentId)) refresh()
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_attempts', filter: `student_id=eq.${userId}` }, payload => {
+          const quizId = ((payload.new as { quiz_id?: string }).quiz_id ?? (payload.old as { quiz_id?: string }).quiz_id)
+          if (quizId && quizIdsForRealtime.has(quizId)) refresh()
+        })
     }
     const channel = calendarChannel.subscribe(status => { if (status === 'SUBSCRIBED') refresh() })
     window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
     refresh()
-    return () => { active = false; window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
-  }, [month, role, userId])
+    return () => { active = false; window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refreshWhenVisible); void client.removeChannel(channel) }
+  }, [month, retryToken, role, userId])
+
+  useEffect(() => {
+    if (classFilter !== 'all' && !classes.some(item => item.id === classFilter)) setClassFilter('all')
+  }, [classFilter, classes])
 
   const calendarDays = useMemo(() => {
     const firstDay = new Date(month.getFullYear(), month.getMonth(), 1)
     const start = new Date(firstDay.getFullYear(), firstDay.getMonth(), 1 - firstDay.getDay())
     return Array.from({ length: 42 }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index))
   }, [month])
+  const filteredEvents = useMemo(() => classFilter === 'all' ? events : events.filter(event => event.classId === classFilter), [events, classFilter])
   const eventsByDay = useMemo(() => {
     const grouped = new Map<string, CalendarEvent[]>()
-    for (const event of events) grouped.set(dateKey(new Date(event.at)), [...(grouped.get(dateKey(new Date(event.at))) ?? []), event])
+    for (const event of filteredEvents) grouped.set(dateKey(new Date(event.at)), [...(grouped.get(dateKey(new Date(event.at))) ?? []), event])
     return grouped
-  }, [events])
+  }, [filteredEvents])
   const currentEvents = eventsByDay.get(selectedDay) ?? []
   const moveMonth = (step: number) => {
     const next = new Date(month.getFullYear(), month.getMonth() + step, 1)
@@ -143,15 +177,16 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
 
   return <div className="page-content calendar-page">
     <div className="calendar-page-heading"><div><span className="section-kicker">YOUR CLASS SCHEDULE</span><h1>Calendar</h1><p>Keep assignment deadlines and assessment windows in view.</p></div><span className="calendar-page-mark"><CalendarDays size={21} /></span></div>
-    {error && <div className="inline-error" role="alert">{error}</div>}
+    {error && <div className="inline-error calendar-load-error" role="alert"><span>{error}</span><button type="button" className="button button-outline calendar-retry-button" onClick={() => setRetryToken(value => value + 1)}><RefreshCw size={14} />Try again</button></div>}
     <section className="calendar-panel" aria-label="Monthly class calendar">
       <div className="calendar-toolbar"><div><span className="calendar-month-caption">MONTH VIEW</span><h2>{monthLabel(month)}</h2></div><div className="calendar-controls"><button type="button" onClick={() => moveMonth(-1)} aria-label="Previous month"><ChevronLeft size={18} /></button><button type="button" className="calendar-today-button" onClick={() => { const now = new Date(); const first = new Date(now.getFullYear(), now.getMonth(), 1); setMonth(first); setSelectedDay(dateKey(now)) }}>Today</button><button type="button" onClick={() => moveMonth(1)} aria-label="Next month"><ChevronRight size={18} /></button></div></div>
+      <label className="calendar-class-filter"><span>Show schedule for</span><select aria-label="Filter calendar by class" value={classFilter} onChange={event => setClassFilter(event.target.value)}><option value="all">All classes</option>{classes.map(item => <option key={item.id} value={item.id}>{item.name}{item.section ? ` · ${item.section}` : ''}</option>)}</select><small>{filteredEvents.length} {filteredEvents.length === 1 ? 'scheduled item' : 'scheduled items'} this month</small></label>
       <div className="calendar-grid calendar-weekdays" aria-hidden="true">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day}>{day}</span>)}</div>
       <div className="calendar-grid calendar-days">{calendarDays.map(day => {
         const key = dateKey(day)
         const dayEvents = eventsByDay.get(key) ?? []
         const inMonth = day.getMonth() === month.getMonth()
-        return <button type="button" key={key} className={`calendar-day ${inMonth ? '' : 'is-outside'} ${key === selectedDay ? 'is-selected' : ''} ${key === todayKey ? 'is-today' : ''}`} onClick={() => setSelectedDay(key)} aria-pressed={key === selectedDay}>
+        return <button type="button" key={key} className={`calendar-day ${inMonth ? '' : 'is-outside'} ${key === selectedDay ? 'is-selected' : ''} ${key === todayKey ? 'is-today' : ''}`} onClick={() => { setSelectedDay(key); if (!inMonth) setMonth(new Date(day.getFullYear(), day.getMonth(), 1)) }} aria-pressed={key === selectedDay}>
           <span className="calendar-day-number">{day.getDate()}</span>
           <span className="calendar-day-events">{dayEvents.slice(0, 2).map(event => <i key={event.id} className={`calendar-dot is-${event.kind}`} title={`${event.label}: ${event.title}`} />)}{dayEvents.length > 2 && <small>+{dayEvents.length - 2}</small>}</span>
         </button>

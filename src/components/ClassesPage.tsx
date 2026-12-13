@@ -30,11 +30,15 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
   const [requests, setRequests] = useState<EnrollmentRequest[]>([])
   const [studentTab, setStudentTab] = useState<'classes' | 'requests'>(() => searchParams.get('tab') === 'requests' ? 'requests' : 'classes')
   const [joinModalOpen, setJoinModalOpen] = useState(false)
+  const [createModalOpen, setCreateModalOpen] = useState(false)
   const [editingClass, setEditingClass] = useState<ClassRow | null>(null)
   const [classEditError, setClassEditError] = useState('')
   const [classSearch, setClassSearch] = useState('')
+  const [classStatusFilter, setClassStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
   const [requestsError, setRequestsError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -62,8 +66,9 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
     const isLatest = () => sequence === loadSequence.current
-    if (!supabase) { setLoading(false); setError('Quorvia is not connected to the school workspace.'); return }
-    setError(''); setRequestsError('')
+    setRefreshing(true)
+    if (!supabase) { setLoading(false); setRefreshing(false); setLoadFailed(true); setError('Quorvia is not connected to the school workspace.'); return }
+    setRequestsError('')
     try {
       const [classResult, subjectResult, requestResult] = await Promise.all([
         supabase.from('classes').select('id,name,section,subject_id,room,enrollment_code,is_active,enrollment_requires_approval,teacher_id').order('created_at', { ascending: false }),
@@ -74,8 +79,12 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
       ])
       if (!isLatest()) return
       const failure = classResult.error || subjectResult.error
-      if (failure) setError(failure.message)
+      if (failure) { setLoadFailed(true); setError(failure.code === '42501'
+        ? 'Your account cannot load these classes. Sign in again or contact the class owner.'
+        : 'Could not load classes and subjects. Check your connection, then try again.') }
       else {
+        setLoadFailed(false)
+        setError('')
         setClasses((classResult.data ?? []) as ClassRow[]); setSubjects((subjectResult.data ?? []) as Option[])
       }
       if (profile.role === 'student') {
@@ -84,15 +93,15 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
         if (requestError) {
           const missingHistoryRpc = requestError.code === 'PGRST202' || requestError.code === '42883'
           setRequestsError(missingHistoryRpc
-            ? 'Could not load previous requests. Apply Supabase SQL step 48 to enable request history.'
-            : `Could not refresh previous requests. ${requestError.message}`)
+            ? 'Request history is not set up yet. Apply Supabase SQL steps 48 and 74, then reload this page.'
+            : 'Could not refresh previous requests. Check your connection and try again.')
         }
         else setRequests((requestData ?? []) as EnrollmentRequest[])
       } else setRequests([])
-    } catch (cause) {
-      if (isLatest()) setError(cause instanceof Error ? cause.message : 'Could not load your classes.')
+    } catch {
+      if (isLatest()) { setLoadFailed(true); setError('Could not load your classes. Check your connection, then try again.') }
     } finally {
-      if (isLatest()) setLoading(false)
+      if (isLatest()) { setLoading(false); setRefreshing(false) }
     }
   }, [profile.id, profile.role])
   useEffect(() => {
@@ -145,10 +154,15 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
         grade_level: values.grade_level || null, description: values.description || null,
         subject_id: values.subject_id || null, enrollment_requires_approval: values.enrollment_requires_approval,
       })
-      if (createError) setError(createError.message)
-      else { createForm.reset(); setNotice('Class created. Share its enrollment code with students.'); await load() }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not create this class.')
+      if (createError) {
+        if (createError.code === '23514' || createError.code === '23503') setError('Choose a subject from your own subject list, then try again.')
+        else if (createError.code === '42501') setError('Your teacher access changed. Refresh the page and try again.')
+        else if (createError.code === '23505') setError('A class code conflict prevented creation. Please try again.')
+        else setError('The class could not be created. Check your connection and try again.')
+      }
+      else { createForm.reset(); setCreateModalOpen(false); setNotice('Class created. Share its enrollment code with students.'); await load() }
+    } catch {
+      setError('The class could not be created. Check your connection and try again.')
     } finally { setBusy(false) }
   })
   const beginEditClass = (item: ClassRow) => {
@@ -221,8 +235,8 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
             ? 'Your earlier request was declined. You can request access again with this code.'
             : `Your enrollment is currently ${state.replace('_', ' ')}. Ask your teacher if you need access restored.`)
       joinForm.reset(); setJoinModalOpen(false); setStudentTab(state === 'pending' || state === 'rejected' || state === 'removed' || state === 'left' || state === 'teacher_removed' ? 'requests' : 'classes'); await load()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not join this class. Check the code and try again.')
+    } catch {
+      setError('We could not submit your join request. Your code is still here; check your connection and try again.')
     } finally { setBusy(false) }
   })
   const cancelEnrollmentRequest = async (request: EnrollmentRequest) => {
@@ -231,11 +245,15 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     try {
       const { error: cancelError } = await supabase.rpc('leave_class_enrollment', { target_class: request.class_id })
       setConfirmAction(null)
-      if (cancelError) setError(cancelError.message)
+      if (cancelError) setError(cancelError.code === '22023'
+        ? 'This request is no longer pending. Refresh your enrollment status and try again.'
+        : cancelError.code === '42501'
+          ? 'Your student access changed. Log in again and retry this action.'
+          : 'We could not cancel this request. Check your connection and try again.')
       else { setNotice(`Your request to join ${request.class_name} was canceled.`); await load() }
-    } catch (cause) {
+    } catch {
       setConfirmAction(null)
-      setError(cause instanceof Error ? cause.message : 'Could not cancel this enrollment request.')
+      setError('We could not cancel this request. Check your connection and try again.')
     } finally { setBusy(false) }
   }
   const regenerate = async (item: ClassRow) => {
@@ -244,11 +262,13 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     try {
       const { data, error: regenError } = await supabase.rpc('regenerate_class_enrollment_code', { target_class: item.id })
       setConfirmAction(null)
-      if (regenError) setError(regenError.message)
+      if (regenError) setError(regenError.code === '42501'
+        ? 'Only the assigned teacher can change this class code.'
+        : 'The class code could not be changed. Refresh the class list and try again.')
       else { setClasses(prev => prev.map(row => row.id === item.id ? { ...row, enrollment_code: data as string } : row)); setNotice('Enrollment code regenerated.') }
-    } catch (cause) {
+    } catch {
       setConfirmAction(null)
-      setError(cause instanceof Error ? cause.message : 'Could not regenerate this enrollment code.')
+      setError('The class code could not be changed. Check your connection and try again.')
     } finally { setBusy(false) }
   }
   const copyCode = async (code: string) => {
@@ -277,11 +297,15 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     try {
       const { error: leaveError } = await supabase.rpc('leave_class_enrollment', { target_class: item.id })
       setConfirmAction(null)
-      if (leaveError) setError(leaveError.message)
+      if (leaveError) setError(leaveError.code === '42501'
+        ? 'Your student access changed. Log in again and retry this action.'
+        : leaveError.code === '22023'
+          ? 'You are no longer enrolled in this class. Refresh your class list.'
+          : 'You could not leave this class. Check your connection and try again.')
       else { setNotice(`You left ${item.name}.`); await load() }
-    } catch (cause) {
+    } catch {
       setConfirmAction(null)
-      setError(cause instanceof Error ? cause.message : 'Could not leave this class.')
+      setError('You could not leave this class. Check your connection and try again.')
     } finally { setBusy(false) }
   }
   const deleteClass = async (item: ClassRow) => {
@@ -290,11 +314,13 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     try {
       const { error: deleteError } = await supabase.from('classes').delete().eq('id', item.id).eq('teacher_id', profile.id)
       setConfirmAction(null)
-      if (deleteError) setError(deleteError.message)
+      if (deleteError) setError(deleteError.code === '42501'
+        ? 'Only the teacher who owns this class can delete it.'
+        : 'The class could not be deleted. Refresh the class list and try again.')
       else { setNotice(`Class ${item.name} was deleted.`); await load() }
-    } catch (cause) {
+    } catch {
       setConfirmAction(null)
-      setError(cause instanceof Error ? cause.message : 'Could not delete this class.')
+      setError('The class could not be deleted. Check your connection and try again.')
     } finally { setBusy(false) }
   }
   const setClassActive = async (item: ClassRow, active: boolean) => {
@@ -316,14 +342,14 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     } finally { setBusy(false) }
   }
   const subjectName = (id: string | null) => subjects.find(s => s.id === id)?.name ?? 'Class workspace'
-  const searchedClasses = classes.filter(item => [item.name, subjectName(item.subject_id), item.section ?? '', item.room ?? ''].join(' ').toLowerCase().includes(classSearch.trim().toLowerCase()))
+  const searchedClasses = classes.filter(item => (classStatusFilter === 'all' || (classStatusFilter === 'active' ? item.is_active : !item.is_active)) && [item.name, subjectName(item.subject_id), item.section ?? '', item.room ?? ''].join(' ').toLowerCase().includes(classSearch.trim().toLowerCase()))
   const isTeacher = profile.role === 'teacher'
   const isStudent = profile.role === 'student'
-  return <div className="page-content"><div className="welcome-row page-title-row"><div><div className="eyebrow eyebrow-dark">{isStudent ? 'STUDENT SPACE' : 'MY TEACHING SPACE'}</div><h1>My classes</h1><p>{isStudent ? 'Your classes and learning activities in one place.' : 'Create classes for your students and manage their learning activities.'}</p></div>{isStudent ? <div className="student-class-heading-actions"><Button type="button" onClick={() => { setError(''); joinForm.reset(); joinForm.clearErrors(); setJoinModalOpen(true) }}><Plus size={15} /> Join a class</Button><Button type="button" variant="outline" onClick={() => void load()} disabled={busy}><RefreshCw size={15} /> Refresh</Button></div> : <Button variant="outline" onClick={() => void load()} disabled={busy}><RefreshCw size={15} /> Refresh</Button>}</div>{error && !joinModalOpen && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}{isStudent && <nav className="student-class-nav" aria-label="My classes sections"><button type="button" className={studentTab === 'classes' ? 'active' : ''} aria-current={studentTab === 'classes' ? 'page' : undefined} onClick={() => setStudentTab('classes')}><BookOpen size={16} /> My classes <span>{classes.length}</span></button><button type="button" className={studentTab === 'requests' ? 'active' : ''} aria-current={studentTab === 'requests' ? 'page' : undefined} onClick={() => setStudentTab('requests')}><Clock3 size={16} /> Requests <span>{requests.length}</span></button></nav>}
+  return <div className="page-content"><div className="welcome-row page-title-row"><div><div className="eyebrow eyebrow-dark">{isStudent ? 'STUDENT SPACE' : 'MY TEACHING SPACE'}</div><h1>My classes</h1><p>{isStudent ? 'Your classes and learning activities in one place.' : 'Create classes for your students and manage their learning activities.'}</p></div>{isStudent ? <div className="student-class-heading-actions"><Button type="button" onClick={() => { setError(''); joinForm.reset(); joinForm.clearErrors(); setJoinModalOpen(true) }}><Plus size={15} /> Join a class</Button><Button type="button" variant="outline" onClick={() => void load()} disabled={busy || refreshing}><RefreshCw size={15} /> Refresh</Button></div> : isTeacher ? <div className="teacher-class-heading-actions"><Button type="button" onClick={() => { setError(''); createForm.clearErrors(); setCreateModalOpen(true) }}><Plus size={15} /> Create class</Button><Button type="button" variant="outline" onClick={() => void load()} disabled={busy || refreshing}><RefreshCw size={15} /> Refresh</Button></div> : <Button variant="outline" onClick={() => void load()} disabled={busy || refreshing}><RefreshCw size={15} /> Refresh</Button>}</div>{error && !joinModalOpen && !createModalOpen && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}{isStudent && <nav className="student-class-nav" aria-label="My classes sections"><button type="button" className={studentTab === 'classes' ? 'active' : ''} aria-current={studentTab === 'classes' ? 'page' : undefined} onClick={() => setStudentTab('classes')}><BookOpen size={16} /> My classes <span>{classes.length}</span></button><button type="button" className={studentTab === 'requests' ? 'active' : ''} aria-current={studentTab === 'requests' ? 'page' : undefined} onClick={() => setStudentTab('requests')}><Clock3 size={16} /> Requests <span>{requests.length}</span></button></nav>}
     {isStudent && requestsError && <div className="inline-error" role="status">{requestsError}</div>}{isStudent && studentTab === 'requests' && !loading && requests.length === 0 && !requestsError && <div className="student-requests-empty"><span><GraduationCap size={21} /></span><div><strong>No enrollment requests yet</strong><p>When you join a class that needs approval, you can track it here.</p></div></div>}
     {isStudent && studentTab === 'requests' && requests.length > 0 && <section className="student-enrollment-requests"><header><div><span className="section-kicker">ENROLLMENT</span><h2>Enrollment status</h2></div><span>{requests.length}</span></header><div className="student-enrollment-request-list">{requests.map(request => <article id={`student-enrollment-${request.class_id}`} tabIndex={-1} className={focusRequestClassId === request.class_id ? 'student-enrollment-request-focus' : undefined} key={request.class_id}><div><strong>{request.class_name}</strong><small>Request started {new Date(request.requested_at).toLocaleDateString()}</small></div><Badge variant={request.enrollment_status === 'pending' ? 'warning' : request.enrollment_status === 'rejected' ? 'destructive' : request.enrollment_status === 'teacher_removed' ? 'outline' : 'secondary'} className={`student-enrollment-status ${request.enrollment_status}`}>{request.enrollment_status === 'pending' ? 'Awaiting teacher' : request.enrollment_status === 'rejected' ? 'Declined' : request.enrollment_status === 'teacher_removed' ? 'Removed by teacher' : request.enrollment_status === 'left' ? 'You left this class' : 'Enrollment ended'}</Badge><p>{request.enrollment_status === 'pending' ? 'Your teacher will review this request. This class will appear in My Classes after approval.' : request.enrollment_status === 'teacher_removed' ? 'Your teacher removed your class access. Contact them if you need to rejoin, then enter the class code below.' : request.enrollment_status === 'left' ? 'You left this class. Enter the class code below if you want to request access again.' : request.enrollment_status === 'removed' ? 'This class enrollment ended. Ask your teacher for the class code if you want to join again.' : 'If you still want to join, enter the class code again below to send a new request.'}</p>{request.enrollment_status === 'pending' && <Button type="button" variant="outline" size="sm" className="student-cancel-request" disabled={busy} onClick={() => setConfirmAction({ kind: 'cancel', request })}><X size={14} /> Cancel request</Button>}</article>)}</div></section>}
-    {isTeacher && <section className="panel class-create-panel"><div className="admin-heading"><div className="panel-mark"><Plus size={18} /></div><div><span className="section-kicker">TEACHER TOOLS</span><h2>Create a class</h2></div></div><form className="class-form" onSubmit={createClass}><label>Class name<Input placeholder="Biology 10" {...createForm.register('name')} />{createForm.formState.errors.name && <span className="field-error">{createForm.formState.errors.name.message}</span>}</label><label>Section<Input placeholder="Section A" {...createForm.register('section')} /></label><label>Room<Input placeholder="Room 204" {...createForm.register('room')} /></label><label>Subject<select {...createForm.register('subject_id')}><option value="">Choose a subject</option>{subjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{subjects.length === 0 && <small><Link to="/subjects">Add a subject first</Link></small>}</label><label>Grade level<Input placeholder="Grade 10" {...createForm.register('grade_level')} /></label><label className="approval-field"><input type="checkbox" {...createForm.register('enrollment_requires_approval')} /> Require approval for enrollment</label><Button disabled={busy || subjects.length === 0}><Plus size={15} /> Create class</Button></form></section>}
-    {isStudent && studentTab === 'requests' ? null : <>{classes.length > 0 && <div className="student-class-toolbar"><label><Search size={17} /><input type="search" value={classSearch} onChange={event => setClassSearch(event.target.value)} placeholder={isStudent ? "Search your classes" : "Search classes you teach"} aria-label={isStudent ? "Search your classes" : "Search classes you teach"} /></label><span>{searchedClasses.length} {searchedClasses.length === 1 ? "class" : "classes"}</span></div>}{loading ? isStudent ? <div className="student-class-skeleton-grid" role="status" aria-label="Loading your classes"><span className="sr-only">Loading your classes</span>{[0, 1, 2].map(item => <div className="student-class-skeleton-card" key={item}><Skeleton className="student-skeleton-icon" /><Skeleton className="student-skeleton-title" /><Skeleton className="student-skeleton-line" /><Skeleton className="student-skeleton-footer" /></div>)}</div> : <div className="empty-state"><div className="loading-mark" /><p>Loading your classes…</p></div> : classes.length === 0 ? <div className={`empty-state${isStudent ? ' student-no-classes' : ''}`}><div className="empty-icon"><BookOpen size={22} /></div><h2>{isStudent ? 'Your classes will show up here' : 'No classes yet'}</h2><p>{isStudent ? 'Ask your teacher for the class enrollment code, then enter it to join. If your class requires approval, you can track the request in the Requests tab.' : 'Create a subject above, then build your first class and share its enrollment code with students.'}</p>{isStudent && <Button type="button" onClick={() => { setError(''); joinForm.reset(); joinForm.clearErrors(); setJoinModalOpen(true) }}><Plus size={15} /> Enter class code</Button>}</div> : <div className="class-grid">{searchedClasses.length === 0 ? <div className="student-classes-empty"><Search size={19} /><strong>No matching classes</strong><p>Try another class name, subject, section, or room.</p><Button type="button" variant="outline" size="sm" onClick={() => setClassSearch('')}>Clear search</Button></div> : searchedClasses.map(item => <article className={`class-card${isStudent ? ' student-class-card' : ''}`} key={item.id}><div className="class-card-banner"><div className="class-subject-mark"><BookOpen size={18} /></div><Badge variant={item.is_active ? 'success' : 'secondary'} className="class-status-badge">{item.is_active ? 'Active' : 'Inactive'}</Badge></div><div className="class-card-body"><h2>{item.name}</h2><p>{[subjectName(item.subject_id), item.section && `Section ${item.section}`, item.room && `Room ${item.room}`].filter(Boolean).join(' · ')}</p><div className="class-card-meta"><span><Users size={15} /> Class</span>{isStudent ? <Badge variant="success" className="student-enrolled-pill">Enrolled</Badge> : <span className="class-code">{item.enrollment_code}</span>}</div><Link className="class-open-link" to={`/classes/${item.id}`}>Open class <BookOpen size={14} /></Link>{(isTeacher || profile.role === 'super_admin') && <div className="class-actions"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void copyCode(item.enrollment_code)}><Copy size={13} /> Copy code</Button>{isTeacher && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void shareClassInvite(item)}><Share2 size={13} /> Share invite</Button>}<Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmAction({ kind: 'regenerate', item })}><RefreshCw size={13} /> Regenerate</Button>{isTeacher && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => beginEditClass(item)}><Edit3 size={13} /> Edit details</Button>}</div>}{isTeacher && <div className="class-actions class-destructive-actions"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmAction({ kind: item.is_active ? 'archive' : 'reopen', item })}>{item.is_active ? <><Archive size={13} /> Archive class</> : <><RefreshCw size={13} /> Reopen class</>}</Button><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmAction({ kind: 'delete', item })}><Trash2 size={13} /> Delete class</Button></div>}{isStudent && <div className="class-actions"><Button type="button" variant="ghost" size="sm" className="student-leave-class-button" disabled={busy} onClick={() => setConfirmAction({ kind: 'leave', item })}><LogOut size={14} /> Leave class</Button></div>}</div></article>)}</div>}</>}
+    {isTeacher && <Dialog open={createModalOpen} onOpenChange={open => { if (!busy) setCreateModalOpen(open) }} className="student-join-modal class-create-modal" closeOnBackdrop={!busy} ariaLabelledBy="teacher-create-class-title"><button type="button" className="student-join-close" aria-label="Close create class dialog" disabled={busy} onClick={() => setCreateModalOpen(false)}><X size={19} /></button><span className="student-join-icon"><Plus size={20} /></span><span className="section-kicker">TEACHER TOOLS</span><h2 id="teacher-create-class-title">Create a class</h2><p>Set up a class for your students. You can share its enrollment code after creating it.</p>{error && <div className="inline-error" role="alert">{error}</div>}{subjects.length === 0 && <div className="class-create-subject-note">Add a subject before creating a class. <Link to="/subjects" onClick={() => setCreateModalOpen(false)}>Open Subjects <ArrowRight size={13} /></Link></div>}<form className="class-form" onSubmit={createClass}><label>Class name<Input placeholder="Biology 10" {...createForm.register('name')} />{createForm.formState.errors.name && <span className="field-error">{createForm.formState.errors.name.message}</span>}</label><label>Section<Input placeholder="Section A" {...createForm.register('section')} /></label><label>Room<Input placeholder="Room 204" {...createForm.register('room')} /></label><label>Subject<select {...createForm.register('subject_id')}><option value="">Choose a subject</option>{subjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{subjects.length === 0 && <small><Link to="/subjects" onClick={() => setCreateModalOpen(false)}>Add a subject first</Link></small>}</label><label>Grade level<Input placeholder="Grade 10" {...createForm.register('grade_level')} /></label><label className="approval-field"><input type="checkbox" {...createForm.register('enrollment_requires_approval')} /> Require approval for enrollment</label><div className="class-create-submit"><Button disabled={busy || subjects.length === 0}><Plus size={15} /> {busy ? 'Creating class...' : 'Create class'}</Button></div></form></Dialog>}
+    {isStudent && studentTab === 'requests' ? null : <>{classes.length > 0 && <div className="student-class-toolbar"><label><Search size={17} /><input type="search" value={classSearch} onChange={event => setClassSearch(event.target.value)} placeholder={isStudent ? "Search your classes" : "Search classes you teach"} aria-label={isStudent ? "Search your classes" : "Search classes you teach"} /></label><select className="class-status-filter" aria-label="Filter classes by status" value={classStatusFilter} onChange={event => setClassStatusFilter(event.target.value as typeof classStatusFilter)}><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">{isStudent ? "Inactive" : "Archived"}</option></select><span>{searchedClasses.length} {searchedClasses.length === 1 ? "class" : "classes"}</span></div>}{loading ? isStudent ? <div className="student-class-skeleton-grid" role="status" aria-label="Loading your classes"><span className="sr-only">Loading your classes</span>{[0, 1, 2].map(item => <div className="student-class-skeleton-card" key={item}><Skeleton className="student-skeleton-icon" /><Skeleton className="student-skeleton-title" /><Skeleton className="student-skeleton-line" /><Skeleton className="student-skeleton-footer" /></div>)}</div> : <div className="empty-state"><div className="loading-mark" /><p>Loading your classes…</p></div> : classes.length === 0 ? <div className={`empty-state${isStudent ? ' student-no-classes' : ''}`}><div className="empty-icon"><BookOpen size={22} /></div><h2>{isStudent ? 'Your classes will show up here' : 'No classes yet'}</h2><p>{isStudent ? 'Ask your teacher for the class enrollment code, then enter it to join. If your class requires approval, you can track the request in the Requests tab.' : 'Create your first class and share its enrollment code with students.'}</p>{isStudent && <Button type="button" onClick={() => { setError(''); joinForm.reset(); joinForm.clearErrors(); setJoinModalOpen(true) }}><Plus size={15} /> Enter class code</Button>}</div> : <div className="class-grid">{searchedClasses.length === 0 ? <div className="student-classes-empty"><Search size={19} /><strong>No matching classes</strong><p>Try another search or status, or clear filters.</p><Button type="button" variant="outline" size="sm" onClick={() => { setClassSearch(''); setClassStatusFilter('all') }}>Clear filters</Button></div> : searchedClasses.map(item => <article className={`class-card${isStudent ? ' student-class-card' : ''}`} key={item.id}><div className="class-card-banner"><div className="class-subject-mark"><BookOpen size={18} /></div><Badge variant={item.is_active ? 'success' : 'secondary'} className="class-status-badge">{item.is_active ? 'Active' : 'Inactive'}</Badge></div><div className="class-card-body"><h2>{item.name}</h2><p>{[subjectName(item.subject_id), item.section && `Section ${item.section}`, item.room && `Room ${item.room}`].filter(Boolean).join(' · ')}</p><div className="class-card-meta"><span><Users size={15} /> Class</span>{isStudent ? <Badge variant="success" className="student-enrolled-pill">Enrolled</Badge> : <span className="class-code">{item.enrollment_code}</span>}</div><Link className="class-open-link" to={`/classes/${item.id}`}>Open class <BookOpen size={14} /></Link>{(isTeacher || profile.role === 'super_admin') && <div className="class-actions"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void copyCode(item.enrollment_code)}><Copy size={13} /> Copy code</Button>{isTeacher && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void shareClassInvite(item)}><Share2 size={13} /> Share invite</Button>}<Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmAction({ kind: 'regenerate', item })}><RefreshCw size={13} /> Regenerate</Button>{isTeacher && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => beginEditClass(item)}><Edit3 size={13} /> Edit details</Button>}</div>}{isTeacher && <div className="class-actions class-destructive-actions"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setConfirmAction({ kind: item.is_active ? 'archive' : 'reopen', item })}>{item.is_active ? <><Archive size={13} /> Archive class</> : <><RefreshCw size={13} /> Reopen class</>}</Button><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmAction({ kind: 'delete', item })}><Trash2 size={13} /> Delete class</Button></div>}{isStudent && <div className="class-actions"><Button type="button" variant="ghost" size="sm" className="student-leave-class-button" disabled={busy} onClick={() => setConfirmAction({ kind: 'leave', item })}><LogOut size={14} /> Leave class</Button></div>}</div></article>)}</div>}</>}
     <Dialog open={Boolean(editingClass)} onOpenChange={open => { if (!open && !busy) setEditingClass(null) }} className="student-join-modal class-edit-modal" closeOnBackdrop={!busy} ariaLabelledBy="class-edit-title">
       <button type="button" className="student-join-close" aria-label="Close edit class dialog" disabled={busy} onClick={() => setEditingClass(null)}><X size={19} /></button>
       <span className="student-join-icon"><Edit3 size={20} /></span><span className="section-kicker">CLASS DETAILS</span><h2 id="class-edit-title">Edit class</h2><p>Update the class name, section, or room. Students will see the changes in their class list.</p>
@@ -339,7 +365,7 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     </Dialog>    <Dialog open={joinModalOpen && isStudent} onOpenChange={setJoinModalOpen} className="student-join-modal" closeOnBackdrop={!busy} ariaLabelledBy="student-join-title">
       <button type="button" className="student-join-close" aria-label="Close join class dialog" disabled={busy} onClick={() => setJoinModalOpen(false)}><X size={19} /></button>
       <span className="student-join-icon"><Users size={20} /></span><span className="section-kicker">CLASS ENROLLMENT</span><h2 id="student-join-title">Join a class</h2><p>Enter the enrollment code your teacher shared with you.</p>
-      {error && <div className="inline-error" role="alert">{error}</div>}
+      {error && <div className="classroom-load-error" role="alert"><span>{error}</span>{loadFailed && <Button type="button" variant="outline" size="sm" disabled={refreshing} onClick={() => void load()}><RefreshCw size={14} />{refreshing ? 'Refreshing…' : 'Try again'}</Button>}</div>}
       <form className="join-form student-join-modal-form" onSubmit={joinClass}><Label>Class enrollment code<Input placeholder="QUOR-8X29K" autoCapitalize="characters" autoComplete="off" {...joinForm.register('code')} />{joinForm.formState.errors.code && <span className="field-error">{joinForm.formState.errors.code.message}</span>}</Label><Button disabled={busy}>{busy ? 'Joining…' : 'Join class'} <ArrowRight size={15} /></Button></form>
     </Dialog>{confirmAction && <div className="class-confirm-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setConfirmAction(null) }}><section className="class-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="class-confirm-title"><span className="section-kicker">PLEASE CONFIRM</span><h2 id="class-confirm-title">{confirmAction.kind === 'delete' ? 'Delete this class?' : confirmAction.kind === 'cancel' ? 'Cancel join request?' : confirmAction.kind === 'archive' ? 'Archive this class?' : confirmAction.kind === 'reopen' ? 'Reopen this class?' : confirmAction.kind === 'regenerate' ? 'Change the enrollment code?' : 'Leave this class?'}</h2><p>{confirmAction.kind === 'delete' ? <>Permanently delete <strong>{confirmAction.item.name}</strong>? Its classwork, submissions, quizzes, attendance, and grade records will also be deleted. This cannot be undone.</> : confirmAction.kind === 'cancel' ? <>Cancel your request to join <strong>{confirmAction.request.class_name}</strong>? You can request to join again with the class code.</> : confirmAction.kind === 'archive' ? <>Archive <strong>{confirmAction.item.name}</strong>? Students will lose access and its code will stop accepting new joins. Classwork, attendance, and grade records will be kept.</> : confirmAction.kind === 'reopen' ? <>Reopen <strong>{confirmAction.item.name}</strong>? Enrolled students will regain access, and new students can join according to the approval setting.</> : confirmAction.kind === 'regenerate' ? <>Create a new code for <strong>{confirmAction.item.name}</strong>? The current code will stop working immediately. Students already enrolled will keep access.</> : <>Leave <strong>{confirmAction.item.name}</strong>? You will lose access until you join again using the class code.</>}</p><div className="class-confirm-actions"><Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmAction(null)}>Cancel</Button><Button type="button" className="class-confirm-destructive" disabled={busy} onClick={() => confirmAction.kind === 'delete' ? void deleteClass(confirmAction.item) : confirmAction.kind === 'cancel' ? void cancelEnrollmentRequest(confirmAction.request) : confirmAction.kind === 'archive' || confirmAction.kind === 'reopen' ? void setClassActive(confirmAction.item, confirmAction.kind === 'reopen') : confirmAction.kind === 'regenerate' ? void regenerate(confirmAction.item) : void leaveClass(confirmAction.item)}>{busy ? 'Working…' : confirmAction.kind === 'delete' ? 'Delete class' : confirmAction.kind === 'cancel' ? 'Cancel request' : confirmAction.kind === 'archive' ? 'Archive class' : confirmAction.kind === 'reopen' ? 'Reopen class' : confirmAction.kind === 'regenerate' ? 'Change code' : 'Leave class'}</Button></div></section></div>}</div>
 }

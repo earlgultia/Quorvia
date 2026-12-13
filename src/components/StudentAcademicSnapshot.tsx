@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Award, BookOpenCheck, ClipboardCheck, TrendingUp } from 'lucide-react'
+import { ArrowRight, Award, BookOpenCheck, ClipboardCheck, RefreshCw, TrendingUp } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
@@ -28,6 +28,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [returnedError, setReturnedError] = useState('')
+  const [retryVersion, setRetryVersion] = useState(0)
 
   useEffect(() => {
     const client = supabase
@@ -121,7 +122,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
     window.addEventListener('focus', refresh)
     refresh()
     return () => { active = false; window.clearTimeout(retryTimer); window.removeEventListener('focus', refresh); void client.removeChannel(channel) }
-  }, [userId])
+  }, [userId, retryVersion])
 
   const latestByClass = useMemo(() => {
     const grouped = new Map<string, GradeRecord[]>()
@@ -139,9 +140,9 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
 
   return <section className="student-academic-snapshot">
     <header className="student-snapshot-heading"><div><span className="section-kicker">ACADEMIC PROGRESS</span><h2>Your grade snapshot</h2><p>Latest published overall result for each class.</p></div><Link to="/reports" className="student-snapshot-link">Full records <ArrowRight size={15} /></Link></header>
-    {error && hasGradeSnapshot && <div className="student-snapshot-message student-snapshot-error" role="status">Couldn’t refresh your grade summary. Showing your last loaded results.</div>}
+    {error && hasGradeSnapshot && <div className="student-snapshot-message student-snapshot-error" role="status"><span>Couldn’t refresh your grade summary. Showing your last loaded results.</span><button type="button" onClick={() => setRetryVersion(version => version + 1)}><RefreshCw size={13} /> Retry</button></div>}
     {loading && !hasGradeSnapshot ? <div className="student-snapshot-loading"><span className="loading-mark" />Loading your grades…</div>
-      : !hasGradeSnapshot && error ? <div className="student-snapshot-message student-snapshot-error">Couldn’t load your grade summary. {error.includes('get_student_academic_records') ? 'Apply SQL step 24 to enable academic records.' : 'Please try again later.'}</div>
+      : !hasGradeSnapshot && error ? <div className="student-snapshot-message student-snapshot-error"><span>Couldn’t load your grade summary. {error.includes('get_student_academic_records') ? 'Apply SQL step 24 to enable academic records.' : 'Please try again later.'}</span><button type="button" onClick={() => setRetryVersion(version => version + 1)}><RefreshCw size={13} /> Retry</button></div>
         : latestByClass.length === 0 ? <div className="student-snapshot-message"><span className="student-snapshot-empty-icon"><BookOpenCheck size={19} /></span><div><strong>No published grades yet</strong><p>Your class results will appear here after your teacher publishes them.</p></div><Link to="/classes">View classes <ArrowRight size={14} /></Link></div>
           : <>
             <div className="student-snapshot-stats"><article><span><TrendingUp size={14} /> CLASS AVERAGE</span><strong>{average?.toFixed(1)}%</strong><small>Across {latestByClass.length} {latestByClass.length === 1 ? 'class' : 'classes'}</small></article><article><span><Award size={14} /> PASSING RESULTS</span><strong>{passing}<small> / {latestByClass.length}</small></strong><small>Latest published class grades</small></article><article><span><BookOpenCheck size={14} /> MOST RECENT</span><strong className="student-snapshot-date">{latestDate ? new Date(latestDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'}</strong><small>{latestDate ? new Date(latestDate).toLocaleDateString(undefined, { year: 'numeric' }) : 'No publication date'}</small></article></div>
@@ -151,7 +152,7 @@ export function StudentAcademicSnapshot({ userId }: { userId: string }) {
             </Link>)}</div>
             {latestByClass.length > 4 && <Link to="/reports" className="student-snapshot-more">See all {latestByClass.length} class results <ArrowRight size={14} /></Link>}
           </>}
-    {!loading && returnedError && <div className="student-snapshot-message student-snapshot-error" role={hasReturnedSnapshot ? 'status' : 'alert'}>{hasReturnedSnapshot ? 'Couldn’t refresh returned assignment grades. Showing the last loaded results.' : 'Couldn’t load returned assignment grades. Please try again later.'}</div>}
+    {!loading && returnedError && <div className="student-snapshot-message student-snapshot-error" role={hasReturnedSnapshot ? 'status' : 'alert'}><span>{hasReturnedSnapshot ? 'Couldn’t refresh returned assignment grades. Showing the last loaded results.' : 'Couldn’t load returned assignment grades. Please try again later.'}</span><button type="button" onClick={() => setRetryVersion(version => version + 1)}><RefreshCw size={13} /> Retry</button></div>}
     {!loading && returnedWork.length > 0 && <div className="student-returned-work"><header><div><span className="section-kicker">ASSIGNMENT FEEDBACK</span><h3>Recently returned</h3></div><span>{returnedWork.length} {returnedWork.length === 1 ? 'result' : 'results'}</span></header><div className="student-returned-work-list">{returnedWork.map(work => <Link key={work.id} to={`/classes/${work.class_id}?tab=classwork&focus=assignment-return&submission=${encodeURIComponent(work.id)}`} className="student-returned-work-row"><span className="student-returned-work-icon"><ClipboardCheck size={16} /></span><span className="student-returned-work-copy"><strong>{work.title}</strong><small>{work.class_name} · Returned {new Date(work.returned_at).toLocaleDateString()}</small></span><span className="student-returned-work-score">{work.score ?? '—'}<small> / {work.max_points}</small></span><ArrowRight className="student-snapshot-arrow" size={15} /></Link>)}</div></div>}
   </section>
 }
