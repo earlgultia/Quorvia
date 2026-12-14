@@ -2,6 +2,7 @@
 
 ## Current state
 
+- [ ] Student Attendance and Grades on 320px/360px/390px Android/iOS: verify session title/status/date, checked-in/closed messages, code and QR actions, published grade badge, both breakdown labels/values, and publication date for wrapping and overlap.
 - [ ] Teacher Class Reports at 320px, 420px, 640px, 800px, 1050px and desktop/print: verify attendance/grade cards expose all labels, no horizontal pan is needed below the breakpoint, and printed reports keep the table layout.
 - [ ] Gradebook at 320px, 420px, 760px, 900px, 1050px, and 1051px: verify card/table breakpoint, score labels, pending/provisional details, weight inputs, Export CSV, and Compute/Publish controls without horizontal clipping or overlap.
 - [ ] Classroom Stream for student and teacher at 320px, 360px, 390px, tablet and desktop: inspect long announcements/comments, author/timestamp metadata, type/topic badges, and send-comment control for readability and overlap.
