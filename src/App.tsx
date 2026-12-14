@@ -6,7 +6,6 @@ import { supabase, supabaseConfigured } from './lib/supabase'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
 import './styles.css'
-import './styles-exam.css'
 
 const AuthScreen = lazy(() => import('./components/AuthScreen').then(module => ({ default: module.AuthScreen })))
 const LandingPage = lazy(() => import('./components/LandingPage').then(module => ({ default: module.LandingPage })))
@@ -59,10 +58,6 @@ function preloadWorkspaceRoute(path: string, role: Profile['role']) {
     '/classes': () => Promise.all([
       import('./components/ClassesPage'),
       import('./components/ClassroomPage'),
-      import('./components/ClassworkPanel'),
-      import('./components/AttendancePanel'),
-      import('./components/GradebookPanel'),
-      import('./components/PeoplePanel'),
     ]),
     '/calendar': () => import('./components/CalendarPage'),
     '/subjects': () => import('./components/TeacherSubjectsPage'),
@@ -78,15 +73,6 @@ function preloadWorkspaceRoute(path: string, role: Profile['role']) {
       : () => import('./components/AcademicRecordsPage')
   }
   void preloads[path]?.().catch(() => undefined)
-}
-
-function preloadPrimaryRoutes(role: Profile['role']) {
-  const paths = role === 'student'
-    ? ['/', '/classes', '/calendar', '/reports', '/take-exam']
-    : role === 'teacher'
-      ? ['/', '/classes', '/calendar', '/reports', '/subjects']
-      : ['/admin/users', '/admin/audit']
-  paths.forEach(path => preloadWorkspaceRoute(path, role))
 }
 
 export function App() {
@@ -115,22 +101,6 @@ export function App() {
       window.removeEventListener('offline', updateNetworkStatus)
     }
   }, [])
-
-  useEffect(() => {
-    if (!profile) return
-    let timer: number | undefined
-    let idleId: number | undefined
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number
-      cancelIdleCallback?: (handle: number) => void
-    }
-    if (idleWindow.requestIdleCallback) idleId = idleWindow.requestIdleCallback(() => preloadPrimaryRoutes(profile.role), { timeout: 900 })
-    else timer = window.setTimeout(() => preloadPrimaryRoutes(profile.role), 450)
-    return () => {
-      if (timer !== undefined) window.clearTimeout(timer)
-      if (idleId !== undefined) idleWindow.cancelIdleCallback?.(idleId)
-    }
-  }, [profile?.id, profile?.role])
 
   useEffect(() => {
     const client = supabase

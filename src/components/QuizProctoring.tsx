@@ -15,6 +15,9 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
 }) {
   const [status, setStatus] = useState(mode === 'student' ? 'Connecting securely to your teacher…' : 'Waiting for the student camera…')
   const [connected, setConnected] = useState(false)
+  const [connectionFailed, setConnectionFailed] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const [retryKey, setRetryKey] = useState(0)
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
   const [teacherAudioEnabled, setTeacherAudioEnabled] = useState(false)
   const [latestFlag, setLatestFlag] = useState('')
@@ -22,6 +25,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
   const sendSignalRef = useRef<((kind: Signal['kind'], payload: Signal['payload']) => Promise<void>) | null>(null)
   const seenSignals = useRef(new Set<string>())
   const onFlagRef = useRef(onFlag)
+  const suppressEndForRetry = useRef(false)
+  const retryLiveConnection = () => { suppressEndForRetry.current = true; setRetrying(true); setRetryKey(value => value + 1) }
   useEffect(() => { onFlagRef.current = onFlag }, [onFlag])
 
   useEffect(() => {
@@ -30,6 +35,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
     const client = supabase
     let alive = true
     let room: Room | null = null
+    setConnectionFailed(false)
+    setRetrying(false)
     let mediaWaitTimer: number | undefined
     const localTrackListeners: Array<{ track: MediaStreamTrack; type: 'mute' | 'unmute' | 'ended'; handler: EventListener }> = []
     const incomingMedia = { audio: false, video: false }
@@ -148,11 +155,11 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
         const context = (error as { context?: unknown } | null)?.context
         const response = typeof Response !== 'undefined' && context instanceof Response ? await context.clone().json().catch(() => null) as { error?: unknown } | null : null
         const message = typeof response?.error === 'string' ? response.error : error?.message ?? 'The assessment room could not be opened.'
-        if (alive) setStatus(`Live camera and microphone could not connect. ${message}`)
+        if (alive) { setStatus(`Live camera and microphone could not connect. ${message}`); setConnectionFailed(true) }
         return
       }
       const connection = data as { token?: string; serverUrl?: string }
-      if (!connection.token || !connection.serverUrl) { if (alive) setStatus('The assessment room returned an incomplete connection. Redeploy class-live-call and retry.'); return }
+      if (!connection.token || !connection.serverUrl) { if (alive) { setStatus('The assessment room returned an incomplete connection. Redeploy class-live-call and retry.'); setConnectionFailed(true) }; return }
       const liveRoom = new Room({ adaptiveStream: true, dynacast: true })
       room = liveRoom
       const handleTrackSubscribed = (track: import('livekit-client').RemoteTrack, publication: import('livekit-client').RemoteTrackPublication) => {
@@ -192,7 +199,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
           else setConnected(false)
         }
         if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting) setStatus('Live monitoring connection interrupted. Reconnecting…')
-        if (state === ConnectionState.Disconnected) { setConnected(false); setStatus('Live monitoring disconnected. Reopen the assessment view to retry.') }
+        if (state === ConnectionState.Disconnected) { setConnected(false); setConnectionFailed(true); setStatus('Live monitoring disconnected. Reconnect to restore the live view.') }
       })
       liveRoom.on(RoomEvent.ParticipantConnected, participant => {
         if (mode === 'student' && alive) setStatus(`${participant.name || 'Your teacher'} opened the live camera and microphone view.`)
@@ -217,7 +224,8 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
     void connectLiveKit()
     const pollSignals = window.setInterval(() => { if (document.visibilityState === 'visible') void loadPendingSignals() }, 2500)
     return () => {
-      if (mode === 'teacher') void send('end', {})
+      if (mode === 'teacher' && !suppressEndForRetry.current) void send('end', {})
+      suppressEndForRetry.current = false
       alive = false
       window.clearInterval(pollSignals)
       if (mediaWaitTimer !== undefined) window.clearTimeout(mediaWaitTimer)
@@ -228,7 +236,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
       if (room) void room.disconnect()
       remoteTracks.clear()
     }
-  }, [attemptId, mode, peerId, stream, userId])
+  }, [attemptId, mode, peerId, retryKey, stream, userId])
 
   const toggleTeacherAudio = () => {
     const video = videoRef.current
@@ -341,6 +349,7 @@ export function QuizProctoring({ mode, attemptId, userId, peerId, stream, onFlag
   return <div className={`quiz-proctor-panel ${mode === 'teacher' ? 'is-teacher' : 'is-student'}`}>
     <div className="quiz-proctor-preview"><video ref={videoRef} autoPlay playsInline controls={mode === 'teacher'} muted={mode === 'student' || !teacherAudioEnabled} /><div className="quiz-proctor-status"><span className={connected ? 'is-live' : ''}><Radio size={13} /> {status}</span></div></div>
     <div className="quiz-proctor-label"><span>{mode === 'student' ? 'Your camera preview' : 'Student live view'}</span><span><Camera size={13} /> Camera <Mic size={13} /> Microphone</span></div>
+    {connectionFailed && <button type="button" className="quiz-proctor-retry-button" onClick={retryLiveConnection} disabled={retrying}>{retrying ? 'Reconnecting...' : 'Reconnect live view'}</button>}
     {mode === 'teacher' && remoteStream && <button type="button" className="quiz-proctor-audio-button" onClick={toggleTeacherAudio}>{teacherAudioEnabled ? <Mic size={14} /> : <MicOff size={14} />}{teacherAudioEnabled ? 'Mute student audio' : 'Enable student audio'}</button>}
     {mode === 'teacher' && !remoteStream && <p className="quiz-proctor-help"><ShieldAlert size={14} /> Live video depends on the student allowing camera and microphone access and the network allowing WebRTC. This session is not recorded.</p>}
     {mode === 'teacher' && latestFlag && <p className="quiz-proctor-flag" role="status"><ShieldAlert size={14} /> {latestFlag}</p>}

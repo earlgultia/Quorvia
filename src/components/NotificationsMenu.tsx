@@ -130,6 +130,16 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     }
   }, [role, userId])
 
+  const retryScheduledSync = () => {
+    if (loading || role !== 'student') return
+    dueAssignmentSyncAvailable.current = true
+    dueAssessmentSyncAvailable.current = true
+    dueClassPostSyncAvailable.current = true
+    lastDueSyncAt.current = 0
+    setSyncNotice('')
+    void load(true)
+  }
+
   const loadOlder = useCallback(async () => {
     if (!supabase || !hasMore || loadingOlder) return
     const cursor = items[items.length - 1]
@@ -349,7 +359,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
       <header className="notifications-heading"><div><strong>Notifications</strong><span>{unread ? `${unread} unread` : 'You’re all caught up'}</span></div>
         {unread > 0 && <button className="notifications-read-all" onClick={() => void markAllRead()}><CheckCheck size={15} />Read all</button>}
       </header>
-      {syncNotice && <p className="notifications-sync-notice" role="status">{syncNotice}</p>}
+      {syncNotice && <p className="notifications-sync-notice" role="status"><span>{syncNotice}</span><button type="button" disabled={loading} onClick={retryScheduledSync}>Retry</button></p>}
       {actionError && <p className="notifications-sync-notice" role="alert">{actionError}</p>}
       <div className="notifications-list">
         {loadError ? <div className="notifications-empty"><span className="notifications-empty-icon"><Bell size={19} /></span><strong>Could not load notifications</strong><span>{loadError}</span><button className="notifications-read-all" onClick={() => void load(true)}>Try again</button></div>

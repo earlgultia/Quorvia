@@ -29,6 +29,9 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
     const end = new Date(month.getFullYear(), month.getMonth() + 1, 0, 23, 59, 59, 999)
     setLoading(true)
     setError('')
+    // Do not leave the previous month's event dots visible while this month loads.
+    // If the request fails, stale deadlines could otherwise look like this month's schedule.
+    setEvents([])
     let refreshing = false
     let refreshQueued = false
     let classIdsForRealtime = new Set<string>()

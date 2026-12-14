@@ -227,7 +227,12 @@ export function ClassroomPage({ userId, role }: Props) {
     let releaseTimer: number | undefined
     const checkNextRelease = async () => {
       const { data, error: releaseError } = await client.rpc('get_next_class_post_release', { target_class: classId })
-      if (!active || releaseError) return
+      if (!active) return
+      if (releaseError) {
+        setError('Scheduled class posts could not refresh. Confirm Supabase SQL step 90 and your connection; Quorvia will retry automatically.')
+        return
+      }
+      setError(current => current.startsWith('Scheduled class posts could not refresh.') ? '' : current)
       if (releaseTimer !== undefined) window.clearTimeout(releaseTimer)
       releaseTimer = undefined
       if (typeof data !== 'string') return

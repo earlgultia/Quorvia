@@ -62,9 +62,14 @@ function ClassroomActions({ canEnd, onEnd, ending, expanded, onToggleExpanded }:
         if (message.kind === 'reaction' && message.emoji) addReaction(identity, name, message.emoji)
       } catch { /* ignore unrelated data messages */ }
     }
+    const participantLeft = (participant: import('livekit-client').RemoteParticipant) => {
+      setRaisedHands(current => current.filter(person => person.identity !== participant.identity))
+    }
     room.on(RoomEvent.DataReceived, receive)
+    room.on(RoomEvent.ParticipantDisconnected, participantLeft)
     return () => {
       room.off(RoomEvent.DataReceived, receive)
+      room.off(RoomEvent.ParticipantDisconnected, participantLeft)
       reactionTimers.current.forEach(timer => window.clearTimeout(timer))
       reactionTimers.current.clear()
     }

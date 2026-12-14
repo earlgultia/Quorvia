@@ -458,3 +458,20 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Added the step 91 invitation-code authorization check to the teacher pilot guide, including role and cross-teacher isolation checks.
 - [x] Extended the read-only step 77 preflight to verify the step 91 class-code RPC includes owner-teacher scoping and the Super Admin branch, alongside its grants.
 - [x] Student class-code joins now report invalid-code and rate-limit outcomes explicitly; SQL step 92 applies an account-scoped cooldown after repeated invalid guesses and keeps throttle state inaccessible to client roles.
+- [x] Teacher quiz continuation-code rendering now uses the issued code string and safe copy helper; the production TypeScript/Vite build passes.
+- [x] Split the deferred LiveKit UI and client packages into separate cacheable chunks; production build reduced the largest chunk from 751 KB to 621 KB, though Vite still reports the client chunk above 500 KB.
+- [x] Quiz/exam-only responsive styles now load with the lazy Classwork or Take Exam route instead of the initial app shell, reducing the initial CSS from 476.77 KB to 462.95 KB (gzip 83.21 KB to 80.71 KB).
+- [x] Assignment file-draft uploads are serialized per assignment; replacing a file preserves the prior uploaded file until the replacement saves, and failed uploads retain newer text/link edits.
+- [x] Assignment response-draft status now distinguishes an active file upload from text/link autosaving.
+- [x] Students can retry a failed assignment draft save directly, and the status text distinguishes an active file upload from autosaving.
+- [x] Assignment refresh now preserves newer local drafts and drafts with an active/failed save, preventing a stale server response from replacing recently typed student work.
+- [x] Repaired corrupted loading/retry/status text and modal close labels in the student/teacher assignment classwork UI.
+- [x] Repaired corrupted loading, exam-code, missed-request, and class-detail labels in the student Take Exam flow.
+- [x] Repaired corrupted loading, saving, code-verification, lockout, and modal close labels throughout teacher/student quiz and exam flows.
+- [x] Quiz takers can retry failed automatic answer saves directly; offline feedback keeps pending answers visible and a retry action becomes available when online.
+- [x] Teacher exam lock review now shows continuation-code expiry and exposes a replacement action after the 30-minute window.
+- [x] Students can restart a failed exam monitoring connection in place while retaining the active attempt and answers.
+- [x] Student classroom streams now explain when scheduled-post timing checks fail and continue retrying automatically; publish-time row security still prevents early post visibility.
+- [x] Students can retry scheduled notification catch-up after applying a missing SQL step, without reloading the workspace.
+- [x] Live-class raised-hand indicators now clear when a participant disconnects, avoiding stale names in the room interaction bar.
+- [x] Calendar month changes clear the previous month's event markers while new schedule data loads, so stale deadlines cannot be mistaken for the selected month if a request fails.

@@ -12,7 +12,10 @@ export default defineConfig({
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor'
           if (/\/node_modules\/(react-router|react-router-dom|@remix-run\/router)\//.test(id)) return 'router-vendor'
           if (id.includes('/node_modules/@supabase/')) return 'supabase-vendor'
-          if (id.includes('/node_modules/@livekit/') || id.includes('/node_modules/livekit-client/')) return 'livekit-vendor'
+          if (id.includes('/node_modules/@livekit/components-react/')) return 'livekit-components'
+          if (id.includes('/node_modules/@livekit/components-core/')) return 'livekit-core'
+          if (id.includes('/node_modules/@livekit/components-styles/')) return 'livekit-styles'
+          if (id.includes('/node_modules/livekit-client/') || id.includes('/node_modules/@livekit/protocol/') || id.includes('/node_modules/@livekit/mutex/')) return 'livekit-client'
           if (id.includes('/node_modules/lucide-react/')) return 'icons-vendor'
         },
       },
