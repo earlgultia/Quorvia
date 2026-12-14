@@ -1376,6 +1376,15 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
   .student-published-breakdown{grid-template-columns:minmax(0,1fr)}
 }
 
+/* Keep student Attendance/Grades descriptions full-width above their mobile action rows. */
+@media(max-width:760px){
+  .attendance-panel>.classwork-header,.gradebook-panel>.classwork-header{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:11px;width:100%;min-width:0}
+  .attendance-panel>.classwork-header>div:first-child,.gradebook-panel>.classwork-header>div:first-child{width:100%;min-width:0}
+  .attendance-panel>.classwork-header p,.gradebook-panel>.classwork-header p{max-width:48ch;margin:0;font-size:13px;line-height:1.55;white-space:normal;word-break:normal;overflow-wrap:break-word}
+  .attendance-panel .attendance-header-actions,.gradebook-panel .gradebook-header-actions{display:flex;align-items:center;justify-content:space-between;gap:9px;width:100%;min-width:0}
+  .attendance-panel .attendance-header-actions>.button,.gradebook-panel .gradebook-header-actions>.button{flex:0 1 auto;min-width:92px;min-height:44px;white-space:normal;line-height:1.3}
+}
+
 /* Classroom roster turns into clear member cards on small screens. */
 .people-row,.people-name,.people-request-copy{min-width:0}
 .people-name strong,.people-name span,.people-student-id{overflow-wrap:anywhere}

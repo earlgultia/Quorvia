@@ -1,5 +1,6 @@
 # Development progress
 
+- [x] Fixed broken student Attendance/Grades mobile descriptions: their headers now stack descriptions above full-width action rows, removing the narrow flex squeeze and allowing normal readable wrapping (no SQL change).
 - [x] Student Attendance and Grades mobile cards now use readable session/status labels and grade breakdown text; check-in and QR actions stack with clear spacing, dates and long values wrap inside cards (no SQL change).
 - [x] Teacher Class Reports now switches attendance and published-grade rows to labeled cards below 1050px, avoiding wide horizontal table scrolling on phones/tablets while retaining the wide printable report layout (no SQL change).
 - [x] Gradebook now switches from the wide score table to labeled student cards below 1050px, avoiding cramped laptop/tablet columns; calculation inputs, toolbar buttons, and status details have larger readable targets (no SQL change).
