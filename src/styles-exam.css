@@ -6,3 +6,41 @@
 
 .quiz-lockout-overlay>section{position:relative}.quiz-lockout-close{position:absolute;top:14px;right:14px;display:grid;place-items:center;width:38px;height:38px;border:1px solid #eadce2;border-radius:50%;background:#fff;color:#6d5962;cursor:pointer}.quiz-lockout-close:hover{background:#fbf2f5;color:#791f3d}.quiz-lockout-close:focus-visible{outline:3px solid #a83e6333;outline-offset:2px}
 .take-exam-header-actions{display:flex;align-items:center;gap:8px;flex:none}.take-exam-header-actions>.button{min-height:42px}.take-exam-empty-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin-left:auto;padding:8px 11px;border:1px solid #ead6dd;border-radius:9px;background:#fff;color:#791f3d;font-size:11px;font-weight:750;white-space:nowrap}.take-exam-empty-link:hover{background:#f8edf1}@media(max-width:640px){.take-exam-header-actions{width:100%}.take-exam-header-actions>.button{width:100%;min-height:44px;justify-content:center}.take-exam-empty{align-items:flex-start;flex-wrap:wrap}.take-exam-empty-link{width:100%;margin:3px 0 0}}
+
+/* Take Exam keeps the one-time code and missed-exam request flow clear on phones. */
+.take-exam-page,.take-exam-code-panel,.take-exam-list-section,.take-exam-card{min-width:0}
+.take-exam-header-actions>.button,.take-exam-empty-link{min-height:42px}
+.take-exam-card-heading>div{min-width:0;flex:1}
+.take-exam-card-heading h3{line-height:1.35}
+.take-exam-code-form input{box-sizing:border-box;min-height:46px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:16px;text-align:center;letter-spacing:.16em}
+.take-exam-request-form textarea{box-sizing:border-box;width:100%;min-width:0}
+.take-exam-request-form>.button{min-height:44px}
+.take-exam-empty-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 11px;border:1px solid #ead7df;border-radius:10px;background:#fff;color:#791f3d;font-size:12px;font-weight:700}
+.take-exam-empty-link:focus-visible,.take-exam-header-actions>.button:focus-visible{outline:3px solid #d8b5c1;outline-offset:2px}
+@media(max-width:640px){
+  .take-exam-page{gap:14px;padding-top:22px}
+  .take-exam-page>.page-title-row{gap:10px}
+  .take-exam-page .welcome-row p{max-width:54ch;font-size:12px;line-height:1.5}
+  .take-exam-header-actions{width:100%}
+  .take-exam-header-actions>.button{width:100%;min-height:44px;justify-content:center}
+  .take-exam-code-panel,.take-exam-list-section{padding:15px;border-radius:15px}
+  .take-exam-section-heading{gap:10px}
+  .take-exam-section-heading h2{font-size:18px;line-height:1.3;overflow-wrap:anywhere}
+  .take-exam-section-heading p{font-size:12px;line-height:1.55}
+  .take-exam-code-form input{width:100%;max-width:none;height:48px;font-size:16px}
+  .take-exam-code-form .button,.take-exam-request-form>.button{width:100%;min-height:46px;justify-self:stretch;white-space:normal;line-height:1.3}
+  .take-exam-card{padding:14px;border-radius:14px}
+  .take-exam-card-heading{flex-wrap:wrap;gap:8px}
+  .take-exam-card-heading h3{font-size:16px}
+  .take-exam-status{max-width:100%;font-size:10px;white-space:normal}
+  .take-exam-card>p{font-size:11px;line-height:1.5}
+  .take-exam-request-form label{font-size:12px}
+  .take-exam-request-form textarea{min-height:100px;padding:11px 12px;font-size:16px;line-height:1.5}
+  .take-exam-request-status{font-size:12px;line-height:1.55}
+  .take-exam-empty{align-items:flex-start;flex-wrap:wrap;font-size:12px}
+  .take-exam-empty-link{width:100%;min-height:44px}
+}
+@media(max-width:360px){
+  .take-exam-code-panel,.take-exam-list-section{padding:13px}
+  .take-exam-card{padding:12px}
+}

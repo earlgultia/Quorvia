@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardCheck, ClipboardList, Eye, EyeOff, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, WifiOff, X } from 'lucide-react'
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowRight, BookOpen, CalendarDays, Camera, ChartNoAxesCombined, CircleHelp, ClipboardCheck, ClipboardList, Eye, EyeOff, GraduationCap, KeyRound, LayoutDashboard, LogOut, Mail, Menu, RefreshCw, Settings2, ShieldAlert, ShieldCheck, Trash2, UserRound, Users, WifiOff, X } from 'lucide-react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { NotificationsMenu } from './components/NotificationsMenu'
 import { shortIdToUuid } from './lib/qr'
@@ -363,6 +363,52 @@ export function App() {
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [logoutOpen])
 
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [location.pathname])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const mobileViewport = window.matchMedia('(max-width: 760px)').matches
+    const previousBodyOverflow = document.body.style.overflow
+    const menuToggle = document.querySelector<HTMLButtonElement>('.mobile-menu')
+    const sidebar = document.getElementById('workspace-navigation')
+    let focusFrame = 0
+    if (mobileViewport) {
+      document.body.style.overflow = 'hidden'
+      focusFrame = window.requestAnimationFrame(() => sidebar?.querySelector<HTMLButtonElement>('.sidebar-close')?.focus())
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+        menuToggle?.focus()
+        return
+      }
+      if (!mobileViewport || event.key !== 'Tab' || !sidebar) return
+      const focusable = Array.from(sidebar.querySelectorAll<HTMLElement>('a[href],button:not(:disabled),[tabindex]:not([tabindex="-1"])'))
+        .filter(element => element.getClientRects().length > 0)
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && (document.activeElement === first || !sidebar.contains(document.activeElement))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      window.removeEventListener('keydown', closeOnEscape)
+      window.cancelAnimationFrame(focusFrame)
+      if (mobileViewport) {
+        document.body.style.overflow = previousBodyOverflow
+        menuToggle?.focus()
+      }
+    }
+  }, [menuOpen])
+
   if (!supabaseConfigured) return <SetupScreen />
   if (loading) return <div className="screen-center"><div className="loading-mark" /><span>Connecting to Quorvia…</span></div>
   if (!session && (window as Window & { __quorviaSigningOut?: boolean }).__quorviaSigningOut) return <div className="screen-center" role="status"><div className="loading-mark" /><span>Signing out…</span></div>
@@ -373,6 +419,20 @@ export function App() {
   const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || session.user.email || 'Quorvia user'
   const authProviders = session.user.app_metadata.providers
   const hasPasswordAuth = !Array.isArray(authProviders) || authProviders.includes('email')
+  const adminUserView = location.pathname.split('/').filter(Boolean)[2]
+  const currentPageLabel = location.pathname === '/' ? 'Overview'
+    : location.pathname.startsWith('/classes/') ? 'Classroom'
+      : location.pathname === '/classes' ? 'My classes'
+        : location.pathname === '/subjects' ? 'Subjects'
+          : location.pathname === '/take-exam' ? 'Take Exam'
+            : location.pathname === '/calendar' ? 'Calendar'
+              : location.pathname === '/reports' ? (profile.role === 'student' ? 'Academic records' : 'Class reports')
+                : location.pathname === '/profile' ? 'Profile'
+                  : location.pathname === '/settings' ? 'Settings'
+                    : location.pathname === '/help' ? 'Help & guides'
+                      : location.pathname === '/admin/audit' ? 'Audit log'
+                        : location.pathname.startsWith('/admin/users') ? (!adminUserView ? 'User accounts' : adminUserView.replaceAll('-', ' '))
+                          : 'Workspace'
   const loginQuery = new URLSearchParams(location.search)
   const attendancePayload = loginQuery.get('a')
   const attendanceClass = loginQuery.get('c')
@@ -403,11 +463,12 @@ export function App() {
     }
   }
   return <div className="app-shell">
+    <a className="skip-to-content" href="#workspace-main">Skip to main content</a>
     {menuOpen && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
-    <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
-      <div className="brand"><div className="brand-icon"><GraduationCap size={20} /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div><button className="icon-button sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Close navigation"><X size={18} /></button></div>
+    <aside id="workspace-navigation" className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
+      <div className="brand"><div className="brand-icon"><img src="/icon.svg" alt="" /></div><div><strong>quorvia</strong><span>LEARNING PLATFORM</span></div><button className="icon-button sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Close navigation"><X size={18} /></button></div>
       <div className="workspace-label">WORKSPACE</div>
-      <nav className="side-nav">
+      <nav className="side-nav" aria-label="Main navigation">
         <NavLink to="/" end onPointerEnter={() => preloadWorkspaceRoute('/', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/', profile.role)} onFocus={() => preloadWorkspaceRoute('/', profile.role)} onClick={() => setMenuOpen(false)}><LayoutDashboard size={18} />Overview</NavLink>
         {profile.role === 'super_admin' ? <>
           <NavLink to="/admin/users" onPointerEnter={() => preloadWorkspaceRoute('/admin/users', profile.role)} onPointerDown={() => preloadWorkspaceRoute('/admin/users', profile.role)} onFocus={() => preloadWorkspaceRoute('/admin/users', profile.role)} onClick={() => setMenuOpen(false)}><Users size={18} />User accounts</NavLink>
@@ -421,8 +482,8 @@ export function App() {
         </>}
       </nav>
     </aside>
-    <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs">Quorvia <span>/</span> <b>{profile.role === 'super_admin' ? 'Admin console' : 'Workspace'}</b></div><div className="topbar-right"><div className="today-chip" role="status" aria-live="polite" aria-label={isOnline ? 'Device is online' : 'Device is offline'}><span className={`status-dot ${isOnline ? '' : 'status-dot-offline'}`} />{isOnline ? 'Online' : 'Offline'}</div><NotificationsMenu userId={profile.id} role={profile.role} /><ProfileMenu profile={profile} name={name} email={session.user.email ?? ''} onSignOut={() => setLogoutOpen(true)} /></div></header>
+    <main className="main-area" id="workspace-main" tabIndex={-1}>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" aria-expanded={menuOpen} aria-controls="workspace-navigation" onClick={() => setMenuOpen(true)}><Menu size={20} /></button><div className="breadcrumbs"><Link to="/">Quorvia</Link><span>/</span><b>{currentPageLabel}</b></div><div className="topbar-right"><div className="today-chip" role="status" aria-live="polite" aria-label={isOnline ? 'Device is online' : 'Device is offline'}><span className={`status-dot ${isOnline ? '' : 'status-dot-offline'}`} />{isOnline ? 'Online' : 'Offline'}</div><NotificationsMenu userId={profile.id} role={profile.role} /><ProfileMenu profile={profile} name={name} email={session.user.email ?? ''} onSignOut={() => setLogoutOpen(true)} /></div></header>
       {!isOnline && <div className="network-offline-banner" role="status"><WifiOff size={16} /><span><strong>You’re offline.</strong> Reconnect before submitting work or starting a live class.</span></div>}
       <Suspense fallback={<div className="route-loading-state" role="status" aria-live="polite"><div className="loading-mark" /><span>Opening page…</span></div>}><Routes>
         <Route path="/login" element={<Navigate to={postLoginDestination} replace />} />
@@ -503,12 +564,13 @@ function Avatar({ profile, name, className, onClick }: { profile: Profile; name:
 function ProfileMenu({ profile, name, email, onSignOut }: { profile: Profile; name: string; email: string; onSignOut: () => void }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
     if (!open) return
     const closeOnPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false)
     }
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); triggerRef.current?.focus() } }
     window.addEventListener('pointerdown', closeOnPointerDown)
     window.addEventListener('keydown', closeOnEscape)
     return () => {
@@ -517,7 +579,7 @@ function ProfileMenu({ profile, name, email, onSignOut }: { profile: Profile; na
     }
   }, [open])
   const close = () => setOpen(false)
-  return <div className="profile-menu-root" ref={rootRef}><button type="button" className="profile-menu-trigger" aria-label="Open account menu" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{open && <section className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={close}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={close}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={close}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={close}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { close(); onSignOut() }}><LogOut size={18} />Sign out</button></nav></section>}</div>
+  return <div className="profile-menu-root" ref={rootRef}><button ref={triggerRef} type="button" className="profile-menu-trigger" aria-label={open ? 'Close account menu' : 'Open account menu'} aria-expanded={open} aria-controls="profile-menu-panel" aria-haspopup="true" onClick={() => setOpen(value => !value)}><Avatar profile={profile} name={name} className="avatar" /></button>{open && <section id="profile-menu-panel" className="profile-menu-popover" aria-label="Account menu"><NavLink to="/profile" className="profile-menu-identity" onClick={close}><Avatar profile={profile} name={name} className="avatar profile-menu-avatar" /><span><strong>{name}</strong><small>{email}</small></span></NavLink><div className="profile-menu-divider" /><nav className="profile-menu-actions" aria-label="Account actions"><NavLink to="/help" onClick={close}><CircleHelp size={18} />Help &amp; guides</NavLink><NavLink to="/profile" onClick={close}><UserRound size={18} />Profile</NavLink><NavLink to="/settings" onClick={close}><Settings2 size={18} />Settings</NavLink><button type="button" className="profile-menu-signout" onClick={() => { close(); onSignOut() }}><LogOut size={18} />Sign out</button></nav></section>}</div>
 }
 
 function ProfilePage({ profile, email, hasPasswordAuth, onProfileUpdated }: { profile: Profile; email: string; hasPasswordAuth: boolean; onProfileUpdated: (profile: Profile) => void }) {
@@ -632,6 +694,7 @@ function ProfilePage({ profile, email, hasPasswordAuth, onProfileUpdated }: { pr
   }
   return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR ACCOUNT</div><h1>Profile</h1><p>Your account details and role information.</p></div></div><section className="panel profile-page-card"><div className="profile-page-heading"><Avatar profile={profile} name={initials || fullName} className="profile-page-avatar" onClick={() => setAvatarPreviewOpen(true)} /><div><span className="section-kicker">QUORVIA ACCOUNT</span><h2>{fullName || 'Account profile'}</h2><span className="profile-role-badge">{profile.role.replace('_', ' ')}</span></div></div><div className="profile-page-details"><div><span>FIRST NAME</span><strong>{profile.first_name || '—'}</strong></div><div><span>MIDDLE NAME</span><strong>{profile.middle_name || 'Not provided'}</strong></div><div><span>LAST NAME</span><strong>{profile.last_name || '—'}</strong></div>{profile.role === 'student' && <div><span>STUDENT ID</span><strong>{profile.student_number || 'Not provided'}</strong></div>}<div><span>EMAIL</span><strong>{email || 'Not provided'}</strong></div><div><span>ACCOUNT STATUS</span><strong className="profile-active-status">Active</strong></div></div></section>
     {avatarPreviewOpen && profile.avatar_url && <div className="profile-image-preview" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setAvatarPreviewOpen(false) }}><section className="profile-image-preview-card" role="dialog" aria-modal="true" aria-label="Profile picture preview"><button type="button" className="profile-image-preview-close" aria-label="Close image preview" onClick={() => setAvatarPreviewOpen(false)}>×</button><Avatar profile={profile} name={fullName || initials} className="profile-image-preview-avatar" /></section></div>}
+    <section className="panel profile-security-panel"><span className="profile-security-icon"><KeyRound size={18} /></span><div className="profile-security-copy"><span className="section-kicker">ACCOUNT SECURITY</span><h2>Password</h2><p>{hasPasswordAuth ? 'Update your sign-in password and keep your account secure.' : 'Set a password to add email and password sign-in to your account.'}</p></div><NavLink to="/settings" className="profile-security-link">{hasPasswordAuth ? 'Change password' : 'Set a password'} <ArrowRight size={15} /></NavLink></section>
     <section className="panel profile-picture-panel"><div className="profile-picture-copy"><span className="section-kicker">PROFILE PHOTO</span><h2>Your profile picture</h2><p>Upload a photo up to 25 MB. Quorvia crops and compresses it to a 512 px WebP image when supported, or JPEG on browsers that cannot encode WebP.</p>{changeAvailableAt && <small>{changeAllowed ? 'You may update your picture now.' : `Next change available ${changeAvailableAt.toLocaleDateString()}`}</small>}</div><label className={`profile-picture-upload ${!changeAllowed || avatarBusy ? 'disabled' : ''}`}><Camera size={16} /><span>{avatarBusy ? 'Compressing and uploading…' : profile.avatar_url ? 'Change picture' : 'Upload picture'}</span><input type="file" accept="image/*" disabled={!changeAllowed || avatarBusy} onChange={event => { void uploadAvatar(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{avatarError && <p className="profile-picture-message error" role="alert">{avatarError}</p>}{avatarNotice && <p className="profile-picture-message success" role="status">{avatarNotice}</p>}</section><section className="profile-delete-section"><div><span className="section-kicker">DANGER ZONE</span><h2>Delete account</h2><p>Permanently delete your Quorvia account and associated data. If you teach classes, their classwork, submissions, attendance, and grades will also be deleted.</p></div><button type="button" className="profile-delete-button" onClick={() => { setDeleteError(''); setDeletePassword(''); setShowDeletePassword(false); setDeleteStep('confirm') }}><Trash2 size={15} /> Delete account</button></section>
     {deleteStep && <div className="profile-delete-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) { setDeleteStep(null); setDeletePassword(''); setShowDeletePassword(false); setDeleteError('') } }}><section className="profile-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description"><div className="profile-delete-icon"><ShieldAlert size={22} /></div>{deleteStep === 'confirm' ? <><h2 id="delete-account-title">Are you sure you want to delete your account?</h2><p id="delete-account-description">This action is permanent. Your profile, account files, and personal records will be deleted. Classes you own and their attached records will also be removed.</p><div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" onClick={() => setDeleteStep(null)}>No, keep my account</button><button type="button" className="profile-delete-confirm" onClick={() => { setDeleteError(''); setDeleteSetupSent(false); setDeleteStep(hasPasswordAuth ? 'password' : 'password-setup') }}>Yes, continue</button></div></> : deleteStep === 'password-setup' ? <><h2 id="delete-account-title">Set a Quorvia password first</h2><p id="delete-account-description">This account signs in with Google and doesn’t have a Quorvia password yet. Set one using the secure email link, then return here to confirm account deletion.</p>{deleteSetupSent ? <div className="form-success" role="status">Password setup link sent to {email}. Open it, set a password, then return to Profile and start deletion again.</div> : <button type="button" className="profile-delete-confirm profile-delete-send-link" disabled={deleteBusy || !email} onClick={() => void sendDeletePasswordSetup()}><Mail size={16} /> {deleteBusy ? 'Sending link…' : 'Email me a password setup link'}</button>}{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeleteSetupSent(false); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => setDeleteStep(null)}>Close</button></div></> : <><h2 id="delete-account-title">Confirm your password</h2><p id="delete-account-description">Enter your current account password to permanently delete this account.</p><label className="profile-delete-password"><span>Password</span><span className="profile-delete-password-input"><KeyRound size={16} /><input type={showDeletePassword ? "text" : "password"} autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void deleteAccount() }} autoFocus /><button type="button" className="profile-delete-password-toggle" aria-label={showDeletePassword ? "Hide password" : "Show password"} aria-pressed={showDeletePassword} onClick={() => setShowDeletePassword(value => !value)}>{showDeletePassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>{deleteError && <div className="profile-delete-error" role="alert">{deleteError}</div>}<div className="profile-delete-actions"><button type="button" className="profile-delete-cancel" disabled={deleteBusy} onClick={() => { setDeleteError(''); setDeletePassword(''); setShowDeletePassword(false); setDeleteStep('confirm') }}>Back</button><button type="button" className="profile-delete-confirm" disabled={deleteBusy || !deletePassword} onClick={() => void deleteAccount()}>{deleteBusy ? 'Deleting…' : 'Delete my account'}</button></div></>}</section></div>}
   </div>
@@ -640,6 +703,7 @@ function ProfilePage({ profile, email, hasPasswordAuth, onProfileUpdated }: { pr
 function Dashboard({ profile, name, email }: { profile: Profile; name: string; email: string }) {
   const [classCount, setClassCount] = useState<number | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [studentRetry, setStudentRetry] = useState(0)
   useEffect(() => {
     const client = supabase
     if (!client || profile.role !== 'student') return
@@ -674,19 +738,20 @@ function Dashboard({ profile, name, email }: { profile: Profile; name: string; e
     window.addEventListener('focus', scheduleRefresh)
     void loadClassCount()
     return () => { active = false; window.clearTimeout(refreshTimer); window.removeEventListener('focus', scheduleRefresh); void client.removeChannel(channel) }
-  }, [profile.id, profile.role])
+  }, [profile.id, profile.role, studentRetry])
   const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'
   if (profile.role === 'super_admin') return <AdminOverview name={name} email={email} greeting={greeting} />
   if (profile.role === 'teacher') return <TeacherDashboard userId={profile.id} name={name} />
   const isStudent = profile.role === 'student'
   return <div className="page-content">
     {isStudent ? <section className="student-welcome-hero"><div className="student-welcome-copy"><div className="student-hero-kicker"><span /> STUDENT DASHBOARD</div><h1>{greeting}, <strong>{name.split(' ')[0]}</strong></h1><p>Your learning space is ready. What would you like to work on today?</p><div className="student-hero-actions"><NavLink to="/classes" className="student-hero-button">View my classes <ArrowRight size={16} /></NavLink><span className="student-date-pill"><CalendarDays size={15} />{new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}</span></div></div></section> : <div className="welcome-row"><div><div className="eyebrow eyebrow-dark">YOUR QUORVIA WORKSPACE</div><h1>{greeting}, {name.split(' ')[0]}<span className="wave">&#10033;</span></h1><p>Your academic space is ready. Here is a clear view of where things stand.</p></div><div className="date-card"><CalendarDays size={18} /><div><span>TODAY</span><b>{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' }).format(new Date())}</b></div></div></div>}
+    {isStudent && <nav className="student-dashboard-shortcuts" aria-label="Quick access"><NavLink to="/classes"><BookOpen size={17} /><span>My classes</span><ArrowRight size={14} /></NavLink><NavLink to="/take-exam"><ClipboardCheck size={17} /><span>Take exam</span><ArrowRight size={14} /></NavLink><NavLink to="/calendar"><CalendarDays size={17} /><span>Calendar</span><ArrowRight size={14} /></NavLink><NavLink to="/reports"><ChartNoAxesCombined size={17} /><span>Academic records</span><ArrowRight size={14} /></NavLink></nav>}
     <div className={isStudent ? 'stat-grid student-stat-grid' : 'stat-grid'}>
       <div className="stat-card"><div className="stat-top"><span>MY CLASSES</span><div className="stat-icon indigo"><BookOpen size={18} /></div></div><strong>{classCount === null ? loadError ? '—' : '...' : classCount}</strong><p>{isStudent ? 'Classes you are enrolled in' : 'Classes in your workspace'}</p><NavLink to="/classes" className="card-link">View classes <ArrowRight size={15} /></NavLink></div>
       <div className="stat-card stat-card-soft"><div className="stat-top"><span>ACCOUNT TYPE</span><div className="stat-icon violet"><Users size={18} /></div></div><strong className="role-value">{profile.role.replace('_', ' ')}</strong></div>
       {!isStudent && <div className="stat-card stat-card-dark"><div className="stat-top"><span>WORKSPACE STATUS</span><div className="stat-icon dark-icon"><Settings2 size={18} /></div></div><strong className="connected-value"><i /> Connected</strong><p>Secure link to your Supabase project</p><div className="card-foot-note">Your data is up to date</div></div>}
     </div>
-    {loadError && <div className="inline-error" role="alert">Could not load class totals: {loadError}</div>}
+    {loadError && <div className="student-dashboard-load-error" role="alert"><span>Could not load your class total. Check your connection and retry.</span><button type="button" onClick={() => setStudentRetry(value => value + 1)} aria-label="Retry loading class total"><RefreshCw size={14} /> Try again</button></div>}
     <div className={isStudent ? 'dashboard-lower student-dashboard-lower' : 'dashboard-lower'}>
       {isStudent ? <section className="student-next-panel"><div className="student-next-icon"><BookOpen size={20} /></div><div className="student-next-copy"><span className="section-kicker">MY LEARNING SPACE</span><h2>{classCount === 0 ? 'Join a class to get started' : 'Your classes, all in one place'}</h2><p>{classCount === null ? 'Loading your class information...' : classCount === 0 ? 'Use the class code from your teacher to join and see your coursework.' : `${classCount} ${classCount === 1 ? 'class' : 'classes'} available. Open your classes to view updates, assignments, and quizzes.`}</p></div><NavLink to="/classes" className="student-next-link">{classCount === 0 ? 'Join a class' : 'Open classes'} <ArrowRight size={16} /></NavLink></section> : <section className="panel next-panel"><div className="panel-heading"><div><span className="section-kicker">GETTING STARTED</span><h2>Your learning space</h2></div><span className="panel-mark"><GraduationCap size={19} /></span></div><p className="panel-description">Quorvia brings your classes and academic tools together. Your available classes will appear here as your workspace grows.</p><NavLink to="/classes" className="button button-secondary">Explore my classes <ArrowRight size={16} /></NavLink><div className="panel-decoration"><div /><div /><div /></div></section>}
       {!isStudent && <section className="panel checklist-panel"><div className="panel-heading"><div><span className="section-kicker">ACCOUNT</span><h2>Profile overview</h2></div><div className="profile-large">{name.slice(0, 1).toUpperCase()}</div></div><div className="profile-detail"><span>NAME</span><b>{name}</b></div><div className="profile-detail"><span>EMAIL</span><b>{email || 'No email available'}</b></div><div className="profile-detail"><span>ROLE</span><b className="role-pill">{profile.role.replace('_', ' ')}</b></div></section>}

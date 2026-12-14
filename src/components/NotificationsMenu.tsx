@@ -341,11 +341,11 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
   }
 
   return <div className="notifications-root" ref={root}>
-    <button className="notifications-trigger" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
-      aria-expanded={open} onClick={() => { setOpen(value => !value); if (!open) void load(true) }}>
+    <button type="button" className="notifications-trigger" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+      aria-expanded={open} aria-controls="notifications-panel" onClick={() => { setOpen(value => !value); if (!open) void load(true) }}>
       <Bell size={18} />{unread > 0 && <span className="notifications-count">{unread > 9 ? '9+' : unread}</span>}
     </button>
-    {open && <section className="notifications-popover" aria-label="Notifications">
+    {open && <section id="notifications-panel" className="notifications-popover" role="region" aria-label="Notifications">
       <header className="notifications-heading"><div><strong>Notifications</strong><span>{unread ? `${unread} unread` : 'You’re all caught up'}</span></div>
         {unread > 0 && <button className="notifications-read-all" onClick={() => void markAllRead()}><CheckCheck size={15} />Read all</button>}
       </header>
