@@ -401,3 +401,6 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [ ] Reapply updated SQL step 79 (now uses `redeem_quiz_access_code(text, uuid)`) and deploy the updated `class-live-call` Edge Function with the correct production `APP_ORIGIN` and LiveKit credentials.
 - [x] Student People cards use explicit mobile labels and full-width values for student ID, enrollment status, and date; fixed the header online dot spacing so it stays separate from its text.
 - [x] Teacher People cards share the stacked mobile roster layout; teacher Attendance date filters stack at phone widths to prevent iOS date input overlap; teacher My Classes Open class actions now stay compact and aligned.
+- [x] Student and teacher roster metadata and attendance check-in rows use mobile-safe layouts so status, ID, dates, names, and check-in times remain separated and readable.
+- [x] Teacher My Classes actions are visually grouped into class tools and class status/removal, with touch-sized buttons and a single-column fallback on narrow phones.
+- [x] Student quiz/exam continuation controls use larger mobile copy, code inputs, and buttons with safe-area and iOS input sizing.
