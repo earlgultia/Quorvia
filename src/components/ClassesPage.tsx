@@ -71,22 +71,27 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     if (!supabase) { setLoading(false); setRefreshing(false); setLoadFailed(true); setError('Quorvia is not connected to the school workspace.'); return }
     setRequestsError('')
     try {
-      const [classResult, subjectResult, requestResult] = await Promise.all([
-        supabase.from('classes').select('id,name,section,subject_id,room,enrollment_code,is_active,enrollment_requires_approval,teacher_id').order('created_at', { ascending: false }),
+      const [classResult, subjectResult, requestResult, codeResult] = await Promise.all([
+        supabase.from('classes').select('id,name,section,subject_id,room,is_active,enrollment_requires_approval,teacher_id').order('created_at', { ascending: false }),
         supabase.from('subjects').select('id,name').order('name'),
         profile.role === 'student'
           ? supabase.rpc('get_my_class_enrollment_requests')
           : Promise.resolve(null),
+        profile.role === 'student'
+          ? Promise.resolve({ data: [], error: null })
+          : supabase.rpc('get_my_class_enrollment_codes', { target_class_ids: null }),
       ])
       if (!isLatest()) return
       const failure = classResult.error || subjectResult.error
-      if (failure) { setLoadFailed(true); setError(failure.code === '42501'
+      if (codeResult.error) { setLoadFailed(true); setError('Apply Supabase SQL step 91 to load class invitation codes securely.') }
+      else if (failure) { setLoadFailed(true); setError(failure.code === '42501'
         ? 'Your account cannot load these classes. Sign in again or contact the class owner.'
         : 'Could not load classes and subjects. Check your connection, then try again.') }
       else {
         setLoadFailed(false)
         setError('')
-        setClasses((classResult.data ?? []) as ClassRow[]); setSubjects((subjectResult.data ?? []) as Option[])
+        const enrollmentCodes = new Map(((codeResult.data ?? []) as { class_id: string; enrollment_code: string }[]).map(row => [row.class_id, row.enrollment_code]))
+        setClasses((classResult.data ?? []).map(row => ({ ...row, enrollment_code: enrollmentCodes.get(row.id) ?? '' })) as ClassRow[]); setSubjects((subjectResult.data ?? []) as Option[])
       }
       if (profile.role === 'student') {
         const requestData = requestResult?.data
@@ -224,6 +229,14 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
         return
       }
       const state = data?.[0]?.enrollment_status
+      if (state === 'invalid_code') {
+        setError('That code was not found or the class is no longer accepting students. Check the code with your teacher.')
+        return
+      }
+      if (state === 'rate_limited') {
+        setError('Too many incorrect class codes were entered. Wait 15 minutes, then try again or ask your teacher to share the code.')
+        return
+      }
       if (typeof state !== 'string' || !['pending', 'enrolled', 'rejected', 'removed', 'left', 'teacher_removed'].includes(state)) {
         setError('Quorvia did not receive a valid enrollment result. Your class code is still here; please retry or contact your teacher.')
         return

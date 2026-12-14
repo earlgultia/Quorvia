@@ -1,6 +1,6 @@
 -- Step 77: read-only preflight for core and later teacher-pilot SQL features.
 -- Run in Supabase SQL Editor after applying the numbered setup files.
--- This checks expected objects and version-specific function logic through step 90; it does not apply or modify SQL.
+-- This checks expected objects and version-specific function logic through step 92; it does not apply or modify SQL.
 
 with checks(step, feature, is_ready) as (
   values
@@ -291,6 +291,28 @@ with checks(step, feature, is_ready) as (
       and pg_get_functiondef(to_regprocedure('public.get_next_class_post_release(uuid)')::oid) ilike '%post.published_at > now()%'
       and pg_get_functiondef(to_regprocedure('public.get_next_class_post_release(uuid)')::oid) ilike '%p.role = ''student''%'
       and (select prosecdef from pg_proc where oid = to_regprocedure('public.get_next_class_post_release(uuid)')),
+      false
+    )),
+    ('91', 'Class codes require the role-scoped RPC', coalesce(
+      not has_column_privilege('authenticated', 'public.classes', 'enrollment_code', 'select')
+      and to_regprocedure('public.get_my_class_enrollment_codes(uuid[])') is not null
+      and has_function_privilege('authenticated', to_regprocedure('public.get_my_class_enrollment_codes(uuid[])'), 'execute')
+      and not has_function_privilege('anon', to_regprocedure('public.get_my_class_enrollment_codes(uuid[])'), 'execute')
+      and (select prosecdef from pg_proc where oid = to_regprocedure('public.get_my_class_enrollment_codes(uuid[])'))
+      and pg_get_functiondef(to_regprocedure('public.get_my_class_enrollment_codes(uuid[])')::oid) ilike '%c.teacher_id = caller%'
+      and pg_get_functiondef(to_regprocedure('public.get_my_class_enrollment_codes(uuid[])')::oid) ilike '%p.role = ''super_admin''::public.app_role%',
+      false
+    )),
+    ('92', 'Class-code guesses are rate-limited privately', coalesce(
+      exists (
+        select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname = 'class_code_join_limits' and c.relrowsecurity
+      )
+      and not has_table_privilege('authenticated', 'public.class_code_join_limits', 'select')
+      and not has_table_privilege('anon', 'public.class_code_join_limits', 'select')
+      and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%public.class_code_join_limits%'
+      and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%failed_attempts%'
+      and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%rate_limited%',
       false
     ))
 )

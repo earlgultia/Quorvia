@@ -34,17 +34,20 @@ export function AdminClassControls() {
   const load = useCallback(async () => {
     if (!supabase) return
     setError('')
-    const [classResult, requestResult, profileResult, subjectResult, yearResult, semesterResult] = await Promise.all([
-      supabase.from('classes').select('id,name,teacher_id,subject_id,academic_year_id,semester_id,section,room,grade_level,description,enrollment_requires_approval,is_active,archived_at,enrollment_code').order('created_at', { ascending: false }),
+    const [classResult, requestResult, profileResult, subjectResult, yearResult, semesterResult, codeResult] = await Promise.all([
+      supabase.from('classes').select('id,name,teacher_id,subject_id,academic_year_id,semester_id,section,room,grade_level,description,enrollment_requires_approval,is_active,archived_at').order('created_at', { ascending: false }),
       supabase.from('class_enrollments').select('id,class_id,student_id,status,requested_at,enrolled_at').order('requested_at', { ascending: false }),
       supabase.from('profiles').select('id,first_name,last_name,student_number,role,is_active'),
       supabase.from('subjects').select('id,name').order('name'),
       supabase.from('academic_years').select('id,name').order('starts_on', { ascending: false }),
       supabase.from('semesters').select('id,name').order('starts_on', { ascending: false }),
+      supabase.rpc('get_my_class_enrollment_codes', { target_class_ids: null }),
     ])
     const failure = classResult.error || requestResult.error || profileResult.error || subjectResult.error || yearResult.error || semesterResult.error
+    if (codeResult.error) { setError('Apply Supabase SQL step 91 to load class invitation codes securely.'); return }
     if (failure) { setError(failure.message); return }
-    setClasses((classResult.data ?? []) as ClassItem[]); setRequests((requestResult.data ?? []) as Enrollment[])
+    const enrollmentCodes = new Map(((codeResult.data ?? []) as { class_id: string; enrollment_code: string }[]).map(row => [row.class_id, row.enrollment_code]))
+    setClasses((classResult.data ?? []).map(row => ({ ...row, enrollment_code: enrollmentCodes.get(row.id) ?? '' })) as ClassItem[]); setRequests((requestResult.data ?? []) as Enrollment[])
     setProfiles((profileResult.data ?? []) as Profile[]); setSubjects((subjectResult.data ?? []) as Option[])
     setYears((yearResult.data ?? []) as Option[]); setSemesters((semesterResult.data ?? []) as Option[])
   }, [])

@@ -410,3 +410,51 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher Class Reports use full-width iOS-safe attendance date filters; attendance records open in a scrollable modal scoped to the selected class.
 - [x] Teacher My Classes cards provide a per-class subject details modal with section, room, status, join policy, class code, and direct classroom navigation.
 - [x] Landing page header branding now uses the Quorvia app icon asset instead of a graduation cap glyph.
+- [x] Teacher Class Reports print flow now includes attendance detail records from the per-class modal in Print / Save PDF output.
+- [x] Teacher Class Reports now resolve each class’s subject name so attendance filters and detail modals identify the subject and class section together.
+- [x] Teacher attendance and published-grade CSV exports now include a separate subject column for easier per-subject record sorting.
+- [x] Teacher Class Reports attendance details modal now moves keyboard focus inside, traps Tab navigation, closes on Escape, restores focus on close, and announces the selected class and date/count summary (no SQL change).
+- [x] Teacher Class Reports keeps missing pass/fail values distinct from failing results in the summary, result filter, table, and CSV; class averages use only available percentages (no SQL change).
+- [x] Teacher Class Reports now show subject and class context in attendance and grade summaries and detail headings, helping distinguish similarly named classes (no SQL change).
+- [x] Teacher question authoring now includes a collapsible, live student-view preview for question text, response type, answer choices, and points without exposing answer keys (no SQL change).
+- [x] Teacher multiple-choice answer-key selection now labels each option with the actual choice text, reducing mistakes when assigning the correct answer (no SQL change).
+- [x] Teacher assessment authoring rejects repeated choice labels case-insensitively and explains how to fix the ambiguous answer list (no SQL change).
+- [x] Teacher quiz and exam scheduling constrains the close-time picker to the opening time and clears a now-invalid close time when the opening changes (no SQL change).
+- [x] Teacher question preview now shows “Points not set” when the required points field is empty, rather than implying that one point will be saved (no SQL change).
+- [x] The assessment-level student preview now uses checkbox markers for multiple-select items and radio markers for single-choice items (no SQL change).
+- [x] Teacher and student quiz/exam search now includes the linked topic name alongside title, instructions, and activity type (no SQL change).
+- [x] Quiz/exam search labels now explain that titles, instructions, and topics are searchable; the no-results state gives matching recovery guidance (no SQL change).
+- [x] Teacher question bank empty search results now offer one-tap reset of both the text search and question-type filter (no SQL change).
+- [x] Quiz/exam question picker now offers a one-tap search and type-filter reset when the selected filters hide all available questions (no SQL change).
+- [x] Teachers can open Add question directly from the empty quiz/exam question picker; the assessment draft stays open underneath the question editor (no SQL change).
+- [x] When question filters hide all available items in the quiz/exam picker, teachers can either clear filters or add a new question without leaving the draft (no SQL change).
+- [x] Gradebook publish action stays disabled until at least one student has a calculated overall grade, with guidance explaining how to make grades ready (no SQL change).
+- [x] Teacher gradebook weight setup now shows the live assignment/assessment total, validates both required values, and enables Save only when the weights equal 100% (no SQL change).
+- [x] Student assessment question-jump buttons now move focus to the selected question as they scroll it into view, improving keyboard and screen-reader navigation (no SQL change).
+- [x] Gradebook calculation guidance now explains that categories without graded items are excluded from the weighted total (no SQL change).
+- [x] Grade publish confirmation now moves focus inside, traps keyboard navigation, closes on Escape, restores focus, and announces its summary to assistive technology (no SQL change).
+- [x] Teacher question and assessment editor dialogs now trap keyboard focus, support Escape, restore focus on close, and preserve return focus when opening the question editor above an assessment draft (no SQL change).
+
+- [x] Teacher question editor preserves separate multiple-choice and true/false answer selections while switching question types (no SQL change).
+- [x] Student assessment answer-save warning clears after all pending answers successfully retry, so recovered connectivity is reflected accurately (no SQL change).
+- [x] Teacher multiple-choice editing keeps the correct answer tied to the same choice when options are inserted or reordered (no SQL change).
+- [x] Teacher multiple-select answer keys now stay attached to the same choice when choices are inserted or reordered, including repeated labels during editing (no SQL change).
+- [x] Mobile quiz and exam cards use readable type sizes and 44px touch targets for answer choices, actions, and continuation-code controls (no SQL change).
+- [x] Quiz and exam draft/publish actions now stay disabled until at least one question is selected, with the requirement shown at the question picker (matches the SQL draft rule).
+- [x] Sending a missed-exam request now refreshes its status quietly, keeping the Take Exam page in place and preserving the success notice.
+- [x] Take Exam serializes code redemption and missed-exam requests so concurrent actions cannot overwrite shared progress or feedback state.
+- [x] Missed-exam cards show the class and section so students can distinguish assessments with similar titles.
+- [x] Take Exam now fetches published exams and class labels concurrently to remove a sequential network round trip.
+- [x] Multiple-choice answer preservation now uses occurrence-aware choice matching, including temporarily repeated labels during editing.
+- [x] Take Exam identifies missed assessments by subject, class, and section when subject details are available.
+- [x] Student Take Exam adds a filter for larger missed-exam lists, matching exam titles, subjects, classes, and sections.
+- [x] Teacher missed-exam code display now tracks the 30-minute expiry and hides the copy action for expired codes.
+- [x] Teacher one-time-code copying now confirms success and provides an iOS/mobile manual-copy fallback when clipboard permission is unavailable.
+- [x] The Take Exam search remains visible while a filter is active, even if the number of missed exams drops below the display threshold.
+- [x] Teacher assessment review uses more readable mobile roster/status text and 44px action targets for attempts and missed-exam approvals.
+- [x] Take Exam skips the optional subject lookup when enrolled classes have no subject IDs, avoiding an empty-list query.
+- [x] Class invitation codes are no longer selected directly from the shared classes table; teachers and Super Admins fetch only authorized codes through the role-scoped SQL step 91 RPC.
+- [x] The read-only Supabase teacher-pilot preflight now verifies that class invitation codes cannot be selected directly and the authorized code RPC is callable only by authenticated users (through SQL step 91).
+- [x] Added the step 91 invitation-code authorization check to the teacher pilot guide, including role and cross-teacher isolation checks.
+- [x] Extended the read-only step 77 preflight to verify the step 91 class-code RPC includes owner-teacher scoping and the Super Admin branch, alongside its grants.
+- [x] Student class-code joins now report invalid-code and rate-limit outcomes explicitly; SQL step 92 applies an account-scoped cooldown after repeated invalid guesses and keeps throttle state inaccessible to client roles.

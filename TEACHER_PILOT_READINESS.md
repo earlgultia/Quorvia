@@ -142,7 +142,9 @@
    - Step 88 after step 47 so enrolled students receive live class-detail updates when a teacher edits a class.
    - Step 89 after step 88 so enrolled students receive live subject-name updates when a teacher renames a subject.
    - Step 90 after steps 4 and 8 so an open student Stream can refresh at the exact scheduled-post release time without exposing scheduled post content.
-   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, and Realtime publication through step 90. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Step 91 so class invitation codes are unavailable to direct table reads and are returned only to the owning teacher or an active Super Admin.
+   - Step 92 after steps 2, 3, 5, 9, 38, and 49 so repeated invalid class-code guesses receive an account-scoped cooldown.
+   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, Realtime publication, and the step 91 class-code access guard. It is read-only and does not replace checking each feature with test teacher/student accounts.
    - Deploy the current `class-live-call` Edge Function after the app update so assessment rooms issue separate student-publish and teacher-subscribe tokens.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
@@ -183,6 +185,8 @@
 - [ ] Teacher edits a class name, section, room, subject, and approval rule; confirm the selected subject belongs to that teacher and saved changes appear in teacher/student views. Verify pending requests and existing enrollments remain unchanged when the approval rule changes.
 - [ ] Teacher archives and reopens a class; confirm students lose and regain access, class records remain, the class code stops and resumes accepting joins, and each change is audited.
 - [ ] Teacher regenerates a class code after confirmation; verify the old code can no longer enroll a new student and already enrolled students keep class access.
+- [ ] After applying step 91, confirm students cannot read any class invitation codes, the owning teacher can see only their own class codes, an unrelated teacher receives no codes, and an active Super Admin can manage codes across classes.
+- [ ] After applying step 92, use a disposable student account to enter eight invalid class codes; confirm the next attempt is rate-limited, the join modal keeps its input visible, and a correct code is accepted again after the cooldown.
 - [ ] Keep a student or teacher inside a class while another tab edits its name, section, or room; confirm the open classroom heading updates immediately (requires SQL step 88).
 - [ ] Keep the teacher subject library open while changing a class's subject in another tab; confirm the usage count and class live-call link update (requires SQL steps 88–89), also confirm changes made in another tab appear when the subject page regains focus.
 - [ ] With steps 86 and 87 applied, confirm the teacher's pending enrollment alert clears when the request is approved or declined, and the missed-exam alert clears when a code is issued, declined, or redeemed.
