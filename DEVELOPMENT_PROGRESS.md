@@ -399,3 +399,4 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Exam recovery codes are bound to their target attempt before redemption, and the same secure code path now supports quiz lockouts as well as exam lockouts (updated SQL step 79).
 - [x] The student Take Exam page refreshes pending requests and attempts from Realtime and when returning to the page, without replacing its loading state.
 - [ ] Reapply updated SQL step 79 (now uses `redeem_quiz_access_code(text, uuid)`) and deploy the updated `class-live-call` Edge Function with the correct production `APP_ORIGIN` and LiveKit credentials.
+- [x] Student People cards use explicit mobile labels and full-width values for student ID, enrollment status, and date; fixed the header online dot spacing so it stays separate from its text.

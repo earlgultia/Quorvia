@@ -2025,7 +2025,11 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 }
 
 /* Student People roster: separate each identity field into its own readable row. */
+.people-field-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:760px){
+  .people-list .people-field-label{position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;color:#80636f;font-size:10px;font-weight:800;letter-spacing:.25px;line-height:1.35;text-transform:uppercase}
+  .people-list .people-field-value{display:block;min-width:0;color:#49353e;font-size:12px;line-height:1.4;overflow-wrap:anywhere;word-break:normal}
+  .people-list .people-student-id::before,.people-list .people-status::before,.people-list .people-date::before{display:none;content:none}
   .people-list:not(.is-manageable) .people-row{grid-template-columns:minmax(0,1fr);gap:0}
   .people-list:not(.is-manageable) .people-name{grid-column:1;min-width:0}
   .people-list:not(.is-manageable) .people-student-id,
@@ -2034,5 +2038,10 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
   .people-list:not(.is-manageable) .people-student-id::before,
   .people-list:not(.is-manageable) .people-status::before,
   .people-list:not(.is-manageable) .people-date::before{min-width:0;font-size:10px;letter-spacing:.25px;line-height:1.35;overflow-wrap:anywhere;word-break:normal}
+  .people-list:not(.is-manageable) .people-student-id::before,
+  .people-list:not(.is-manageable) .people-status::before,
+  .people-list:not(.is-manageable) .people-date::before{display:none;content:none}
   .people-list:not(.is-manageable) .people-date{border-bottom:0}
 }
+.topbar-right .today-chip{flex:none;gap:8px;white-space:nowrap}
+.topbar-right .today-chip .status-dot{display:inline-block;flex:none;width:8px;height:8px}
