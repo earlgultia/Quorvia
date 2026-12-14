@@ -2098,3 +2098,46 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
   .classroom-page .topic-panel .topic-item .icon-button{width:34px;height:34px}
 }
 @media(max-width:360px){.classroom-page .topic-panel{grid-template-columns:minmax(0,1fr)}.classroom-page .topic-panel-heading,.classroom-page .topic-panel-description,.classroom-page .topic-add-form,.classroom-page .topic-panel>.topic-link,.classroom-page .topic-panel>.topic-empty-hint{grid-column:1}}
+/* Class attendance filters and per-class detail sheet. */
+.teacher-attendance-details-open{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;margin-top:3px;padding:0 14px;border:1px solid #791f3d;border-radius:11px;background:#791f3d;color:#fff;font-size:12px;font-weight:750}
+.teacher-attendance-details-open:hover:not(:disabled){background:#5f142e}
+.teacher-report-modal-backdrop{z-index:1800}
+.teacher-report-attendance-modal{width:min(100%,1040px)}
+.teacher-report-modal-summary{margin:0 0 14px;color:#77656d;font-size:12px;line-height:1.5}
+.teacher-report-attendance-modal .teacher-report-table-wrap{max-height:min(62vh,620px);overflow:auto}
+@media(max-width:640px){
+  .teacher-report-toolbar:not(.grades-view){grid-template-columns:minmax(0,1fr);gap:11px}
+  .teacher-report-toolbar:not(.grades-view) label:first-child,.teacher-report-toolbar:not(.grades-view) .teacher-report-export{grid-column:1}
+  .teacher-report-toolbar input[type="date"]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;max-width:100%;height:48px;padding:0 11px;font-size:16px;line-height:normal}
+  .teacher-report-toolbar input[type="date"]::-webkit-date-and-time-value{text-align:left}
+  .teacher-report-attendance-modal{max-height:92dvh}
+  .teacher-report-attendance-modal .teacher-report-table-wrap{max-height:calc(92dvh - 150px);overflow:auto}
+  .teacher-attendance-details-open{width:100%;min-height:48px;margin-top:5px;font-size:14px}
+}
+.class-details-trigger{display:grid;place-items:center;flex:none;width:38px;height:38px;margin-left:8px;border:1px solid #e7d5dd;border-radius:11px;background:#fff;color:#791f3d;transition:background-color .15s,border-color .15s,transform .15s}
+.class-details-trigger:hover{border-color:#c895a7;background:#fff6f9;transform:translateY(-1px)}
+.class-details-trigger:focus-visible{outline:3px solid #d8b5c1;outline-offset:2px}
+.class-details-modal{width:min(100%,560px)}
+.class-details-modal>.student-join-icon{margin-top:2px}
+.class-details-modal>h2{margin-bottom:3px;line-height:1.25;overflow-wrap:anywhere}
+.class-details-subtitle{margin:0 0 18px;color:#74636b;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.class-details-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.class-details-grid>div{display:grid;align-content:start;gap:5px;min-width:0;min-height:72px;padding:12px;border:1px solid #eee2e7;border-radius:12px;background:#fffafb}
+.class-details-grid span,.class-details-code>span{color:#8c707b;font-size:10px;font-weight:800;letter-spacing:.5px;text-transform:uppercase}
+.class-details-grid strong{color:#48303a;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.class-details-code{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 12px;margin-top:12px;padding:13px;border:1px dashed #dfc5cf;border-radius:13px;background:#fcf5f8}
+.class-details-code>span{grid-column:1/-1}
+.class-details-code>strong{color:#741b3c;font-size:19px;letter-spacing:.1em;overflow-wrap:anywhere}
+.class-details-code>.button{min-height:40px;gap:6px}
+.class-details-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:16px;padding-top:14px;border-top:1px solid #f0e8eb}
+.class-details-actions>.button{min-height:46px;justify-content:center;gap:7px;padding-inline:14px}
+@media(max-width:640px){.class-details-modal{max-height:min(88dvh,760px);overflow-y:auto;overscroll-behavior:contain}.class-details-grid{grid-template-columns:minmax(0,1fr);gap:7px}.class-details-grid>div{min-height:0;padding:10px 12px}.class-details-code{grid-template-columns:minmax(0,1fr);gap:8px}.class-details-code>span{grid-column:1}.class-details-code>.button{width:100%;min-height:46px}.class-details-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.class-details-actions>.button{width:100%;min-width:0}}
+.teacher-subject-modal{width:min(100%,620px)}
+.teacher-subject-modal-intro{margin:0 0 18px;color:#766b70;font-size:13px;line-height:1.55}
+.teacher-subject-modal .teacher-subject-fields{gap:14px}
+.teacher-subject-modal .teacher-subject-fields label{gap:7px;font-size:13px}
+.teacher-subject-modal .teacher-subject-fields input,.teacher-subject-modal .teacher-subject-fields textarea{min-height:48px;padding:11px 13px;border-color:#e5d9df;border-radius:11px;font-size:15px}
+.teacher-subject-modal .teacher-subject-fields textarea{min-height:112px;resize:vertical}
+.teacher-subject-modal .teacher-subject-form-actions{align-items:center;justify-content:flex-end;gap:9px;margin-top:4px;padding-top:14px;border-top:1px solid #f0e8eb}
+.teacher-subject-modal .teacher-subject-form-actions>.button{min-width:130px;min-height:46px;justify-content:center;border-radius:11px}
+@media(max-width:640px){.teacher-subject-modal .teacher-subject-fields input,.teacher-subject-modal .teacher-subject-fields textarea{font-size:16px}.teacher-subject-modal .teacher-subject-form-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.teacher-subject-modal .teacher-subject-form-actions>.button{width:100%;min-width:0;min-height:48px}}

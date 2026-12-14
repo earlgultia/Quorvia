@@ -406,3 +406,6 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Student quiz/exam continuation controls use larger mobile copy, code inputs, and buttons with safe-area and iOS input sizing.
 - [x] Teacher Stream Topics panel now has stronger visual hierarchy, per-topic post counts, useful empty-state guidance, and responsive topic tiles.
 - [x] Student locked quiz/exam continuation card spans the full mobile card width, with a clearer warning panel and larger code/continue controls.
+- [x] Teacher Subjects now opens Add/Edit subject forms in the shared responsive modal pattern instead of expanding the page inline.
+- [x] Teacher Class Reports use full-width iOS-safe attendance date filters; attendance records open in a scrollable modal scoped to the selected class.
+- [x] Teacher My Classes cards provide a per-class subject details modal with section, room, status, join policy, class code, and direct classroom navigation.
