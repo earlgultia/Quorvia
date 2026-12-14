@@ -2132,6 +2132,8 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .class-details-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:16px;padding-top:14px;border-top:1px solid #f0e8eb}
 .class-details-actions>.button{min-height:46px;justify-content:center;gap:7px;padding-inline:14px}
 @media(max-width:640px){.class-details-modal{max-height:min(88dvh,760px);overflow-y:auto;overscroll-behavior:contain}.class-details-grid{grid-template-columns:minmax(0,1fr);gap:7px}.class-details-grid>div{min-height:0;padding:10px 12px}.class-details-code{grid-template-columns:minmax(0,1fr);gap:8px}.class-details-code>span{grid-column:1}.class-details-code>.button{width:100%;min-height:46px}.class-details-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.class-details-actions>.button{width:100%;min-width:0}}
+.landing-header .landing-logo{overflow:hidden;border:0;background:transparent}
+.landing-header .landing-logo img{display:block;width:100%;height:100%;border-radius:inherit;object-fit:cover}
 .teacher-subject-modal{width:min(100%,620px)}
 .teacher-subject-modal-intro{margin:0 0 18px;color:#766b70;font-size:13px;line-height:1.55}
 .teacher-subject-modal .teacher-subject-fields{gap:14px}

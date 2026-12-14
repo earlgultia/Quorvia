@@ -409,3 +409,4 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher Subjects now opens Add/Edit subject forms in the shared responsive modal pattern instead of expanding the page inline.
 - [x] Teacher Class Reports use full-width iOS-safe attendance date filters; attendance records open in a scrollable modal scoped to the selected class.
 - [x] Teacher My Classes cards provide a per-class subject details modal with section, room, status, join policy, class code, and direct classroom navigation.
+- [x] Landing page header branding now uses the Quorvia app icon asset instead of a graduation cap glyph.
