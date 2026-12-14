@@ -1,5 +1,6 @@
 # Development progress
 
+- [x] Student People mobile cards now list Student ID, status, and enrolled date as separate full-width rows with aligned label/value columns, preventing headings such as “STUDENT ID / STATUS / ENROLLED” from running together (no SQL change).
 - [x] Fixed broken student Attendance/Grades mobile descriptions: their headers now stack descriptions above full-width action rows, removing the narrow flex squeeze and allowing normal readable wrapping (no SQL change).
 - [x] Student Attendance and Grades mobile cards now use readable session/status labels and grade breakdown text; check-in and QR actions stack with clear spacing, dates and long values wrap inside cards (no SQL change).
 - [x] Teacher Class Reports now switches attendance and published-grade rows to labeled cards below 1050px, avoiding wide horizontal table scrolling on phones/tablets while retaining the wide printable report layout (no SQL change).

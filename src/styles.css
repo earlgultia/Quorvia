@@ -2023,3 +2023,16 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
   .teacher-subject-live-link{min-height:56px;touch-action:manipulation}
   .teacher-subject-live-link:focus-visible{outline:3px solid #b8758b;outline-offset:2px}
 }
+
+/* Student People roster: separate each identity field into its own readable row. */
+@media(max-width:760px){
+  .people-list:not(.is-manageable) .people-row{grid-template-columns:minmax(0,1fr);gap:0}
+  .people-list:not(.is-manageable) .people-name{grid-column:1;min-width:0}
+  .people-list:not(.is-manageable) .people-student-id,
+  .people-list:not(.is-manageable) .people-status,
+  .people-list:not(.is-manageable) .people-date{display:grid;grid-template-columns:minmax(88px,130px) minmax(0,1fr);align-items:center;gap:10px;min-width:0;min-height:48px;padding:9px 12px;border-bottom:1px solid #f1e9ed;font-size:12px;line-height:1.4;text-align:left;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+  .people-list:not(.is-manageable) .people-student-id::before,
+  .people-list:not(.is-manageable) .people-status::before,
+  .people-list:not(.is-manageable) .people-date::before{min-width:0;font-size:10px;letter-spacing:.25px;line-height:1.35;overflow-wrap:anywhere;word-break:normal}
+  .people-list:not(.is-manageable) .people-date{border-bottom:0}
+}
