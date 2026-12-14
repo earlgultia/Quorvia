@@ -404,3 +404,5 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Student and teacher roster metadata and attendance check-in rows use mobile-safe layouts so status, ID, dates, names, and check-in times remain separated and readable.
 - [x] Teacher My Classes actions are visually grouped into class tools and class status/removal, with touch-sized buttons and a single-column fallback on narrow phones.
 - [x] Student quiz/exam continuation controls use larger mobile copy, code inputs, and buttons with safe-area and iOS input sizing.
+- [x] Teacher Stream Topics panel now has stronger visual hierarchy, per-topic post counts, useful empty-state guidance, and responsive topic tiles.
+- [x] Student locked quiz/exam continuation card spans the full mobile card width, with a clearer warning panel and larger code/continue controls.
