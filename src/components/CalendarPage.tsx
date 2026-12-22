@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
 type ClassRow = { id: string; name: string; section: string | null }
-type AssignmentRow = { id: string; class_id: string; title: string; assigned_at: string; due_at: string; published_at: string | null }
+type AssignmentRow = { id: string; class_id: string; title: string; assigned_at: string; due_at: string; published_at: string | null; allow_resubmission: boolean }
 type QuizRow = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string; published_at: string | null; attempts_allowed: number }
 type CalendarEvent = { id: string; targetId: string; classId: string; className: string; title: string; kind: 'assignment' | 'quiz' | 'exam'; label: string; at: string; draft: boolean }
 
@@ -49,7 +49,7 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
 
       const classIds = visibleClasses.map(item => item.id)
       const [assignmentResult, quizResult] = await Promise.all([
-        client.from('assignments').select('id,class_id,title,assigned_at,due_at,published_at')
+        client.from('assignments').select('id,class_id,title,assigned_at,due_at,published_at,allow_resubmission')
           .in('class_id', classIds).lte('assigned_at', end.toISOString()).gte('due_at', start.toISOString())
           .is('archived_at', null).order('due_at'),
         client.from('quizzes').select('id,class_id,title,activity_type,opens_at,closes_at,published_at,attempts_allowed')
@@ -85,7 +85,7 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
       const classNames = new Map(visibleClasses.map(item => [item.id, `${item.name}${item.section ? ` · ${item.section}` : ''}`]))
       const nextEvents: CalendarEvent[] = []
       for (const assignment of (assignmentResult.data ?? []) as AssignmentRow[]) {
-        if (role === 'student' && submittedIds.has(assignment.id)) continue
+        if (role === 'student' && submittedIds.has(assignment.id) && !assignment.allow_resubmission) continue
         const className = classNames.get(assignment.class_id) ?? 'Class'
         const availableAt = new Date(assignment.assigned_at)
         const dueAt = new Date(assignment.due_at)
@@ -189,7 +189,11 @@ export function CalendarPage({ userId, role }: { userId: string; role: 'teacher'
         const key = dateKey(day)
         const dayEvents = eventsByDay.get(key) ?? []
         const inMonth = day.getMonth() === month.getMonth()
-        return <button type="button" key={key} className={`calendar-day ${inMonth ? '' : 'is-outside'} ${key === selectedDay ? 'is-selected' : ''} ${key === todayKey ? 'is-today' : ''}`} onClick={() => { setSelectedDay(key); if (!inMonth) setMonth(new Date(day.getFullYear(), day.getMonth(), 1)) }} aria-pressed={key === selectedDay}>
+        const accessibleDate = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(day)
+        const accessibleEvents = dayEvents.length
+          ? dayEvents.map(event => `${event.label}: ${event.title}`).join('; ')
+          : 'No scheduled items'
+        return <button type="button" key={key} className={`calendar-day ${inMonth ? '' : 'is-outside'} ${key === selectedDay ? 'is-selected' : ''} ${key === todayKey ? 'is-today' : ''}`} onClick={() => { setSelectedDay(key); if (!inMonth) setMonth(new Date(day.getFullYear(), day.getMonth(), 1)) }} aria-label={`${accessibleDate}. ${accessibleEvents}`} aria-pressed={key === selectedDay}>
           <span className="calendar-day-number">{day.getDate()}</span>
           <span className="calendar-day-events">{dayEvents.slice(0, 2).map(event => <i key={event.id} className={`calendar-dot is-${event.kind}`} title={`${event.label}: ${event.title}`} />)}{dayEvents.length > 2 && <small>+{dayEvents.length - 2}</small>}</span>
         </button>

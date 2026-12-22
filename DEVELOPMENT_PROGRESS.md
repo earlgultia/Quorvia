@@ -457,6 +457,19 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] The read-only Supabase teacher-pilot preflight now verifies that class invitation codes cannot be selected directly and the authorized code RPC is callable only by authenticated users (through SQL step 91).
 - [x] Added the step 91 invitation-code authorization check to the teacher pilot guide, including role and cross-teacher isolation checks.
 - [x] Extended the read-only step 77 preflight to verify the step 91 class-code RPC includes owner-teacher scoping and the Super Admin branch, alongside its grants.
+- [x] Extended the read-only step 77 preflight to verify step 93's gradebook excludes assignments and assessments closed before each student's enrollment.
+- [x] SQL step 93 explicitly revokes direct client access to the internal grade calculator, and the step 77 preflight reports whether anon/authenticated can call it.
+- [x] Step 77 preflight also verifies the four role-scoped gradebook RPCs remain SECURITY DEFINER and executable by authenticated users only.
+- [x] Updated the teacher-pilot guide with step 93 deployment guidance and a late-enrollment gradebook acceptance check.
+- [x] Teacher grade calculation guidance now explains that overdue zeroes apply only when the student was enrolled by the deadline; earlier closed work is excluded (SQL step 93).
+- [x] Assignment review now uses each student's enrollment timestamp to exclude students who joined after the due date from the missing-work count and tells teachers why those students do not affect grade calculations (SQL step 93).
+- [x] Assignment submission review now marks unsubmitted work as pending before the deadline and only labels it missing after the due date.
+- [x] Assignment roster CSV exports the same not-submitted-yet, missing, and joined-after-due statuses as the teacher review screen.
+- [x] Teacher assignment-list submission ratios now use the same enrollment-by-deadline roster as the detailed submission review (SQL step 93).
+- [x] Teacher Class Reports now includes class-scoped assignment progress, due-aware missing counts, late submissions, late-enrollment exclusions, filters, CSV export, and quiet Realtime/focus refresh.
+- [x] Teacher assignment reports now separate returned grades from work still to grade, with a returned-work filter and matching CSV/table counts.
+- [x] Teacher quiz/exam rosters and CSV exports distinguish students who joined after closing from students who were expected to start but did not (SQL step 93 enrollment timestamps).
+- [x] Open teacher quiz/exam rosters now refresh when a student enrollment is approved, removed, or otherwise changes (SQL step 47 Realtime publication/RLS).
 - [x] Student class-code joins now report invalid-code and rate-limit outcomes explicitly; SQL step 92 applies an account-scoped cooldown after repeated invalid guesses and keeps throttle state inaccessible to client roles.
 - [x] Teacher quiz continuation-code rendering now uses the issued code string and safe copy helper; the production TypeScript/Vite build passes.
 - [x] Split the deferred LiveKit UI and client packages into separate cacheable chunks; production build reduced the largest chunk from 751 KB to 621 KB, though Vite still reports the client chunk above 500 KB.
@@ -475,3 +488,15 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Students can retry scheduled notification catch-up after applying a missing SQL step, without reloading the workspace.
 - [x] Live-class raised-hand indicators now clear when a participant disconnects, avoiding stale names in the room interaction bar.
 - [x] Calendar month changes clear the previous month's event markers while new schedule data loads, so stale deadlines cannot be mistaken for the selected month if a request fails.
+- [x] Calendar date buttons announce their full date and scheduled item names to screen readers.
+- [x] Student calendar keeps assignments with resubmissions enabled visible after an initial submission, matching the assignment submission rules.
+- [x] Student assignment status clearly shows when resubmission is allowed after an initial or returned submission.
+- [x] Resubmission status is hidden after a reject-late deadline, matching the server-side submission check.
+- [x] Teachers can revoke a still-valid locked-exam continuation code by issuing a replacement; the database invalidates the earlier code.
+- [x] Replacing a valid locked-exam continuation code now requires confirmation and explains that the existing code will stop working immediately.
+- [x] Teacher subject form and delete confirmation dialogs can be dismissed with Escape when no save or delete is running.
+- [x] Class enrollment and teacher class action confirmation dialogs can be dismissed with Escape without triggering the confirmed action.
+- [x] The teacher's student-removal confirmation can also be dismissed with Escape before removal begins.
+- [x] Added SQL step 93 so assignments and closed assessments only count for students enrolled by their deadline; legacy enrollments without an enrollment timestamp use their request timestamp.
+- [x] Teacher report CSV filenames now identify the attendance date/status filters or the grade export date, making repeated downloads easier to distinguish.
+- [x] Classwork modal backdrops lock page scrolling on touch devices while an actual modal is open, preventing background content from moving underneath it.

@@ -314,6 +314,29 @@ with checks(step, feature, is_ready) as (
       and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%failed_attempts%'
       and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%rate_limited%',
       false
+    )),
+    ('93', 'Gradebook excludes work closed before enrollment', coalesce(
+      pg_get_functiondef(to_regprocedure('public.compute_class_gradebook(uuid,uuid)')::oid) ilike '%a.due_at >= r.enrolled_at%'
+      and pg_get_functiondef(to_regprocedure('public.compute_class_gradebook(uuid,uuid)')::oid) ilike '%c.closes_at >= r.enrolled_at%',
+      false
+    )),
+    ('93', 'Internal grade calculation cannot be called by client roles', coalesce(
+      not has_function_privilege('anon', to_regprocedure('public.compute_class_gradebook(uuid,uuid)'), 'execute')
+      and not has_function_privilege('authenticated', to_regprocedure('public.compute_class_gradebook(uuid,uuid)'), 'execute'),
+      false
+    )),
+    ('93', 'Gradebook RPCs remain authenticated-only SECURITY DEFINER functions', (
+      select count(*) = 4
+      from pg_proc p
+      where p.oid in (
+        to_regprocedure('public.save_class_gradebook_weights(uuid,numeric,numeric)'),
+        to_regprocedure('public.get_class_gradebook(uuid,uuid)'),
+        to_regprocedure('public.publish_class_gradebook(uuid,uuid)'),
+        to_regprocedure('public.get_student_published_grade(uuid,uuid)')
+      )
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
     ))
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status

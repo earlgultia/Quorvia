@@ -54,6 +54,14 @@ export function ClassesPage({ profile }: { profile: { id: string; role: Role } }
     const tab = searchParams.get('tab')
     if (tab === 'classes' || tab === 'requests') setStudentTab(tab)
   }, [profile.role, searchParams])
+  useEffect(() => {
+    if (!confirmAction || busy) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConfirmAction(null)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [confirmAction, busy])
   const focusRequestClassId = searchParams.get('focus')
   useEffect(() => {
     if (!focusRequestClassId || studentTab !== 'requests' || loading || focusedRequestClass.current === focusRequestClassId) return

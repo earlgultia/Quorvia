@@ -141,6 +141,14 @@ export function PeoplePanel({ classId, canManage = false, focusEnrollmentId = nu
     target.scrollIntoView({ behavior: 'smooth', block: 'center' })
     target.focus({ preventScroll: true })
   }, [focusEnrollmentId, loading, pending])
+  useEffect(() => {
+    if (!pendingRemoval || reviewing) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPendingRemoval(null)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [pendingRemoval, reviewing])
 
   const reviewRequest = async (person: Person, approve: boolean) => {
     if (!supabase || !person || !person.enrollment_id) return

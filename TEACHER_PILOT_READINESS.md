@@ -144,7 +144,8 @@
    - Step 90 after steps 4 and 8 so an open student Stream can refresh at the exact scheduled-post release time without exposing scheduled post content.
    - Step 91 so class invitation codes are unavailable to direct table reads and are returned only to the owning teacher or an active Super Admin.
    - Step 92 after steps 2, 3, 5, 9, 38, and 49 so repeated invalid class-code guesses receive an account-scoped cooldown.
-   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, Realtime publication, and the step 91 class-code access guard. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Step 93 after step 22 so the gradebook excludes assignments and assessments that closed before a student's enrollment.
+   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, Realtime publication, the step 91 class-code access guard, and step 93's enrollment-scoped grade calculation and internal function grants. It is read-only and does not replace checking each feature with test teacher/student accounts.
    - Deploy the current `class-live-call` Edge Function after the app update so assessment rooms issue separate student-publish and teacher-subscribe tokens.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
@@ -153,6 +154,8 @@
 ## Pilot workflow
 
 - [ ] In Teacher Reports, change attendance dates/status or grade result filters, clear them, and confirm the default report view returns. Print or save each report as PDF and check the class name, date range, summary, and table appear without app navigation or controls.
+- [ ] In Teacher Reports, review assignment progress for a class with open and overdue work; confirm not-submitted-yet, missing, late, and to-grade counts follow deadlines and enrollment dates, filters work, and CSV export matches the visible report.
+- [ ] Keep the assignment report open while publishing an assignment, receiving a submission, and returning a grade in another tab; confirm counts refresh without reloading (SQL steps 47, 55, and 68 enable enrollment, submission, and assignment Realtime updates; focus and 30-second refresh are fallbacks).
 - [ ] Keep Teacher Reports open while renaming a class in another tab; confirm its class selector and report heading update without a page reload (requires SQL step 88).
 - [ ] Open both Teacher Reports views on a narrow Android or iOS screen; confirm each row displays its field labels and values without needing sideways scrolling, then verify print output remains a table.
 - [ ] On Android Chrome and iOS Safari, confirm the Class Reports title, **Print / Save PDF**, and **Refresh** buttons remain readable and do not overlap at narrow screen widths.
@@ -248,6 +251,11 @@
 - [ ] Test exam continuation codes that are wrong, expired, already used, for another attempt/account, and valid; confirm each error is understandable and failed attempts do not clear the student's code field.
 - [ ] Submit a missed-exam request with valid and invalid reasons, retry an already pending request, and redeem valid/expired/wrong-purpose codes; confirm the reason/code stays available on failure and messages identify the recovery step.
 - [ ] Save gradebook weights and publish a class grade snapshot; verify invalid weights, missing setup, missing graded work, and permission failures are clear, and confirm a failed save keeps the chosen weights in the form.
+- [ ] With step 93 applied, add a student after an assignment due date and after an exam closes; confirm the assignment review does not mark the student missing, neither closed item lowers that student's gradebook result, and work with deadlines on or after enrollment still counts.
+- [ ] Rerun the current step 93 after the grant correction, then rerun step 77 and confirm all four gradebook RPCs are SECURITY DEFINER, executable by authenticated, and unavailable to anon.
+- [ ] Before an assignment deadline, confirm students without a submission show as **Not submitted yet** in the review and CSV; after the deadline, confirm they appear as missing in both.
+- [ ] In the teacher quiz/exam roster and exported CSV, confirm a student who enrolled after the assessment closed is labeled as joining after close rather than not started; students enrolled by close with no attempt should remain not started. If a late-enrolled student gets an approved missed-exam code and starts an attempt, show the attempt status without counting them as never expected to start.
+- [ ] Keep a teacher quiz/exam roster open while approving or removing a student enrollment in another tab; confirm the not-started counts update without reloading (SQL step 47).
 - [ ] Run attendance end to end: teacher starts/ends a session; student checks in by rotating code and QR. Also test archived class, expired sign-in, invalid code, and refresh failure; verify clear messages and that a failed refresh does not clear the last loaded records.
 - [ ] In the class People tab, approve/decline a pending request and remove an enrolled student; verify another-tab review shows a stale-request message, missing enrollment IDs disable controls, and the student receives the correct access change.
 - [ ] Return an assignment grade with valid and invalid scores, and close/reopen an assignment from two tabs; confirm errors preserve entered feedback and stale status changes refresh rather than show false success.

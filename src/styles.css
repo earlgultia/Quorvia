@@ -2220,3 +2220,8 @@ html{scroll-behavior:smooth;scroll-padding-top:84px}body{overflow-x:hidden}butto
 .quiz-proctor-retry-button{min-height:40px;padding:8px 14px;border:1px solid #842b49;border-radius:10px;background:#fff;color:#74213d;font-size:13px;font-weight:700}.quiz-proctor-retry-button:disabled{opacity:.6;cursor:wait}
 
 .notifications-sync-notice{display:flex;align-items:center;justify-content:space-between;gap:8px}.notifications-sync-notice span{min-width:0}.notifications-sync-notice button{flex:none;min-height:32px;padding:5px 10px;border:1px solid #d8b77f;border-radius:8px;background:#fff;color:#76551e;font:inherit;font-size:10px;font-weight:750}.notifications-sync-notice button:disabled{opacity:.55;cursor:wait}@media(max-width:520px){.notifications-sync-notice button{min-height:40px;padding:7px 12px}}
+html:has(.classwork-modal-backdrop:not(.is-closed)),
+body:has(.classwork-modal-backdrop:not(.is-closed)) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}

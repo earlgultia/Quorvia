@@ -87,6 +87,16 @@ export function TeacherSubjectsPage({ userId }: { userId: string }) {
     }
   }, [load, userId])
   const clearForm = () => { setEditing(null); setName(''); setCode(''); setDescription(''); setFormOpen(false) }
+  useEffect(() => {
+    if (!formOpen && !pendingDelete) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || busy) return
+      if (pendingDelete) setPendingDelete(null)
+      else clearForm()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [formOpen, pendingDelete, busy])
   const save = async (event: FormEvent) => {
     event.preventDefault()
     if (!supabase) return
