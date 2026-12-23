@@ -149,39 +149,71 @@ const handleRequest = async (request: Request): Promise<Response> => {
   if (mode === 'start') {
     const { data: existing, error: findError } = await admin.from('class_live_sessions').select('id,room_name').eq('class_id', classId).is('ended_at', null).maybeSingle()
     if (findError) return reply({ error: 'Could not check the current class session. Apply SQL step 78.' }, 500)
-    if (existing) return reply({ error: 'A live class is already running. Reopen the room or end the current session first.' }, 409)
-    session = { id: crypto.randomUUID(), room_name: `qv-${crypto.randomUUID()}` }
-    try { await roomApi.createRoom({ name: session.room_name, emptyTimeout: 300, maxParticipants: 100 }) }
-    catch (cause) {
-      const detail = safeErrorMessage(cause)
-      const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
-      const errorChain = safeErrorChain(cause)
-      const authRejected = /unauthorized|invalid token/i.test(errorChain.join(' '))
-      console.error('LiveKit createRoom failed', { status: status ?? (authRejected ? 'unauthorized' : 'unknown'), cause: errorChain })
-      const hint = authRejected || status === '401' || status === '403'
-        ? 'LiveKit rejected authentication. Confirm the API key and secret are a matching pair from this same LiveKit project.'
-        : status === '404'
-          ? 'LiveKit could not find this project URL. Copy the WebSocket Project URL from that same LiveKit project.'
-          : status === '429'
-            ? 'LiveKit rate-limited room creation. Wait briefly and try again.'
-            : 'LiveKit did not return an HTTP response. Verify the project URL and inspect the low-level cause in Supabase Dashboard → Edge Functions → class-live-call → Logs.'
-      const label = authRejected ? ' (LiveKit authentication failed)' : status ? ` (LiveKit HTTP ${status})` : ''
-      return reply({ error: `Could not create the video room${label}. ${hint}` }, 502)
+    if (existing) {
+      // The teacher may have started the room from another tab or device.
+      // Starting again should reopen that active room instead of failing.
+      session = existing
+    } else {
+      session = { id: crypto.randomUUID(), room_name: `qv-${crypto.randomUUID()}` }
+      try { await roomApi.createRoom({ name: session.room_name, emptyTimeout: 300, maxParticipants: 100 }) }
+      catch (cause) {
+        const detail = safeErrorMessage(cause)
+        const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
+        const errorChain = safeErrorChain(cause)
+        const authRejected = /unauthorized|invalid token/i.test(errorChain.join(' '))
+        console.error('LiveKit createRoom failed', { status: status ?? (authRejected ? 'unauthorized' : 'unknown'), cause: errorChain })
+        const hint = authRejected || status === '401' || status === '403'
+          ? 'LiveKit rejected authentication. Confirm the API key and secret are a matching pair from this same LiveKit project.'
+          : status === '404'
+            ? 'LiveKit could not find this project URL. Copy the WebSocket Project URL from that same LiveKit project.'
+            : status === '429'
+              ? 'LiveKit rate-limited room creation. Wait briefly and try again.'
+              : 'LiveKit did not return an HTTP response. Verify the project URL and inspect the low-level cause in Supabase Dashboard → Edge Functions → class-live-call → Logs.'
+        const label = authRejected ? ' (LiveKit authentication failed)' : status ? ` (LiveKit HTTP ${status})` : ''
+        return reply({ error: `Could not create the video room${label}. ${hint}` }, 502)
+      }
+      const { error: insertError } = await admin.from('class_live_sessions').insert({ id: session.id, class_id: classId, teacher_id: userId, room_name: session.room_name })
+      if (insertError) {
+        try { await roomApi.deleteRoom(session.room_name) } catch { /* best-effort cleanup of the losing room */ }
+        if (insertError.code !== '23505') return reply({ error: 'Could not save the live class session. Apply SQL step 78 and try again.' }, 500)
+        const { data: winner, error: winnerError } = await admin.from('class_live_sessions')
+          .select('id,room_name').eq('class_id', classId).is('ended_at', null).maybeSingle()
+        if (winnerError || !winner) return reply({ error: 'Another start request changed the live session at the same time. Refresh the class and try again.' }, 409)
+        // A parallel tab/device won the unique active-session insert. Reuse that
+        // session so the teacher is not left with an error after a successful start.
+        session = winner
+      }
     }
-    const { error: insertError } = await admin.from('class_live_sessions').insert({ id: session.id, class_id: classId, teacher_id: userId, room_name: session.room_name })
-    if (insertError) { try { await roomApi.deleteRoom(session.room_name) } catch { /* best-effort room cleanup */ }; return reply({ error: insertError.code === '23505' ? 'Another live session was started at the same time. Refresh and join it.' : 'Could not save the live class session. Apply SQL step 78 and try again.' }, insertError.code === '23505' ? 409 : 500) }
   } else {
     if (!sessionId) return reply({ error: 'This live class session is no longer available.' }, 400)
     const { data, error } = await admin.from('class_live_sessions').select('id,room_name').eq('id', sessionId).eq('class_id', classId).is('ended_at', null).maybeSingle()
     if (error) return reply({ error: 'Could not check the live class session. Apply SQL step 78.' }, 500)
-    if (!data) return reply({ error: 'The teacher has ended this live class.' }, 410)
+    if (!data) {
+      if (mode === 'end') {
+        const { data: endedSession, error: endedLookupError } = await admin.from('class_live_sessions')
+          .select('id,ended_at').eq('id', sessionId).eq('class_id', classId).maybeSingle()
+        if (!endedLookupError && endedSession?.ended_at) return reply({ ended: true, alreadyEnded: true })
+      }
+      return reply({ error: 'The teacher has ended this live class.' }, 410)
+    }
     session = data
     if (mode === 'end') {
       try { await roomApi.deleteRoom(session.room_name) } catch (cause) {
         const detail = safeErrorMessage(cause)
         const status = detail.match(/\b(401|403|404|409|429|5\d\d)\b/)?.[1]
-        console.error('LiveKit deleteRoom failed', { status: status ?? 'unknown', cause: safeErrorChain(cause) })
-        return reply({ error: `Could not disconnect participants${status ? ` (LiveKit HTTP ${status})` : ''}. Check the LiveKit API key/secret pair and the function logs in Supabase Dashboard → Edge Functions → class-live-call → Logs.` }, 502)
+        let roomAlreadyRemoved = false
+        if (status === '404') {
+          try {
+            const rooms = await roomApi.listRooms([session.room_name])
+            roomAlreadyRemoved = !rooms.some(room => room.name === session.room_name)
+          } catch { /* Keep the failure if LiveKit cannot confirm the room is gone. */ }
+        }
+        if (!roomAlreadyRemoved) {
+          console.error('LiveKit deleteRoom failed', { status: status ?? 'unknown', cause: safeErrorChain(cause) })
+          return reply({ error: `Could not disconnect participants${status ? ` (LiveKit HTTP ${status})` : ''}. Check the LiveKit API key/secret pair and the function logs in Supabase Dashboard → Edge Functions → class-live-call → Logs.` }, 502)
+        }
+        // Another teacher device already removed the room. Confirming it is
+        // absent makes ending the same session idempotent across devices.
       }
       const { error: endError } = await admin.from('class_live_sessions').update({ ended_at: new Date().toISOString() }).eq('id', session.id).is('ended_at', null)
       if (endError) return reply({ error: 'The room was disconnected, but the session status could not be updated. Refresh the page.' }, 500)

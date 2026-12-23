@@ -275,7 +275,7 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     }
   }
 
-  function openNotification(item: Notification) {
+  async function openNotification(item: Notification) {
     if (!item.read_at) void markRead([item.id])
     setOpen(false)
     if (item.event_key.startsWith('enrollment-request:') && item.class_id) {
@@ -301,11 +301,37 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
     if (item.class_id) {
       if (item.event_key.startsWith('exam-request:')) {
         const requestId = item.event_key.split(':')[1]
+        if (supabase && requestId) {
+          try {
+            const { data: request } = await supabase.from('missed_exam_requests').select('quiz_id').eq('id', requestId).maybeSingle()
+            if (request?.quiz_id) {
+              const { data: quiz } = await supabase.from('quizzes').select('archived_at').eq('id', request.quiz_id).maybeSingle()
+              navigate(`/classes/${item.class_id}?tab=classwork&focus=exam-request&request=${encodeURIComponent(requestId)}${quiz?.archived_at ? '&archived=true' : ''}`)
+              return
+            }
+          } catch {
+            // Fall back to the active classwork route when request metadata is unreachable.
+          }
+        }
         navigate(`/classes/${item.class_id}?tab=classwork&focus=exam-request&request=${encodeURIComponent(requestId)}`)
         return
       }
       if (item.event_key.startsWith('assessment-lock:')) {
-        const attemptId = item.event_key.slice('assessment-lock:'.length)
+        // SQL step 83 appends the flag count to this key, so only the first
+        // segment after the prefix is the attempt UUID.
+        const attemptId = item.event_key.split(':')[1]
+        if (supabase && attemptId) {
+          try {
+            const { data: attempt } = await supabase.from('quiz_attempts').select('quiz_id').eq('id', attemptId).maybeSingle()
+            if (attempt?.quiz_id) {
+              const { data: quiz } = await supabase.from('quizzes').select('archived_at').eq('id', attempt.quiz_id).maybeSingle()
+              navigate(`/classes/${item.class_id}?tab=classwork&focus=quiz-review&quiz=${encodeURIComponent(attempt.quiz_id)}&attempt=${encodeURIComponent(attemptId)}${quiz?.archived_at ? '&archived=true' : ''}`)
+              return
+            }
+          } catch {
+            // Fall back to the class attempt link when review metadata is unreachable.
+          }
+        }
         navigate(`/classes/${item.class_id}?tab=classwork&focus=quiz-submission&attempt=${encodeURIComponent(attemptId)}`)
         return
       }
@@ -320,7 +346,8 @@ export function NotificationsMenu({ userId, role }: { userId: string; role: 'tea
         return
       }
       if (item.event_key.startsWith('attendance-session:') || item.event_key.startsWith('attendance-result:')) {
-        navigate(`/classes/${item.class_id}?tab=attendance`)
+        const sessionId = item.event_key.split(':')[1]
+        navigate(`/classes/${item.class_id}?tab=attendance&attendanceSession=${encodeURIComponent(sessionId)}`)
         return
       }
       const isAnswerReview = item.event_key.startsWith('assessment-review:')

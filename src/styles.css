@@ -2225,3 +2225,6 @@ body:has(.classwork-modal-backdrop:not(.is-closed)) {
   overflow: hidden;
   overscroll-behavior: none;
 }
+.teacher-report-assessment-open{max-width:100%;padding:0;border:0;background:transparent;color:#641832;font:inherit;font-weight:750;text-align:left;text-decoration:underline;text-decoration-color:#d8b8c4;text-underline-offset:3px;overflow-wrap:anywhere;cursor:pointer}.teacher-report-assessment-open:hover{color:#8b2447;text-decoration-color:currentColor}.teacher-report-assessment-open:focus-visible{outline:3px solid #b98094;outline-offset:3px;border-radius:3px}
+.attendance-session-card[id]{scroll-margin-block:24px}
+.attendance-session-card:focus{outline:3px solid rgba(121,31,61,.42);outline-offset:3px;box-shadow:0 0 0 6px rgba(121,31,61,.1)}

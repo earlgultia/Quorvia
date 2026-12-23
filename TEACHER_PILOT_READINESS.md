@@ -145,7 +145,7 @@
    - Step 91 so class invitation codes are unavailable to direct table reads and are returned only to the owning teacher or an active Super Admin.
    - Step 92 after steps 2, 3, 5, 9, 38, and 49 so repeated invalid class-code guesses receive an account-scoped cooldown.
    - Step 93 after step 22 so the gradebook excludes assignments and assessments that closed before a student's enrollment.
-   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, Realtime publication, the step 91 class-code access guard, and step 93's enrollment-scoped grade calculation and internal function grants. It is read-only and does not replace checking each feature with test teacher/student accounts.
+   - Run the current `supabase/77_teacher_pilot_preflight.sql` in SQL Editor to check key core and later-step objects, version-specific function logic, RLS policies, Realtime publication, step 78 live-room membership visibility, uniqueness, and read-only access, step 79 proctor-flag and missed-exam request visibility, eligibility, uniqueness, teacher review, and duplicate-signal safeguards, plus hashed, one-use, owner-bound and replacement teacher exam-code guarantees; step 81 profile repair is checked for caller-only scope, required student identity fields, and trusted invitation-role recovery. Step 92's throttle is checked for one private counter per student. It also checks the step 91 class-code access guard and step 93's enrollment-scoped grade calculation and internal function grants. It is read-only and does not replace checking each feature with test teacher/student accounts.
    - Deploy the current `class-live-call` Edge Function after the app update so assessment rooms issue separate student-publish and teacher-subscribe tokens.
 4. Confirm the `invite-user` Edge Function is deployed. Set its `APP_ORIGIN` secret to the exact HTTPS app origin, and allow the password setup/reset redirect URL in Supabase Auth. Send one invitation to a test teacher and verify the email, password setup, and teacher role before inviting the pilot group.
 5. After deploying an app version that includes avatar cleanup, redeploy `delete-account`. Verify account deletion only with a disposable test account; it permanently deletes that account and its stored profile picture.
@@ -155,6 +155,9 @@
 
 - [ ] In Teacher Reports, change attendance dates/status or grade result filters, clear them, and confirm the default report view returns. Print or save each report as PDF and check the class name, date range, summary, and table appear without app navigation or controls.
 - [ ] In Teacher Reports, review assignment progress for a class with open and overdue work; confirm not-submitted-yet, missing, late, and to-grade counts follow deadlines and enrollment dates, filters work, and CSV export matches the visible report.
+- [ ] In Teacher Reports, review quiz/exam progress before and after an assessment closes; confirm availability reads Scheduled/Open/Closed/Archived correctly, late-enrolled students are excluded, missed starts appear only after close, latest attempts drive statuses, locked attempts and written grading backlog are visible, and CSV/filter results match the table (SQL steps 12, 47, 68, and 79).
+- [ ] Open an assessment row in Teacher Reports; verify the roster modal shows each enrolled student's latest attempt, score, warning count, lock state, attempt count, and joined-after-close label, including long names and narrow mobile widths. Export the roster CSV and compare its rows/statuses with the dialog.
+- [ ] On the teacher dashboard, create one missed-exam request and one locked attempt; verify both appear as separate actionable queue items ahead of routine grading, open the correct request/attempt in Classwork, and update after teacher review or code issuance without a dashboard reload (SQL step 79).
 - [ ] Keep the assignment report open while publishing an assignment, receiving a submission, and returning a grade in another tab; confirm counts refresh without reloading (SQL steps 47, 55, and 68 enable enrollment, submission, and assignment Realtime updates; focus and 30-second refresh are fallbacks).
 - [ ] Keep Teacher Reports open while renaming a class in another tab; confirm its class selector and report heading update without a page reload (requires SQL step 88).
 - [ ] Open both Teacher Reports views on a narrow Android or iOS screen; confirm each row displays its field labels and values without needing sideways scrolling, then verify print output remains a table.
@@ -190,6 +193,7 @@
 - [ ] Teacher regenerates a class code after confirmation; verify the old code can no longer enroll a new student and already enrolled students keep class access.
 - [ ] After applying step 91, confirm students cannot read any class invitation codes, the owning teacher can see only their own class codes, an unrelated teacher receives no codes, and an active Super Admin can manage codes across classes.
 - [ ] After applying step 92, use a disposable student account to enter eight invalid class codes; confirm the next attempt is rate-limited, the join modal keeps its input visible, and a correct code is accepted again after the cooldown.
+- [ ] Run step 77 after step 92 and confirm the cooldown check reports `READY` for eight failed attempts, the 15-minute block, and the bounded counter.
 - [ ] Keep a student or teacher inside a class while another tab edits its name, section, or room; confirm the open classroom heading updates immediately (requires SQL step 88).
 - [ ] Keep the teacher subject library open while changing a class's subject in another tab; confirm the usage count and class live-call link update (requires SQL steps 88–89), also confirm changes made in another tab appear when the subject page regains focus.
 - [ ] With steps 86 and 87 applied, confirm the teacher's pending enrollment alert clears when the request is approved or declined, and the missed-exam alert clears when a code is issued, declined, or redeemed.
@@ -285,3 +289,27 @@ Run the quiz attempt on desktop Chrome, Android Chrome, and iOS Safari before us
 ## Go/no-go
 
 Start the teacher pilot after the invite flow and the core class, assignment, attendance, and grade workflows pass with test accounts. Keep monitored quizzes out of high-stakes use until the device/network check passes. Record any failed step with the account role, device/browser, and visible error so it can be fixed before expanding the pilot.
+- [ ] Verify the review queue pluralizes multiple missed-exam requests and locked attempts, and each row opens the matching request or locked attempt in the archived or active assessment.
+- [ ] Navigate to a quiz, locked attempt, and missed-exam request using the dashboard review links; verify keyboard focus moves to the opened item and remains visibly identifiable.
+- [ ] Double-tap the issue/replace continuation-code action on a locked attempt and a missed-exam request; confirm only one code action runs and the displayed code remains valid.
+- [ ] Double-submit a valid one-time continuation code on mobile and desktop; confirm one redemption occurs and the same attempt resumes with saved answers intact.
+- [ ] Rapidly double-submit a missed-exam request and an approved access code in Take Exam; confirm one RPC runs per action, the reason stays intact on failure, and a successful code opens one exam attempt.
+- [ ] Confirm focused review cards show a visible maroon focus ring after opening each item from a keyboard-operated dashboard link.
+- [ ] In a disposable project without SQL step 79, open the teacher dashboard and confirm it gives the exact migration step and a retry action; apply the step and confirm the review queue loads.
+- [ ] Open the header account menu on desktop and mobile; confirm Help and Settings preload on pointer/focus and still navigate correctly.
+- [ ] Apply SQL steps 79 and 83, trigger first and repeated exam locks, and open each teacher notification; confirm the correct attempt opens, including after its quiz is archived.
+- [ ] Simulate a quiz metadata fetch failure while opening an exam-lock notification; confirm it still navigates to the class attempt fallback.
+- [ ] Create a missed-exam request, archive its assessment, then open the teacher notification; confirm Classwork switches to archived assessments and focuses the exact request.
+- [ ] Run SQL step 77 after applying step 83; confirm the repeated-lock notification key check passes and returns the attempt UUID plus flag count format.
+- [ ] Run SQL step 77 after step 79; confirm the missed-exam notification trigger check passes before testing request alerts in the teacher account.
+- [ ] Open an attendance-start alert as a student and an attendance-result alert after a teacher closes a session; confirm each opens Attendance and scrolls to the matching session with a visible focus outline.
+- [ ] Start a live class and open its notification from the student account; confirm the live-call panel resolves the session ID from that alert and offers the matching room to join.
+- [ ] After ending a live class, open its older student notification and confirm the panel clearly says that referenced session has ended.
+- [ ] Rapidly tap Start live class, Join class, and End for everyone; confirm each action sends only one request and the UI ends in the correct room state.
+- [ ] Deploy the updated `class-live-call` function and start the same class from two teacher devices at nearly the same time; confirm both devices join the single active room and only one session is created.
+- [ ] With a live class already open in one tab, tap Start live class from a second teacher tab; confirm the second tab joins the active room instead of showing an already-running error.
+- [ ] With the updated function deployed, end the same live class from two teacher devices at nearly the same time; confirm both actions finish cleanly and all students leave the room.
+- [ ] After ending the live class on one device, press End for everyone from the other still-open teacher tab; confirm the already-ended session returns success without an error.
+- [ ] After applying steps 22 and 93, run SQL step 77 and confirm both gradebook authorization checks pass; verify the assigned teacher can compute/publish grades, an unrelated teacher cannot, and an enrolled student can only read their own published grade.
+- [ ] Rerun SQL step 77 after updating its preflight text matching; confirm the two step 79 read-policy checks and step 92 cooldown check now report READY. If any remain MISSING, apply the matching policy from step 79 or function from step 92 and rerun.
+- [ ] Rerun SQL step 77; confirm the step 92 cooldown check is READY. If it remains MISSING, share that refreshed result so the actual database function text can be compared with step 92.

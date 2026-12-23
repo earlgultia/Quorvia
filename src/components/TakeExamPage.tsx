@@ -22,6 +22,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
   const [refreshing, setRefreshing] = useState(false)
   const [hasEnrolledClasses, setHasEnrolledClasses] = useState(false)
   const [busyKey, setBusyKey] = useState('')
+  const busyKeyRef = useRef('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const loadSequence = useRef(0)
@@ -115,7 +116,8 @@ export function TakeExamPage({ userId }: { userId: string }) {
 
   const requestExam = async (event: FormEvent<HTMLFormElement>, exam: Exam) => {
     event.preventDefault()
-    if (!supabase || busyKey) return
+    if (!supabase || busyKeyRef.current) return
+    busyKeyRef.current = exam.id
     setBusyKey(exam.id); setError(''); setNotice('')
     try {
       const { error: requestError } = await supabase.rpc('request_missed_exam', { target_quiz: exam.id, request_reason: reasons[exam.id] ?? '' })
@@ -129,12 +131,13 @@ export function TakeExamPage({ userId }: { userId: string }) {
       else { setNotice(`Your request for ${exam.title} was sent to your teacher.`); setReasons(current => ({ ...current, [exam.id]: '' })); await load(true) }
     } catch {
       setError('Your request could not be sent. Your reason is still here; check your connection and try again.')
-    } finally { setBusyKey('') }
+    } finally { busyKeyRef.current = ''; setBusyKey('') }
   }
 
   const redeemCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase || busyKey) return
+    if (!supabase || busyKeyRef.current) return
+    busyKeyRef.current = 'code'
     setBusyKey('code'); setError(''); setNotice('')
     try {
       const { data, error: redeemError } = await supabase.rpc('redeem_quiz_access_code', { target_code: code, expected_attempt: null })
@@ -151,7 +154,7 @@ export function TakeExamPage({ userId }: { userId: string }) {
       navigate(`/classes/${access.class_id}?tab=classwork&focus=assessment-published&quiz=${encodeURIComponent(access.quiz_id)}&resumeAttempt=${encodeURIComponent(access.attempt_id)}`)
     } catch {
       setError('The code could not be checked. It is still here; check your connection and try again.')
-    } finally { setBusyKey('') }
+    } finally { busyKeyRef.current = ''; setBusyKey('') }
   }
 
   const examRequest = (quizId: string) => requests.find(row => row.quiz_id === quizId)

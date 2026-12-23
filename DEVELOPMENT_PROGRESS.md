@@ -468,6 +468,14 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Teacher assignment-list submission ratios now use the same enrollment-by-deadline roster as the detailed submission review (SQL step 93).
 - [x] Teacher Class Reports now includes class-scoped assignment progress, due-aware missing counts, late submissions, late-enrollment exclusions, filters, CSV export, and quiet Realtime/focus refresh.
 - [x] Teacher assignment reports now separate returned grades from work still to grade, with a returned-work filter and matching CSV/table counts.
+- [x] Teacher Class Reports now includes class-scoped quiz and exam completion reporting with latest-attempt status, missed-start counts after close, written grading backlog, locked attempts, average completed scores, filters, CSV export, and Realtime refresh (SQL steps 12, 47, 68, and 79).
+- [x] Teachers can open an assessment report row to review each enrolled student's latest attempt, score, warnings, lock status, and late-enrollment exclusion in an accessible roster dialog.
+- [x] Assessment reports can filter in-progress quizzes/exams and export the student-level roster with attempt state, score, warnings, lock, and enrollment timing.
+- [x] Assessment report reads now page through class enrollments, quizzes, attempts, and profiles so Supabase's 1,000-row response cap does not silently truncate larger reports.
+- [x] Assignment reports also page through enrollment, assignment, and submission rows; assessment-attempt filters are split into bounded ID batches to avoid oversized requests.
+- [x] Quiz/exam reports identify scheduled, currently open, closed, and archived assessments in the table and CSV, with matching availability filters.
+- [x] Teacher dashboard review queue now surfaces pending missed-exam requests and proctor-locked attempts, with direct links to the matching Classwork review item and Realtime refresh (SQL step 79).
+- [x] The dashboard review queue prioritizes currently locked exams and missed-exam requests ahead of routine grading work.
 - [x] Teacher quiz/exam rosters and CSV exports distinguish students who joined after closing from students who were expected to start but did not (SQL step 93 enrollment timestamps).
 - [x] Open teacher quiz/exam rosters now refresh when a student enrollment is approved, removed, or otherwise changes (SQL step 47 Realtime publication/RLS).
 - [x] Student class-code joins now report invalid-code and rate-limit outcomes explicitly; SQL step 92 applies an account-scoped cooldown after repeated invalid guesses and keeps throttle state inaccessible to client roles.
@@ -500,3 +508,44 @@ Phase 3 remaining: additional classroom actions. Apply SQL steps 8, 10, 11, 12, 
 - [x] Added SQL step 93 so assignments and closed assessments only count for students enrolled by their deadline; legacy enrollments without an enrollment timestamp use their request timestamp.
 - [x] Teacher report CSV filenames now identify the attendance date/status filters or the grade export date, making repeated downloads easier to distinguish.
 - [x] Classwork modal backdrops lock page scrolling on touch devices while an actual modal is open, preventing background content from moving underneath it.
+- [x] Teacher dashboard review queue now labels access requests and locked exam attempts with clear plural counts and a dedicated continuation-code icon.
+- [x] Teacher assessment queue links now move keyboard focus to the destination quiz, locked attempt, or missed-exam request as well as scrolling it into view.
+- [x] Teacher continuation-code issuance now takes a synchronous in-flight lock so rapid double taps cannot generate a second code and invalidate the one being shared.
+- [x] Student one-time exam-code redemption now has a synchronous guard so rapid repeat submits cannot race the single-use code or overwrite the successful resume state.
+- [x] Take Exam now synchronously serializes missed-exam requests and code redemptions, preventing rapid duplicate submits from racing one-use codes or request state.
+- [x] Focused assessment, locked-attempt, and missed-request destinations now show a maroon focus ring after a teacher review link opens them.
+- [x] Teacher dashboard now points directly to SQL step 79 when missed-exam request or locked-attempt review queries reveal the recovery schema is missing.
+- [x] Header account-menu Help and Settings destinations now preload their lazy page code on pointer or keyboard focus, matching the main sidebar navigation.
+- [x] Exam-lock notification routing now extracts the attempt UUID separately from SQL step 83's appended flag count and opens the exact assessment attempt, including archived assessments.
+- [x] Exam-lock notification routing falls back to the class attempt link if quiz metadata cannot be fetched, instead of leaving notification navigation unhandled.
+- [x] Missed-exam request notifications now resolve the related assessment's archived state before routing, so teachers can open requests on archived quizzes and exams.
+- [x] SQL step 77 preflight now verifies SQL step 83 lock notifications preserve the attempt ID and cumulative flag count expected by the teacher notification router.
+- [x] SQL step 77 preflight verifies the SQL step 79 teacher missed-exam notification trigger is installed and includes the request ID used by the app's direct review route.
+- [x] Attendance open/result notifications now preserve their session UUID in the route, scroll to the matching attendance session, and give it a visible maroon focus outline.
+- [x] Live-class notifications now resolve the exact session UUID carried in the alert instead of silently selecting another active room.
+- [x] A student opening a stale live-class alert now sees that its referenced session ended, instead of an ambiguous no-call message.
+- [x] Live-class join/start and end actions use synchronous in-flight guards, preventing rapid taps from sending duplicate edge-function requests.
+- [x] When two devices start the same class at once, the losing live-start request now joins the room whose active session won the database uniqueness check instead of returning a misleading failure.
+- [x] A Start request from a stale teacher tab now reuses the already active session and issues a join token, rather than showing an already-running error.
+- [x] Live-class end is idempotent across teacher devices: a 404 from room deletion is accepted only after LiveKit confirms the room is already gone, then the session is marked ended.
+- [x] Repeated end requests made after a session is already marked ended now return success for that exact class session instead of surfacing a false 410 error.
+- [x] SQL step 77 preflight now checks SQL step 78's one-active-room index and confirms authenticated users can read live-session state but cannot directly mutate it; the preflight version note now covers step 93.
+- [x] SQL step 77 now verifies SQL step 92's exact class-code cooldown threshold, 15-minute duration, active-block guard, and bounded attempt counter.
+- [x] SQL step 77 now verifies the SQL step 78 live-session read policy explicitly restricts visibility to assigned teachers and enrolled students.
+- [x] SQL step 77 now checks step 79's exam-code redemption grants, code expiry, hashed storage, target attempt length, and one-use consumption behavior.
+- [x] SQL step 77 now checks step 79's proctor flag table is client read-only and the authenticated flag RPC checks student ownership/enrollment before applying the three-flag lock.
+- [x] SQL step 77 verifies proctor events use supported flag codes and suppress identical signals repeated within 20 seconds.
+- [x] SQL step 77 checks that only the student who took an assessment and its assigned teacher can read that attempt's proctor flags.
+- [x] SQL step 77 checks missed-exam requests are readable only by the requesting student and the class's assigned teacher.
+- [x] SQL step 77 verifies missed-exam requests require a closed published exam and reject students who already have an attempt.
+- [x] SQL step 77 verifies issuing a replacement exam code consumes earlier valid codes scoped to that same request or attempt.
+- [x] SQL step 77 verifies only the assigned teacher can review pending missed-exam requests through the authenticated review RPC.
+- [x] SQL step 77 verifies the database enforces one missed-exam request per student and exam.
+- [x] SQL step 77 checks exam-code redemption matches both the authenticated student and the expected locked attempt.
+- [x] SQL step 77 verifies exam-code storage has a unique bytea hash and no plaintext code column.
+- [x] SQL step 77 checks step 81 profile repair is parameterless, caller-scoped, and derives restored teacher role from Auth invitation state; profile load remains caller-only.
+- [x] SQL step 77 verifies non-invited profile recovery requires student identity/name metadata and never reads a client role field.
+- [x] SQL step 77 verifies class-code throttling keeps one private failure counter per student account.
+- [x] SQL step 77 now checks step 93 gradebook writes and teacher reads require the assigned teacher or an active administrator, and student grade reads are limited to the enrolled caller's published row.
+- [x] SQL step 77 normalizes PostgreSQL deparsed policy/function text before checking step 79 read scopes and step 92 cooldown details, reducing formatting-only false MISSING results.
+- [x] SQL step 77 accepts PostgreSQL's normalized >= / <= rendering of step 92's bounded failure-counter constraint as equivalent to BETWEEN 0 AND 8.

@@ -1,6 +1,6 @@
 -- Step 77: read-only preflight for core and later teacher-pilot SQL features.
 -- Run in Supabase SQL Editor after applying the numbered setup files.
--- This checks expected objects and version-specific function logic through step 92; it does not apply or modify SQL.
+-- This checks expected objects and version-specific function logic through step 93; it does not apply or modify SQL.
 
 with checks(step, feature, is_ready) as (
   values
@@ -128,6 +128,29 @@ with checks(step, feature, is_ready) as (
       select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relname = 'class_live_sessions' and c.relrowsecurity
     )),
+    ('78', 'Live session visibility is limited to the assigned teacher and enrolled students', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'class_live_sessions'
+        and policyname = 'Class members can view live session state'
+        and roles @> array['authenticated']::name[]
+        and coalesce(qual, '') ilike '%is_active_teacher_of%'
+        and coalesce(qual, '') ilike '%is_enrolled_student%'
+    )),
+    ('78', 'A class cannot have two active live rooms', exists (
+      select 1 from pg_indexes
+      where schemaname = 'public' and tablename = 'class_live_sessions'
+        and indexname = 'one_active_live_session_per_class'
+        and indexdef ilike '%unique%'
+        and indexdef ilike '%where (ended_at is null)%'
+    )),
+    ('78', 'Authenticated class members can read but cannot mutate live-session rows', case
+      when to_regclass('public.class_live_sessions') is null then false
+      else has_table_privilege('authenticated', 'public.class_live_sessions', 'select')
+        and not has_table_privilege('authenticated', 'public.class_live_sessions', 'insert')
+        and not has_table_privilege('authenticated', 'public.class_live_sessions', 'update')
+        and not has_table_privilege('authenticated', 'public.class_live_sessions', 'delete')
+      end
+    ),
     ('78', 'Live class start notification trigger exists', exists (
       select 1 from pg_trigger where tgrelid = to_regclass('public.class_live_sessions')
         and tgname = 'class_live_started_notify_students' and not tgisinternal
@@ -135,27 +158,156 @@ with checks(step, feature, is_ready) as (
     ('78', 'Live class sessions are in Supabase Realtime publication', exists (
       select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'class_live_sessions'
     )),
-    ('79', 'Persistent proctor-flag table has row-level security', exists (
-      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relname = 'quiz_proctor_flags' and c.relrowsecurity
+    ('79', 'Proctor flags have RLS and clients cannot create or edit flag records', case
+      when to_regclass('public.quiz_proctor_flags') is null then false
+      else exists (
+        select 1 from pg_class c where c.oid = to_regclass('public.quiz_proctor_flags') and c.relrowsecurity
+      ) and has_table_privilege('authenticated', 'public.quiz_proctor_flags', 'select')
+        and not has_table_privilege('authenticated', 'public.quiz_proctor_flags', 'insert')
+        and not has_table_privilege('authenticated', 'public.quiz_proctor_flags', 'update')
+        and not has_table_privilege('authenticated', 'public.quiz_proctor_flags', 'delete')
+      end
+    ),
+    ('79', 'Proctor-flag reads are limited to the student and assigned class teacher', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'quiz_proctor_flags'
+        and policyname = 'Students and class teachers read proctor flags'
+        and roles @> array['authenticated']::name[]
+        and regexp_replace(coalesce(qual, ''), '[[:space:]]', '', 'g') ilike '%student_id=(selectauth.uid()%'
+        and regexp_replace(coalesce(qual, ''), '[[:space:]]', '', 'g') ilike '%is_active_teacher_of(%class_id%)%'
     )),
-    ('79', 'Three-flag exam lock RPC exists', coalesce(
-      pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%proctor_locked_at = now()%'
-      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%ends_at = ''infinity''%', false
+    ('79', 'Proctor flag RPC is authenticated-only, checks attempt ownership, and locks at three', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%a.student_id <> (select auth.uid())%'
+          and pg_get_functiondef(p.oid) ilike '%public.is_enrolled_student(q.class_id)%'
+          and pg_get_functiondef(p.oid) ilike '%total_flags >= 3%'
+          and pg_get_functiondef(p.oid) ilike '%proctor_locked_at = now()%'
+          and pg_get_functiondef(p.oid) ilike '%ends_at = ''infinity''%', false)
     )),
-    ('79', 'Teacher one-time exam-code RPC exists', to_regprocedure('public.issue_quiz_access_code(uuid,uuid)') is not null),
+    ('79', 'Proctor flag RPC validates supported event types and suppresses rapid duplicate signals', coalesce(
+      pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%target_code not in (%face_missing%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%multiple_faces%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%gaze_estimate%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%face_direction%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%tab_hidden%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%f.created_at > now() - interval ''20 seconds''%',
+      false
+    )),
+    ('79', 'Teacher one-time exam-code RPC is authenticated-only and checks class ownership', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%public.is_active_teacher_of(q.class_id)%', false)
+    )),
     ('79', 'Student exam-code redemption RPC verifies the target attempt', to_regprocedure('public.redeem_quiz_access_code(text,uuid)') is not null),
-    ('79', 'Missed-exam request RPC exists', to_regprocedure('public.request_missed_exam(uuid,text)') is not null),
-    ('79', 'Missed-exam requests have row-level security', exists (
-      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relname = 'missed_exam_requests' and c.relrowsecurity
+    ('79', 'Exam-code redemption is authenticated-only and consumes one valid code once', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.redeem_quiz_access_code(text,uuid)')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%length(normalized) <> 10%'
+          and pg_get_functiondef(p.oid) ilike '%code_row.student_id <> caller%'
+          and pg_get_functiondef(p.oid) ilike '%code_row.consumed_at is not null%'
+          and pg_get_functiondef(p.oid) ilike '%code_row.expires_at <= now()%'
+          and pg_get_functiondef(p.oid) ilike '%code_row.attempt_id is distinct from expected_attempt%'
+          and pg_get_functiondef(p.oid) ilike '%set consumed_at = now()%', false)
     )),
-    ('79', 'Exam access-code table denies direct client access', exists (
-      select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relname = 'quiz_access_codes' and c.relrowsecurity
+    ('79', 'Teacher codes are stored as hashes and expire after thirty minutes', coalesce(
+      pg_get_functiondef(to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')::oid) ilike '%extensions.digest(code_value, ''sha256'')%'
+      and pg_get_functiondef(to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')::oid) ilike '%code_hash_value%'
+      and pg_get_functiondef(to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')::oid) ilike '%interval ''30 minutes''%',
+      false
+    )),
+    ('79', 'Replacing an exam code consumes earlier valid codes for the same request or attempt', coalesce(
+      pg_get_functiondef(to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')::oid) ilike '%update public.quiz_access_codes set consumed_at = now()%'
+      and pg_get_functiondef(to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')::oid) ilike '%target_request_id is not null and request_id = target_request_id%'
+      and pg_get_functiondef(to_regprocedure('public.issue_quiz_access_code(uuid,uuid)')::oid) ilike '%target_attempt_id is not null and attempt_id = target_attempt_id%',
+      false
+    )),
+    ('79', 'Missed-exam request RPC requires an enrolled student with no prior attempt on a closed exam', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.request_missed_exam(uuid,text)')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%p.role = ''student''%'
+          and pg_get_functiondef(p.oid) ilike '%public.is_enrolled_student(q.class_id)%'
+          and pg_get_functiondef(p.oid) ilike '%q.activity_type <> ''exam''%'
+          and pg_get_functiondef(p.oid) ilike '%q.closes_at > now()%'
+          and pg_get_functiondef(p.oid) ilike '%a.quiz_id = q.id and a.student_id = caller%', false)
+    )),
+    ('79', 'Missed-exam review is authenticated-only and restricted to the assigned teacher on pending requests', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.review_missed_exam_request(uuid,boolean)')
+        and p.prosecdef
+        and has_function_privilege('authenticated', p.oid, 'execute')
+        and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%req.status <> ''pending''%'
+          and pg_get_functiondef(p.oid) ilike '%public.is_active_teacher_of(req.class_id)%'
+          and pg_get_functiondef(p.oid) ilike '%public.issue_quiz_access_code(req.id, null)%', false)
+    )),
+    ('79', 'Missed-exam request alert includes its request ID for teacher routing', exists (
+      select 1 from pg_trigger
+      where tgrelid = to_regclass('public.missed_exam_requests')
+        and tgname = 'missed_exam_request_notify_teacher'
+        and not tgisinternal
+    ) and coalesce(
+      pg_get_functiondef(to_regprocedure('public.notify_teacher_of_missed_exam_request()')::oid) ilike '%exam-request:%'
+      and pg_get_functiondef(to_regprocedure('public.notify_teacher_of_missed_exam_request()')::oid) ilike '%new.id::text%', false
+    )),
+    ('79', 'Missed-exam requests have row-level security and are RPC-write-only', case
+      when to_regclass('public.missed_exam_requests') is null then false
+      else exists (
+        select 1 from pg_class c where c.oid = to_regclass('public.missed_exam_requests') and c.relrowsecurity
+      ) and has_table_privilege('authenticated', 'public.missed_exam_requests', 'select')
+        and not has_table_privilege('authenticated', 'public.missed_exam_requests', 'insert')
+        and not has_table_privilege('authenticated', 'public.missed_exam_requests', 'update')
+        and not has_table_privilege('authenticated', 'public.missed_exam_requests', 'delete')
+      end
+    ),
+    ('79', 'A student can have only one missed-exam request per exam', exists (
+      select 1 from pg_constraint
+      where conrelid = to_regclass('public.missed_exam_requests')
+        and conname = 'missed_exam_requests_quiz_id_student_id_key'
+        and contype = 'u'
+        and pg_get_constraintdef(oid) ilike '%unique (quiz_id, student_id)%'
+    )),
+    ('79', 'Missed-exam request reads are limited to the requester and assigned teacher', exists (
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'missed_exam_requests'
+        and policyname = 'Student and assigned teacher read missed exam requests'
+        and roles @> array['authenticated']::name[]
+        and regexp_replace(coalesce(qual, ''), '[[:space:]]', '', 'g') ilike '%student_id=(selectauth.uid()%'
+        and regexp_replace(coalesce(qual, ''), '[[:space:]]', '', 'g') ilike '%is_active_teacher_of(%class_id%)%'
+    )),
+    ('79', 'Exam access-code table denies direct client access', case
+      when to_regclass('public.quiz_access_codes') is null then false
+      else exists (
+        select 1 from pg_class c where c.oid = to_regclass('public.quiz_access_codes') and c.relrowsecurity
+      ) and not exists (
+        select 1 from pg_policies where schemaname = 'public' and tablename = 'quiz_access_codes'
+      ) and not has_table_privilege('authenticated', 'public.quiz_access_codes', 'select')
+      end
+    ),
+    ('79', 'Exam access codes are stored only as unique hashes', exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'quiz_access_codes'
+        and column_name = 'code_hash' and data_type = 'bytea'
     ) and not exists (
-      select 1 from pg_policies where schemaname = 'public' and tablename = 'quiz_access_codes'
-    ) and not has_table_privilege('authenticated', 'public.quiz_access_codes', 'select')),
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'quiz_access_codes' and column_name = 'code'
+    ) and exists (
+      select 1 from pg_constraint
+      where conrelid = to_regclass('public.quiz_access_codes')
+        and conname = 'quiz_access_codes_code_hash_key' and contype = 'u'
+    )),
     ('79', 'Exam recovery tables are in Supabase Realtime publication', (
       select count(*) = 3 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public'
@@ -186,19 +338,35 @@ with checks(step, feature, is_ready) as (
       and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%p.published_at <= now()%'
       and pg_get_functiondef(to_regprocedure('public.sync_due_class_post_notifications()')::oid) ilike '%on conflict (recipient_id, event_key) do nothing%', false
     )),
-    ('81', 'Login profile repair RPC is authenticated-only', exists (
+    ('81', 'Login profile repair RPC only recreates the caller from trusted Auth invitation state', exists (
       select 1 from pg_proc p
       where p.oid = to_regprocedure('public.ensure_own_login_profile()')
+        and p.pronargs = 0
         and p.prosecdef
         and has_function_privilege('authenticated', p.oid, 'execute')
         and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%where p.id = caller%'
+          and pg_get_functiondef(p.oid) ilike '%where u.id = caller%'
+          and pg_get_functiondef(p.oid) ilike '%account.invited_at is not null%'
+          and pg_get_functiondef(p.oid) ilike '%values (caller, account_role%', false)
     )),
-    ('81', 'Login profile recovery RPC is installed and authenticated-only', exists (
+    ('81', 'Login profile recovery RPC returns only the caller profile after repair', exists (
       select 1 from pg_proc p
       where p.oid = to_regprocedure('public.load_own_login_profile()')
+        and p.pronargs = 0
         and p.prosecdef
         and has_function_privilege('authenticated', p.oid, 'execute')
         and not has_function_privilege('anon', p.oid, 'execute')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%public.ensure_own_login_profile()%'
+          and pg_get_functiondef(p.oid) ilike '%where p.id = caller%', false)
+    )),
+    ('81', 'Student profile recovery requires Student ID and name metadata without trusting a client role', exists (
+      select 1 from pg_proc p
+      where p.oid = to_regprocedure('public.ensure_own_login_profile()')
+        and coalesce(pg_get_functiondef(p.oid) ilike '%account_role := ''student''::public.app_role%'
+          and pg_get_functiondef(p.oid) ilike '%account.raw_user_meta_data ->> ''student_number''%'
+          and pg_get_functiondef(p.oid) ilike '%if school_id is null or first_value = '''' or last_value = ''''%'
+          and pg_get_functiondef(p.oid) not ilike '%raw_user_meta_data ->> ''role''%', false)
     )),
     ('82', 'Live proctor signaling read policy permits both call participants', exists (
       select 1 from pg_policies
@@ -222,6 +390,11 @@ with checks(step, feature, is_ready) as (
       pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%a.proctor_flag_count < 3%'
       and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%proctor_locked_at = now()%'
       and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%total_flags := a.proctor_flag_count + 1%', false
+    )),
+    ('83', 'Repeated lock alerts include the attempt ID and cumulative flag count', coalesce(
+      pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%assessment-lock:%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%a.id::text%'
+      and pg_get_functiondef(to_regprocedure('public.record_quiz_proctor_flag(uuid,text,text)')::oid) ilike '%total_flags::text%', false
     )),
     ('84', 'Closed quiz attempts clear transient proctor signals', exists (
       select 1 from pg_trigger
@@ -293,38 +466,69 @@ with checks(step, feature, is_ready) as (
       and (select prosecdef from pg_proc where oid = to_regprocedure('public.get_next_class_post_release(uuid)')),
       false
     )),
-    ('91', 'Class codes require the role-scoped RPC', coalesce(
-      not has_column_privilege('authenticated', 'public.classes', 'enrollment_code', 'select')
-      and to_regprocedure('public.get_my_class_enrollment_codes(uuid[])') is not null
-      and has_function_privilege('authenticated', to_regprocedure('public.get_my_class_enrollment_codes(uuid[])'), 'execute')
-      and not has_function_privilege('anon', to_regprocedure('public.get_my_class_enrollment_codes(uuid[])'), 'execute')
-      and (select prosecdef from pg_proc where oid = to_regprocedure('public.get_my_class_enrollment_codes(uuid[])'))
-      and pg_get_functiondef(to_regprocedure('public.get_my_class_enrollment_codes(uuid[])')::oid) ilike '%c.teacher_id = caller%'
-      and pg_get_functiondef(to_regprocedure('public.get_my_class_enrollment_codes(uuid[])')::oid) ilike '%p.role = ''super_admin''::public.app_role%',
-      false
-    )),
-    ('92', 'Class-code guesses are rate-limited privately', coalesce(
-      exists (
-        select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
-        where n.nspname = 'public' and c.relname = 'class_code_join_limits' and c.relrowsecurity
+    ('91', 'Class codes require the role-scoped RPC', case
+      when to_regclass('public.classes') is null or to_regprocedure('public.get_my_class_enrollment_codes(uuid[])') is null then false
+      else not has_column_privilege('authenticated', 'public.classes', 'enrollment_code', 'select')
+        and exists (
+          select 1 from pg_proc p
+          where p.oid = to_regprocedure('public.get_my_class_enrollment_codes(uuid[])')
+            and p.prosecdef
+            and has_function_privilege('authenticated', p.oid, 'execute')
+            and not has_function_privilege('anon', p.oid, 'execute')
+            and pg_get_functiondef(p.oid) ilike '%c.teacher_id = caller%'
+            and pg_get_functiondef(p.oid) ilike '%p.role = ''super_admin''::public.app_role%'
+        )
+      end
+    ),
+    ('92', 'Class-code guesses are rate-limited privately', case
+      when to_regclass('public.class_code_join_limits') is null or to_regprocedure('public.join_class_with_code(text)') is null then false
+      else exists (
+        select 1 from pg_class c where c.oid = to_regclass('public.class_code_join_limits') and c.relrowsecurity
       )
       and not has_table_privilege('authenticated', 'public.class_code_join_limits', 'select')
       and not has_table_privilege('anon', 'public.class_code_join_limits', 'select')
       and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%public.class_code_join_limits%'
       and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%failed_attempts%'
-      and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%rate_limited%',
-      false
+      and pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid) ilike '%rate_limited%'
+      end
+    ),
+    ('92', 'Class-code throttle stores one counter row per student', exists (
+      select 1 from pg_constraint
+      where conrelid = to_regclass('public.class_code_join_limits')
+        and conname = 'class_code_join_limits_pkey'
+        and contype = 'p'
+        and pg_get_constraintdef(oid) ilike '%primary key (student_id)%'
     )),
+    ('92', 'Class-code cooldown starts after eight failures and lasts fifteen minutes', case
+      when to_regprocedure('public.join_class_with_code(text)') is null or to_regclass('public.class_code_join_limits') is null then false
+      else regexp_replace(pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid), '[[:space:]]', '', 'g') ilike '%next_failures>=8%'
+        and regexp_replace(pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid), '[[:space:]]', '', 'g') ilike '%interval''15minutes''%'
+        and regexp_replace(pg_get_functiondef(to_regprocedure('public.join_class_with_code(text)')::oid), '[[:space:]]', '', 'g') ilike '%blocked_until>request_time%'
+        and exists (
+          select 1 from pg_constraint
+          where conrelid = to_regclass('public.class_code_join_limits')
+            and conname = 'class_code_join_limits_failed_attempts_check'
+            and (
+              regexp_replace(pg_get_constraintdef(oid), '[[:space:]()]', '', 'g') ilike '%failed_attemptsbetween0and8%'
+              or (
+                regexp_replace(pg_get_constraintdef(oid), '[[:space:]()]', '', 'g') ilike '%failed_attempts>=0%'
+                and regexp_replace(pg_get_constraintdef(oid), '[[:space:]()]', '', 'g') ilike '%failed_attempts<=8%'
+              )
+            )
+        )
+      end
+    ),
     ('93', 'Gradebook excludes work closed before enrollment', coalesce(
       pg_get_functiondef(to_regprocedure('public.compute_class_gradebook(uuid,uuid)')::oid) ilike '%a.due_at >= r.enrolled_at%'
       and pg_get_functiondef(to_regprocedure('public.compute_class_gradebook(uuid,uuid)')::oid) ilike '%c.closes_at >= r.enrolled_at%',
       false
     )),
-    ('93', 'Internal grade calculation cannot be called by client roles', coalesce(
-      not has_function_privilege('anon', to_regprocedure('public.compute_class_gradebook(uuid,uuid)'), 'execute')
-      and not has_function_privilege('authenticated', to_regprocedure('public.compute_class_gradebook(uuid,uuid)'), 'execute'),
-      false
-    )),
+    ('93', 'Internal grade calculation cannot be called by client roles', case
+      when to_regprocedure('public.compute_class_gradebook(uuid,uuid)') is null then false
+      else not has_function_privilege('anon', to_regprocedure('public.compute_class_gradebook(uuid,uuid)'), 'execute')
+        and not has_function_privilege('authenticated', to_regprocedure('public.compute_class_gradebook(uuid,uuid)'), 'execute')
+      end
+    ),
     ('93', 'Gradebook RPCs remain authenticated-only SECURITY DEFINER functions', (
       select count(*) = 4
       from pg_proc p
@@ -337,7 +541,25 @@ with checks(step, feature, is_ready) as (
         and p.prosecdef
         and has_function_privilege('authenticated', p.oid, 'execute')
         and not has_function_privilege('anon', p.oid, 'execute')
-    ))
+    )),
+    ('93', 'Gradebook writes and teacher views require the assigned teacher or an active administrator', case
+      when to_regprocedure('public.save_class_gradebook_weights(uuid,numeric,numeric)') is null
+        or to_regprocedure('public.get_class_gradebook(uuid,uuid)') is null
+        or to_regprocedure('public.publish_class_gradebook(uuid,uuid)') is null then false
+      else pg_get_functiondef(to_regprocedure('public.save_class_gradebook_weights(uuid,numeric,numeric)')::oid) ilike '%is_active_admin()%'
+        and pg_get_functiondef(to_regprocedure('public.save_class_gradebook_weights(uuid,numeric,numeric)')::oid) ilike '%is_active_teacher_of(target_class)%'
+        and pg_get_functiondef(to_regprocedure('public.get_class_gradebook(uuid,uuid)')::oid) ilike '%is_active_admin()%'
+        and pg_get_functiondef(to_regprocedure('public.get_class_gradebook(uuid,uuid)')::oid) ilike '%is_active_teacher_of(target_class)%'
+        and pg_get_functiondef(to_regprocedure('public.publish_class_gradebook(uuid,uuid)')::oid) ilike '%is_active_admin()%'
+        and pg_get_functiondef(to_regprocedure('public.publish_class_gradebook(uuid,uuid)')::oid) ilike '%is_active_teacher_of(target_class)%'
+      end
+    ),
+    ('93', 'Student grade view is limited to the enrolled caller and their own published row', case
+      when to_regprocedure('public.get_student_published_grade(uuid,uuid)') is null then false
+      else pg_get_functiondef(to_regprocedure('public.get_student_published_grade(uuid,uuid)')::oid) ilike '%is_enrolled_student(target_class)%'
+        and pg_get_functiondef(to_regprocedure('public.get_student_published_grade(uuid,uuid)')::oid) ilike '%g.student_id =%auth.uid()%'
+      end
+    )
 )
 select step, feature, case when is_ready then 'READY' else 'MISSING' end as status
 from checks

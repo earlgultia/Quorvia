@@ -7,7 +7,7 @@ import '@livekit/components-styles'
 import '../styles-live-class.css'
 
 type Session = { id: string; class_id: string; teacher_id: string; started_at: string; ended_at: string | null }
-type Props = { classId: string; role: 'super_admin' | 'teacher' | 'student'; className: string }
+type Props = { classId: string; role: 'super_admin' | 'teacher' | 'student'; className: string; requestedSessionId?: string | null }
 type LiveToken = { token: string; serverUrl: string; sessionId: string }
 
 async function describeFunctionFailure(error: unknown): Promise<string> {
@@ -111,7 +111,7 @@ function LiveCallHeader({ className, classId }: { className: string; classId: st
   return <header className="meet-call-header"><div className="meet-call-heading"><span className="meet-call-live-indicator"><i /> LIVE</span><span className="meet-call-header-divider" /><time>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time><span className="meet-call-header-divider" /><strong>{className}</strong><span className="meet-call-room-code">ROOM {classId.slice(0, 6).toUpperCase()}</span></div><span className="meet-call-participants"><Users size={16} /><b>{participants.length}</b><span>in call</span></span></header>
 }
 
-export function ClassLiveCall({ classId, role, className }: Props) {
+export function ClassLiveCall({ classId, role, className, requestedSessionId }: Props) {
   const isTeacher = role === 'teacher'
   const [session, setSession] = useState<Session | null>(null)
   const [connection, setConnection] = useState<LiveToken | null>(null)
@@ -122,6 +122,8 @@ export function ClassLiveCall({ classId, role, className }: Props) {
   const [loadComplete, setLoadComplete] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const roomShellRef = useRef<HTMLDivElement>(null)
+  const enteringRef = useRef(false)
+  const endingRef = useRef(false)
   const nativeFullscreenRef = useRef(false)
   const refreshSequence = useRef(0)
 
@@ -180,7 +182,9 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     const isLatest = () => sequence === refreshSequence.current
     if (!supabase || !classId) { setLoadComplete(true); setError('Quorvia is not connected to the school workspace.'); return }
     try {
-      const { data, error: queryError } = await supabase.from('class_live_sessions').select('id,class_id,teacher_id,started_at,ended_at').eq('class_id', classId).order('started_at', { ascending: false }).limit(1).maybeSingle()
+      let sessionQuery = supabase.from('class_live_sessions').select('id,class_id,teacher_id,started_at,ended_at').eq('class_id', classId)
+      sessionQuery = requestedSessionId ? sessionQuery.eq('id', requestedSessionId) : sessionQuery.order('started_at', { ascending: false }).limit(1)
+      const { data, error: queryError } = await sessionQuery.maybeSingle()
       if (!isLatest()) return
       if (queryError) setError('Live class status is unavailable. Apply SQL step 78, then refresh this page.')
       else { setSession(data && !data.ended_at ? data as Session : null); setError('') }
@@ -189,7 +193,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     } finally {
       if (isLatest()) setLoadComplete(true)
     }
-  }, [classId])
+  }, [classId, requestedSessionId])
 
   useEffect(() => {
     void refresh()
@@ -234,7 +238,8 @@ export function ClassLiveCall({ classId, role, className }: Props) {
   }, [classId, refresh])
 
   const enter = async (mode: 'start' | 'join', currentSession?: Session) => {
-    if (!supabase) return
+    if (!supabase || enteringRef.current) return
+    enteringRef.current = true
     setBusy(true); setError(''); setNotice('')
     try {
       const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode, classId, ...(currentSession ? { sessionId: currentSession.id } : {}) } })
@@ -250,12 +255,14 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not connect to the live class. Check your connection and try again.')
     } finally {
+      enteringRef.current = false
       setBusy(false)
     }
   }
 
   const endForEveryone = async () => {
-    if (!supabase || !session) return
+    if (!supabase || !session || endingRef.current) return
+    endingRef.current = true
     setEnding(true); setError('')
     try {
       const { data, error: invokeError } = await supabase.functions.invoke('class-live-call', { body: { mode: 'end', classId, sessionId: session.id } })
@@ -265,6 +272,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not end the live class. Please try again.')
     } finally {
+      endingRef.current = false
       setEnding(false)
     }
   }
@@ -281,7 +289,7 @@ export function ClassLiveCall({ classId, role, className }: Props) {
   return <section className={`class-live-panel${connection ? ' has-live-call' : ''}`}>
     {!connection && <header className="class-live-heading"><span className="class-live-icon"><Video size={19} /></span><div><span className="section-kicker">LIVE CLASSROOM</span><h2>{className}</h2><p>{session ? `Live since ${new Date(session.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Meet with your enrolled students in a private video room.'}</p></div>{session && <span className="class-live-badge"><i /> LIVE</span>}</header>}
     {error && <div className="inline-error" role="alert">{error}</div>}{notice && <div className="form-success admin-notice" role="status">{notice}</div>}
-    {!loadComplete ? <div className="live-class-empty"><LoaderCircle className="spin" size={20} /> Checking room status…</div> : connection ? <div ref={roomShellRef} className={`live-class-room-shell${expanded ? ' is-expanded' : ''}`}><LiveKitRoom token={connection.token} serverUrl={connection.serverUrl} connect audio video options={{ disconnectOnPageLeave: false }} onDisconnected={() => { void exitCallFullscreen(); setConnection(null) }} data-lk-theme="default" className="live-class-room"><LiveCallHeader className={className} classId={classId} /><VideoConference /><ClassroomActions canEnd={isTeacher} onEnd={() => void endForEveryone()} ending={ending} expanded={expanded} onToggleExpanded={() => void toggleExpanded()} /></LiveKitRoom></div> : session ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Your class is live</strong><p>{isTeacher ? 'Rejoin the room or end the call for everyone.' : 'Your teacher is waiting. Join the room when you are ready.'}</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('join', session)}>{busy ? <><LoaderCircle className="spin" size={15} /> Connecting…</> : <><Video size={15} /> {isTeacher ? 'Join live room' : 'Join class'}</>}</button>{isTeacher && <button className="live-class-end-button" type="button" disabled={ending} onClick={() => void endForEveryone()}><VideoOff size={15} /> End for everyone</button>}</div> : isTeacher ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Start an online class</strong><p>Enrolled students receive a notification and can join this class room.</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('start')}>{busy ? <><LoaderCircle className="spin" size={15} /> Starting…</> : <><Video size={15} /> Start live class</>}</button></div> : <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>No live class right now</strong><p>You'll get a notification here when your teacher starts a call.</p></div></div>}
+    {!loadComplete ? <div className="live-class-empty"><LoaderCircle className="spin" size={20} /> Checking room status…</div> : connection ? <div ref={roomShellRef} className={`live-class-room-shell${expanded ? ' is-expanded' : ''}`}><LiveKitRoom token={connection.token} serverUrl={connection.serverUrl} connect audio video options={{ disconnectOnPageLeave: false }} onDisconnected={() => { void exitCallFullscreen(); setConnection(null) }} data-lk-theme="default" className="live-class-room"><LiveCallHeader className={className} classId={classId} /><VideoConference /><ClassroomActions canEnd={isTeacher} onEnd={() => void endForEveryone()} ending={ending} expanded={expanded} onToggleExpanded={() => void toggleExpanded()} /></LiveKitRoom></div> : session ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Your class is live</strong><p>{isTeacher ? 'Rejoin the room or end the call for everyone.' : 'Your teacher is waiting. Join the room when you are ready.'}</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('join', session)}>{busy ? <><LoaderCircle className="spin" size={15} /> Connecting…</> : <><Video size={15} /> {isTeacher ? 'Join live room' : 'Join class'}</>}</button>{isTeacher && <button className="live-class-end-button" type="button" disabled={ending} onClick={() => void endForEveryone()}><VideoOff size={15} /> End for everyone</button>}</div> : isTeacher ? <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>Start an online class</strong><p>Enrolled students receive a notification and can join this class room.</p></div><button type="button" className="button button-primary" disabled={busy} onClick={() => void enter('start')}>{busy ? <><LoaderCircle className="spin" size={15} /> Starting…</> : <><Video size={15} /> Start live class</>}</button></div> : <div className="live-class-empty"><span className="live-class-ready-mark"><Video size={20} /></span><div><strong>{requestedSessionId ? 'This live class has ended' : 'No live class right now'}</strong><p>{requestedSessionId ? 'The session in this notification is no longer active. Ask your teacher if the call should still be open.' : "You'll get a notification here when your teacher starts a call."}</p></div></div>}
     {!connection && <p className="live-class-privacy-note">Camera and microphone start only after you choose to join and grant browser permission. In-call chat, reactions, hand raises, and screen sharing are available in the room.</p>}
   </section>
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, Clock3, FileText, GraduationCap, Plus, RefreshCw, UsersRound } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardList, Clock3, FileText, GraduationCap, KeyRound, Plus, RefreshCw, UsersRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 
@@ -7,7 +7,7 @@ type ClassItem = { id: string; name: string; section: string | null; grade_level
 type UpcomingAssessment = { id: string; class_id: string; title: string; activity_type: 'quiz' | 'exam'; opens_at: string; closes_at: string }
 type UpcomingAssignment = { id: string; class_id: string; title: string; assigned_at: string; due_at: string }
 type PendingClassRequests = { class_id: string; class_name: string; count: number }
-type PendingReviewItem = { id: string; class_id: string; class_name: string; title: string; count: number; kind: 'assignment' | 'quiz'; archived: boolean; first_attempt_id?: string }
+type PendingReviewItem = { id: string; class_id: string; class_name: string; title: string; count: number; kind: 'assignment' | 'quiz' | 'exam-request' | 'locked-exam'; archived: boolean; first_attempt_id?: string; first_request_id?: string }
 type WorkflowPrompt = { title: string; description: string; href: string; action: string }
 
 export function TeacherDashboard({ userId, name }: { userId: string; name: string }) {
@@ -106,13 +106,19 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
         href: `/classes/${firstActiveClass.id}?tab=classwork`,
         action: 'Open classwork',
       }
-      const [assignmentSubmissions, quizAttempts] = await Promise.all([
+      const [assignmentSubmissions, quizAttempts, examRequests, lockedAttempts] = await Promise.all([
         assignmentIds.length ? client.from('assignment_submissions').select('assignment_id').in('assignment_id', assignmentIds).eq('status', 'submitted') : Promise.resolve({ data: [], error: null }),
         quizIds.length ? client.from('quiz_attempts').select('id,quiz_id').in('quiz_id', quizIds).eq('status', 'needs_grading').order('submitted_at', { ascending: true }) : Promise.resolve({ data: [], error: null }),
+        client.from('missed_exam_requests').select('id,quiz_id,class_id').in('class_id', classIds).eq('status', 'pending').order('created_at', { ascending: true }),
+        quizIds.length ? client.from('quiz_attempts').select('id,quiz_id').in('quiz_id', quizIds).not('proctor_locked_at', 'is', null).order('started_at', { ascending: true }) : Promise.resolve({ data: [], error: null }),
       ])
       if (!active) return
-      if (assignmentSubmissions.error || quizAttempts.error) {
-        setError(assignmentSubmissions.error?.message ?? quizAttempts.error?.message ?? 'Could not load pending grading work.')
+      if (assignmentSubmissions.error || quizAttempts.error || examRequests.error || lockedAttempts.error) {
+        const accessReviewError = examRequests.error ?? lockedAttempts.error
+        const missingRecoverySetup = Boolean(accessReviewError && ['42P01', '42703', 'PGRST202', 'PGRST205'].includes(accessReviewError.code ?? ''))
+        setError(missingRecoverySetup
+          ? 'Apply Supabase SQL step 79 to enable missed-exam requests and locked-attempt review.'
+          : assignmentSubmissions.error?.message ?? quizAttempts.error?.message ?? accessReviewError?.message ?? 'Could not load pending teacher review work.')
         setLoading(false)
         return
       }
@@ -127,8 +133,22 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
         const quiz = quizById.get(row.quiz_id)
         if (quiz) { const item = reviewCounts.get(`quiz:${row.quiz_id}`) ?? { class_id: quiz.class_id, title: quiz.title, count: 0, kind: 'quiz' as const, archived: Boolean(quiz.archived_at), first_attempt_id: row.id }; item.count += 1; reviewCounts.set(`quiz:${row.quiz_id}`, item) }
       }
-      const nextReviewItems = [...reviewCounts].map(([key, item]) => ({ id: key.slice(key.indexOf(':') + 1), ...item, class_name: classNames.get(item.class_id) ?? 'Class' }))
-        .sort((a, b) => b.count - a.count || a.class_name.localeCompare(b.class_name) || a.title.localeCompare(b.title))
+      const accessReviewCounts = new Map<string, { quiz_id: string; class_id: string; title: string; count: number; kind: 'exam-request' | 'locked-exam'; archived: boolean; first_request_id?: string; first_attempt_id?: string }>()
+      for (const row of examRequests.data ?? []) {
+        const quiz = quizById.get(row.quiz_id)
+        if (quiz) { const key = `exam-request:${row.quiz_id}`; const item = accessReviewCounts.get(key) ?? { quiz_id: row.quiz_id, class_id: row.class_id, title: quiz.title, count: 0, kind: 'exam-request' as const, archived: Boolean(quiz.archived_at), first_request_id: row.id }; item.count += 1; accessReviewCounts.set(key, item) }
+      }
+      for (const row of lockedAttempts.data ?? []) {
+        const quiz = quizById.get(row.quiz_id)
+        if (quiz) { const key = `locked-exam:${row.quiz_id}`; const item = accessReviewCounts.get(key) ?? { quiz_id: row.quiz_id, class_id: quiz.class_id, title: quiz.title, count: 0, kind: 'locked-exam' as const, archived: Boolean(quiz.archived_at), first_attempt_id: row.id }; item.count += 1; accessReviewCounts.set(key, item) }
+      }
+      const nextReviewItems = [
+        ...[...reviewCounts].map(([key, item]) => ({ id: key.slice(key.indexOf(':') + 1), ...item, class_name: classNames.get(item.class_id) ?? 'Class' })),
+        ...[...accessReviewCounts].map(([, item]) => ({ id: item.quiz_id, ...item, class_name: classNames.get(item.class_id) ?? 'Class' })),
+      ].sort((a, b) => {
+        const priority = (kind: PendingReviewItem['kind']) => kind === 'locked-exam' ? 0 : kind === 'exam-request' ? 1 : kind === 'quiz' ? 2 : 3
+        return priority(a.kind) - priority(b.kind) || b.count - a.count || a.class_name.localeCompare(b.class_name) || a.title.localeCompare(b.title)
+      })
       setClasses(classRows)
       classIdsForRealtime = new Set(classIds)
       assignmentIdsForRealtime = new Set(assignmentIds)
@@ -184,6 +204,10 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
         const quizId = ((payload.new as { quiz_id?: string }).quiz_id ?? (payload.old as { quiz_id?: string }).quiz_id)
         if (quizId && quizIdsForRealtime.has(quizId)) scheduleRefresh()
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'missed_exam_requests' }, payload => {
+        const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
+        if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, payload => {
         const classId = ((payload.new as { class_id?: string }).class_id ?? (payload.old as { class_id?: string }).class_id)
         if (classId && classIdsForRealtime.has(classId)) scheduleRefresh()
@@ -211,6 +235,11 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
   const classNames = new Map(classes.map(item => [item.id, item.name]))
   const activeClasses = classes.filter(item => item.is_active)
   const openAssessments = openAssessmentCount ?? 0
+  const reviewHref = (item: PendingReviewItem) => {
+    if (item.kind === 'assignment') return `/classes/${item.class_id}?tab=classwork&focus=assignment-review&assignment=${item.id}${item.archived ? '&archived=true' : ''}`
+    if (item.kind === 'exam-request') return `/classes/${item.class_id}?tab=classwork&focus=exam-request&request=${item.first_request_id ?? ''}${item.archived ? '&archived=true' : ''}`
+    return `/classes/${item.class_id}?tab=classwork&focus=quiz-review&quiz=${item.id}${item.first_attempt_id ? `&attempt=${item.first_attempt_id}` : ''}${item.archived ? '&archived=true' : ''}`
+  }
 
   return <div className="page-content teacher-dashboard">
     <section className="teacher-dashboard-hero">
@@ -227,7 +256,7 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
       <div className="teacher-dashboard-orbit" aria-hidden="true"><div /><div /><GraduationCap /></div>
     </section>
 
-    {error && <div className="teacher-dashboard-error" role="alert"><span>Could not load all teacher dashboard data. Check your connection, then retry.</span><button type="button" onClick={() => refreshDashboard.current?.()} disabled={loading || refreshing}><RefreshCw size={14} />{refreshing ? 'Refreshing…' : 'Retry'}</button></div>}
+    {error && <div className="teacher-dashboard-error" role="alert"><span>{error.startsWith('Apply Supabase SQL step 79') ? error : 'Could not load all teacher dashboard data. Check your connection, then retry.'}</span><button type="button" onClick={() => refreshDashboard.current?.()} disabled={loading || refreshing}><RefreshCw size={14} />{refreshing ? 'Refreshing…' : 'Retry'}</button></div>}
 
     {!loading && workflowPrompt && <section className="teacher-workflow-prompt" aria-label="Next setup step"><span className="teacher-workflow-prompt-icon"><ArrowRight size={17} /></span><div><span className="section-kicker">YOUR NEXT STEP</span><h2>{workflowPrompt.title}</h2><p>{workflowPrompt.description}</p></div><Link to={workflowPrompt.href}>{workflowPrompt.action}<ArrowRight size={14} /></Link></section>}
 
@@ -240,7 +269,14 @@ export function TeacherDashboard({ userId, name }: { userId: string; name: strin
 
     {pendingClasses.length > 0 && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>NEEDS YOUR ATTENTION</span><h2>Join requests</h2><p>{pendingCount} student {pendingCount === 1 ? 'request' : 'requests'} across {pendingClasses.length} {pendingClasses.length === 1 ? 'class' : 'classes'}.</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header><div className="teacher-dashboard-class-list">{pendingClasses.map(item => <Link to={`/classes/${item.class_id}?tab=people`} className="teacher-dashboard-class" key={item.class_id}><span className="teacher-class-icon"><UsersRound size={17} /></span><span className="teacher-class-copy"><strong>{item.class_name}</strong><small>{item.count} student {item.count === 1 ? 'request' : 'requests'} awaiting review</small></span><span className="teacher-class-status is-active">Review</span><ArrowRight className="teacher-class-arrow" size={16} /></Link>)}</div></section>}
 
-    {(reviewItems.length > 0 || (!loading && hasSnapshot && !error)) && <section className="teacher-dashboard-panel teacher-pending-panel"><header className="teacher-dashboard-panel-heading"><div><span>GRADING WORKFLOW</span><h2>Work awaiting review</h2><p>{reviewItems.length ? 'Open an item to review the submitted work.' : 'Your assignment and assessment submissions are up to date.'}</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header>{reviewItems.length > 0 ? <div className="teacher-dashboard-class-list">{reviewItems.map(item => <Link to={item.kind === 'assignment' ? `/classes/${item.class_id}?tab=classwork&focus=assignment-review&assignment=${item.id}${item.archived ? '&archived=true' : ''}` : `/classes/${item.class_id}?tab=classwork&focus=quiz-review&quiz=${item.id}${item.first_attempt_id ? `&attempt=${item.first_attempt_id}` : ''}${item.archived ? '&archived=true' : ''}`} className="teacher-review-class-row teacher-review-item-link" key={`${item.kind}:${item.id}`}><span className="teacher-class-icon">{item.kind === 'assignment' ? <FileText size={17} /> : <BookOpen size={17} />}</span><span className="teacher-class-copy"><strong>{item.title}</strong><small>{item.class_name} · {item.kind === 'assignment' ? 'Assignment' : 'Quiz or exam'}</small></span><span className="teacher-class-status is-active">{item.count} to review <ArrowRight size={12} /></span></Link>)}</div> : <div className="teacher-dashboard-empty teacher-review-clear"><span><ClipboardList size={19} /></span><strong>All caught up</strong><p>New work needing a score or feedback will appear here.</p></div>}</section>}
+    {(reviewItems.length > 0 || (!loading && hasSnapshot && !error)) && <section className="teacher-dashboard-panel teacher-pending-panel">
+      <header className="teacher-dashboard-panel-heading"><div><span>TEACHER REVIEW QUEUE</span><h2>Work awaiting review</h2><p>{reviewItems.length ? 'Open an item to review or resolve it.' : 'Assignment and assessment submissions are up to date.'}</p></div><span className="teacher-assessment-heading-icon"><ClipboardList size={18} /></span></header>
+      {reviewItems.length > 0 ? <div className="teacher-dashboard-class-list">{reviewItems.map(item => <Link to={reviewHref(item)} className="teacher-review-class-row teacher-review-item-link" key={`${item.kind}:${item.id}`}>
+        <span className="teacher-class-icon">{item.kind === 'assignment' ? <FileText size={17} /> : item.kind === 'locked-exam' ? <KeyRound size={17} /> : <BookOpen size={17} />}</span>
+        <span className="teacher-class-copy"><strong>{item.title}</strong><small>{item.class_name} · {item.kind === 'assignment' ? 'Assignment' : item.kind === 'exam-request' ? 'Missed exam request' : item.kind === 'locked-exam' ? 'Locked exam attempt' : 'Quiz or exam'}</small></span>
+        <span className="teacher-class-status is-active">{item.count} {item.kind === 'exam-request' ? `request${item.count === 1 ? '' : 's'}` : item.kind === 'locked-exam' ? `locked attempt${item.count === 1 ? '' : 's'}` : 'to review'} <ArrowRight size={12} /></span>
+      </Link>)}</div> : <div className="teacher-dashboard-empty teacher-review-clear"><span><ClipboardList size={19} /></span><strong>All caught up</strong><p>New grading work, missed exam requests, or locked attempts will appear here.</p></div>}
+    </section>}
 
     <div className="teacher-dashboard-content">
       <section className="teacher-dashboard-panel teacher-classes-panel">
